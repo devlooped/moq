@@ -1,6 +1,6 @@
 <Project>
-  
-  <ItemGroup Condition="'$(RegisterDynamicMockFactory)' != 'false'">
+
+  <ItemGroup Condition="'$(EnableCompileTimeMocks)' != 'true'">
     <Compile Include="$(MSBuildThisFileDirectory)Mock.DynamicFactory$(DefaultLanguageSourceExtension)"
              Condition="Exists('$(MSBuildThisFileDirectory)Mock.DynamicFactory$(DefaultLanguageSourceExtension)')"
              Visible="false" />

@@ -12,7 +12,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
-namespace Moq.StaticProxy.UnitTests
+namespace Moq.CompiledProxy.UnitTests
 {
     /// <summary>
     /// Runs all the scenarios in the Scenarios folder using the source 
@@ -164,7 +164,7 @@ namespace Moq.StaticProxy.UnitTests
                 return (diagnostics, compilation);
 
             var driver = CSharpGeneratorDriver.Create(
-                new[] { new MockGenerator() },
+                new[] { new MockGenerator().AsSourceGenerator() },
                 parseOptions: parseOptions,
                 optionsProvider: EditorConfigOptionsProvider.Create(Directory.EnumerateFiles(
                     Path.Combine(ThisAssembly.Project.MSBuildProjectDirectory, ThisAssembly.Project.IntermediateOutputPath),

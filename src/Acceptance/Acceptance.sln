@@ -9,7 +9,9 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution 
 		Directory.Build.targets = Directory.Build.targets
 	EndProjectSection
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Static", "Static\Static.csproj", "{11D3F1D8-C5DA-4FF6-9F28-F170BC69748B}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Compiled", "Compiled\Compiled.csproj", "{11D3F1D8-C5DA-4FF6-9F28-F170BC69748B}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Compiled.Stunts", "Compiled.Stunts\Compiled.Stunts.csproj", "{ECE6B96C-EE97-42F0-83EF-2FA48003508C}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Dynamic", "Dynamic\Dynamic.csproj", "{ACF75738-6433-4FE3-9E7E-6506D34BEF03}"
 EndProject
@@ -25,6 +27,10 @@ Global
 		{11D3F1D8-C5DA-4FF6-9F28-F170BC69748B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{11D3F1D8-C5DA-4FF6-9F28-F170BC69748B}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{11D3F1D8-C5DA-4FF6-9F28-F170BC69748B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{ECE6B96C-EE97-42F0-83EF-2FA48003508C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{ECE6B96C-EE97-42F0-83EF-2FA48003508C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{ECE6B96C-EE97-42F0-83EF-2FA48003508C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{ECE6B96C-EE97-42F0-83EF-2FA48003508C}.Release|Any CPU.Build.0 = Release|Any CPU
 		{ACF75738-6433-4FE3-9E7E-6506D34BEF03}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{ACF75738-6433-4FE3-9E7E-6506D34BEF03}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{ACF75738-6433-4FE3-9E7E-6506D34BEF03}.Release|Any CPU.ActiveCfg = Release|Any CPU

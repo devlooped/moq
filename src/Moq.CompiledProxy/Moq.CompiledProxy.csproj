@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>Moq</RootNamespace>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <DisableTransitiveFrameworkReferences>true</DisableTransitiveFrameworkReferences>
+    <PackFolder>tools\$(TargetFramework)</PackFolder>
+    <!-- The generator must be incremental (RS1042) and load in csc without workspaces (RS1038). -->
+    <WarningsAsErrors>$(WarningsAsErrors);RS1038;RS1042</WarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NuGetizer" PrivateAssets="all" />
+    <!-- Brings the compiler API, Stunts and Stunts.CodeAnalysis, and keeps itself out of the Moq package.
+         Only this assembly is packed: consumers load the Stunts assemblies from the Stunts package,
+         and Moq.Sdk from analyzers\dotnet. -->
+    <PackageReference Include="Stunts.CompiledProxy" />
+
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeStyle" Pack="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Moq.Sdk\Moq.Sdk.csproj" Pack="false" />
+  </ItemGroup>
+
+</Project>

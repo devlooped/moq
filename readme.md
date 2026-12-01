@@ -62,6 +62,11 @@ partial class Mock<T>
 }
 ```
 
+Mocks are generated at compile-time in C# projects, and created without reflection. The generated 
+code is cached in `.vs/stunts-cache` at the repository root, so builds and projects reuse the mocks 
+of types that did not change (`EnableStuntsCache=false` turns that off). Visual Basic projects, and 
+C# projects that want run-time mocks instead, install the `Moq.DynamicProxy` package.
+
 The lower-level runtime (invocations, setups, state and behaviors) is available from any mock via 
 `mock.Sdk`. See [Moq SDK](docs/MoqSdk.md).
 <!-- #content -->

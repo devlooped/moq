@@ -56,6 +56,8 @@ namespace Moq.Sdk.Tests
 
         public IMethodReturn CreateInvokeReturn(IArgumentCollection? arguments = null) => throw new NotImplementedException();
 
+        public IMethodReturn Invoke(object target) => throw new NotImplementedException();
+
         public IMethodReturn CreateExceptionReturn(Exception exception) => new FakeReturn { Exception = exception };
 
         public IMethodReturn CreateValueReturn(object? returnValue, IArgumentCollection arguments) => new FakeReturn { ReturnValue = returnValue, Outputs = arguments };

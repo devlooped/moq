@@ -4,5 +4,7 @@
     <!-- Isolates the locally packed Moq from the global packages folder. Delete it to restore a newly packed Moq with the same version. -->
     <RestorePackagesPath>$(MSBuildThisFileDirectory).nuget\packages</RestorePackagesPath>
     <IsPackable>false</IsPackable>
+    <!-- Local Moq is packed against sibling Stunts 42.42.42. That feed is not on nuget.org. -->
+    <RestoreConfigFile Condition="'$(StuntsLocalBuild)' == 'true'">$(MSBuildThisFileDirectory)nuget.local.config</RestoreConfigFile>
   </PropertyGroup>
 </Project>

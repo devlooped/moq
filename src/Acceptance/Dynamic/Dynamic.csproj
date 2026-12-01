@@ -2,8 +2,7 @@
 
   <PropertyGroup>
     <TargetFrameworks>net48;net10.0</TargetFrameworks>
-    <!-- Covers run-time proxies and the setup API available below C# 14, where there are no typed setups. -->
-    <RegisterStaticMockFactory>false</RegisterStaticMockFactory>
+    <!-- Covers run-time proxies (via Moq.DynamicProxy) and the setup API available below C# 14, where there are no typed setups. -->
     <LangVersion>8.0</LangVersion>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
@@ -14,6 +13,7 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Moq" />
+    <PackageReference Include="Moq.DynamicProxy" />
     <PackageReference Include="ManualStunts" />
     <Using Remove="@(Using)" />
   </ItemGroup>

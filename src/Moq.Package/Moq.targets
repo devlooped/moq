@@ -1,23 +1,29 @@
-<Project>
+<!-- Local, so that the property is also set to false below when it comes from the command line. -->
+<Project TreatAsLocalProperty="EnableCompileTimeMocks">
 
   <PropertyGroup>
-    <MoqAnalyzerDir>$(MSBuildThisFileDirectory)..\..\tools\netstandard2.0</MoqAnalyzerDir>
-    <!-- SourceGeneratorSupported provided by Stunts.targets -->
-    <RegisterStaticMockFactory Condition="'$(RegisterStaticMockFactory)' == '' and 
-                                          '$(SourceGeneratorSupported)' == 'true'">true</RegisterStaticMockFactory>
+    <!-- Visual Basic only supports run-time mocks (Moq.DynamicProxy). -->
+    <EnableCompileTimeMocks Condition="'$(Language)' == 'VB'">false</EnableCompileTimeMocks>
+    <!-- EnableCompileTimeStunts is provided by Stunts.targets: compile-time mocks build on compile-time stunts. -->
+    <EnableCompileTimeMocks Condition="'$(EnableCompileTimeMocks)' == '' and '$(EnableCompileTimeStunts)' == 'true'">true</EnableCompileTimeMocks>
+    <!-- The mock generator runs on the Stunts generator, which only compile-time stunts load. -->
+    <EnableCompileTimeMocks Condition="'$(EnableCompileTimeStunts)' != 'true'">false</EnableCompileTimeMocks>
   </PropertyGroup>
-  
-  <!-- Stunts provides this property -->
-  <ItemGroup Condition="'$(SourceGeneratorSupported)' == 'true'">
-    <CompilerVisibleProperty Include="DebugMoqSourceGenerator" />
-    <CompilerVisibleProperty Include="MoqAnalyzerDir" />
+
+  <ItemGroup Condition="'$(EnableCompileTimeMocks)' == 'true'">
+    <!-- Read by MockGenerator as Debug + its class name, like DebugStuntGenerator in Stunts. -->
+    <CompilerVisibleProperty Include="DebugMockGenerator" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(RegisterStaticMockFactory)' == 'true' and '$(SkipCompilerExecution)' != 'true' and '$(DesignTimeBuild)' != 'true'">
-    <Analyzer Include="$(MoqAnalyzerDir)\Moq*.dll" />
-  </ItemGroup>
+  <!-- The compiler resolves the assemblies the mock generator needs among the analyzers of the project:
+       Stunts.targets adds its generator in ResolveCompileTimeStunts, and Moq.Sdk is in analyzers\dotnet. -->
+  <Target Name="AddMockGenerator" AfterTargets="ResolveCompileTimeStunts" Condition="'$(EnableCompileTimeMocks)' == 'true'">
+    <ItemGroup Condition="'@(Analyzer->WithMetadataValue('Filename', 'Stunts.CompiledProxy'))' != ''">
+      <Analyzer Include="$(MSBuildThisFileDirectory)..\..\tools\netstandard2.0\Moq.CompiledProxy.dll" />
+    </ItemGroup>
+  </Target>
 
-  <ItemGroup Condition="'$(RegisterStaticMockFactory)' == 'true'">
+  <ItemGroup Condition="'$(EnableCompileTimeMocks)' == 'true'">
     <Compile Include="$(MSBuildThisFileDirectory)Mock.StaticFactory$(DefaultLanguageSourceExtension)"
              Condition="Exists('$(MSBuildThisFileDirectory)Mock.StaticFactory$(DefaultLanguageSourceExtension)')"
              Visible="false" />
@@ -30,7 +36,12 @@
     </Compile>
   </ItemGroup>
 
-  <Import Project="Moq.DynamicProxy.targets" 
-          Condition="'$(RegisterStaticMockFactory)' != 'true' and  Exists('Moq.DynamicProxy.targets')" />
+  <Target Name="CheckRunTimeMocks" BeforeTargets="CoreCompile"
+          Condition="'$(EnableCompileTimeMocks)' != 'true' and '$(MoqDynamicProxy)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Warning Code="MOQ011" Condition="'$(Language)' == 'VB'"
+             Text="Visual Basic only supports run-time mocks. Install the Moq.DynamicProxy package to create mocks." />
+    <Warning Code="MOQ011" Condition="'$(Language)' != 'VB'"
+             Text="Compile-time mocks are disabled or not supported by this project. Install the Moq.DynamicProxy package to use run-time mocks." />
+  </Target>
 
 </Project>

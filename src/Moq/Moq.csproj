@@ -18,7 +18,6 @@
     
   <ItemGroup>
     <ProjectReference Include="..\Moq.Sdk\Moq.Sdk.csproj" />
-    <ProjectReference Include="..\Moq.DynamicProxy\Moq.DynamicProxy.csproj" />
   </ItemGroup>
 
 </Project>

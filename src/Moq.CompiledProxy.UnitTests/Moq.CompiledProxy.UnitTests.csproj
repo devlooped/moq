@@ -48,7 +48,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Moq.Sdk\Moq.Sdk.csproj" />
     <ProjectReference Include="..\Moq\Moq.csproj" />
-    <ProjectReference Include="..\Moq.StaticProxy\Moq.StaticProxy.csproj" />
+    <ProjectReference Include="..\Moq.CompiledProxy\Moq.CompiledProxy.csproj" />
   </ItemGroup>
 
   <Target Name="AddConstants" BeforeTargets="PrepareForBuild;CompileDesignTime;GenerateMSBuildEditorConfigFileShouldRun">

@@ -12,7 +12,7 @@ using static Moq.Syntax;
 public class Tests
 {
     [Fact]
-    public void UsesStaticMocks()
+    public void UsesCompiledMocks()
     {
         var calc = new Mock<ICalculator>();
 
@@ -41,7 +41,7 @@ public class Tests
         calc.Add(2, 3).Returns(5);
         calc.Add(Any<int>(), Any<int>(), Any<int>()).Returns((x, y, z) => x + y + z);
         calc.Mode.Returns(CalculatorMode.Scientific);
-        calc.Item("memory").Returns(42);
+        calc["memory"].Returns(42);
 
         Assert.Equal(5, calc.Object.Add(2, 3));
         Assert.Equal(6, calc.Object.Add(1, 2, 3));
