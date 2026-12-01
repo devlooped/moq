@@ -1,0 +1,8 @@
+<Project>
+
+  <PropertyGroup>
+    <EnableCompileTimeMocks>false</EnableCompileTimeMocks>
+    <MoqDynamicProxy>true</MoqDynamicProxy>
+  </PropertyGroup>
+
+</Project>

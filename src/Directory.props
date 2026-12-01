@@ -9,13 +9,16 @@
     <SkipAddAllResxFilesAsAdditionalFiles>true</SkipAddAllResxFilesAsAdditionalFiles>
     <TypeNameFormatterInternal>false</TypeNameFormatterInternal>
     <PackOnBuild Condition="'$(PackOnBuild)' == ''">$(CI)</PackOnBuild>
+    <!-- src/nuget.config clears package source mapping so sibling feeds participate in restore. -->
+    <NoWarn>$(NoWarn);NU1507</NoWarn>
 
     <!-- NoTargets/Traversal projects do not support central package versions. -->
     <ManagePackageVersionsCentrally Condition="'$(MSBuildProjectExtension)' != '.csproj' and '$(MSBuildProjectExtension)' != '.vbproj'">false</ManagePackageVersionsCentrally>
 
     <RestoreAdditionalProjectSources>https://kzu.blob.core.windows.net/nuget/index.json;$(RestoreAdditionalProjectSources)</RestoreAdditionalProjectSources>
     <RestoreAdditionalProjectSources Condition="Exists('$(MSBuildThisFileDirectory)..\..\nugetizer\bin\')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\nugetizer\bin'));$(RestoreAdditionalProjectSources)</RestoreAdditionalProjectSources>
-    <RestoreAdditionalProjectSources Condition="Exists('$(MSBuildThisFileDirectory)..\..\stunts\bin\')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\stunts\bin'));$(RestoreAdditionalProjectSources)</RestoreAdditionalProjectSources>
+    <StuntsLocalBuild Condition="Exists('$(MSBuildThisFileDirectory)..\..\stunts\bin\Stunts.CompiledProxy.42.42.42.nupkg')">true</StuntsLocalBuild>
+    <RestoreAdditionalProjectSources Condition="'$(StuntsLocalBuild)' == 'true'">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\stunts\bin'));$(RestoreAdditionalProjectSources)</RestoreAdditionalProjectSources>
     <RestoreAdditionalProjectSources Condition="Exists('$(MSBuildThisFileDirectory)..\..\ThisAssembly\bin\')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\ThisAssembly\bin'));$(RestoreAdditionalProjectSources)</RestoreAdditionalProjectSources>
 
     <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)Moq.snk</AssemblyOriginatorKeyFile>

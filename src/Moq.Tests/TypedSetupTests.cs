@@ -23,7 +23,7 @@ namespace Moq.Tests
             calculator.TurnOn();
             calculator.Add(2, 3);
             _ = calculator.Mode.Sdk;
-            _ = calculator.Item("x").Sdk;
+            _ = calculator["x"].Sdk;
 
             Assert.Empty(calculator.Sdk.Invocations);
         }
@@ -184,8 +184,8 @@ namespace Moq.Tests
         {
             var calculator = Mock.Get(Mock.Of<ICalculator>());
 
-            calculator.Item("x").Returns(10);
-            calculator.Item(Any<string>(x => x.StartsWith("a"))).Returns(key => key.Length);
+            calculator["x"].Returns(10);
+            calculator[Any<string>(x => x.StartsWith("a"))].Returns(key => key.Length);
 
             Assert.Equal(10, calculator.Object["x"]);
             Assert.Equal(3, calculator.Object["abc"]);

@@ -1,7 +1,9 @@
 <Project>
 
   <PropertyGroup>
-    <StuntsVersion>[1.0.0-beta.3]</StuntsVersion>
+    <!-- Sibling ..\stunts\bin is the local 42.42.42 feed. Published packages stay on the beta line. -->
+    <StuntsVersion Condition="'$(StuntsLocalBuild)' != 'true'">[1.0.0-beta.6]</StuntsVersion>
+    <StuntsVersion Condition="'$(StuntsLocalBuild)' == 'true'">42.42.42</StuntsVersion>
   </PropertyGroup>
 
   <ItemGroup Label="Core">
@@ -15,7 +17,7 @@
     <PackageVersion Include="Stunts" Version="$(StuntsVersion)" />
     <PackageVersion Include="Stunts.CodeAnalysis" Version="$(StuntsVersion)" />
     <PackageVersion Include="Stunts.DynamicProxy" Version="$(StuntsVersion)" />
-    <PackageVersion Include="Stunts.StaticProxy" Version="$(StuntsVersion)" />
+    <PackageVersion Include="Stunts.CompiledProxy" Version="$(StuntsVersion)" />
     <PackageVersion Include="Microsoft.CSharp" Version="4.7.0" />
   </ItemGroup>
 
@@ -30,9 +32,6 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.CodeStyle" Version="3.8.0" />
 
     <PackageVersion Include="Microsoft.Bcl.HashCode" Version="6.0.0" />
-    
-    <!-- For packaging purposes -->
-    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.12" />
 
     <!-- Unit tests need the native SQLite bundle (macOS). lib.e_sqlite3 is pinned above the 2.1.11 advisory. -->
     <PackageVersion Include="SQLitePCLRaw.bundle_green" Version="2.1.11" />

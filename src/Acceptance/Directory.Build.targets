@@ -3,7 +3,8 @@
   <Import Project="..\Directory.targets" Condition="Exists('..\Directory.targets')" />
 
   <ItemGroup>
-    <!-- The package just packed from this repository, restored from ../../bin. -->
+    <!-- The packages just packed from this repository, restored from ../../bin. -->
     <PackageVersion Include="Moq" Version="$(Version)" />
+    <PackageVersion Include="Moq.DynamicProxy" Version="$(Version)" />
   </ItemGroup>
 </Project>
