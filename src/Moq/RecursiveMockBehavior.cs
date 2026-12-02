@@ -16,10 +16,11 @@ namespace Moq
     public class RecursiveMockBehavior : IStuntBehavior
     {
         /// <summary>
-        /// Only applies if there is an active setup.
+        /// Only applies if there is an active setup, other than a typed setup capturing its
+        /// member: that member is the one being set up, so no mock is needed to go on from it.
         /// </summary>
         public bool AppliesTo(IMethodInvocation invocation)
-            => SetupScope.IsActive;
+            => SetupScope.IsActive && SetupFactory.Mode == CaptureMode.None;
 
         /// <summary>
         /// Ensures that a recursive mock invocation during a setup returns a 

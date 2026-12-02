@@ -181,3 +181,28 @@ A block the test opens with `using (Setup())` is not checked.
 Typed setups with `ref` or `out` parameters and `SetupRef` invoke the member through a delegate.
 `InvokeUnwrapped` (`SetupExtensions`) rethrows what the member throws, so the exception does not
 arrive inside a `TargetInvocationException`.
+
+## Recursive mocks
+
+A setup invokes its member inside a `SetupScope`. There `RecursiveMockBehavior` gives a member that
+returns a type that can be mocked a mock of that type, and makes it the value the setup returns.
+That is how `Setup(() => mock.Object.Child.Value)` walks through `Child`.
+
+The member of a generated typed setup is the one being set up, never a step towards it, so it gets
+no mock: `SetupFactory` invokes it in `CaptureMode.Member`, where `RecursiveMockBehavior` does not
+apply. After `calc.Memory.Get();` alone, `calc.Object.Memory` is `null` on a loose mock. Two things
+depend on that:
+
+- Compiled mocks. `repo.Find(1)` does not bind in the compilation the mock generator sees, because
+  the setup extensions come from another generator. The mock of the type `Find` returns is not
+  generated, and creating it throws `NotSupportedException`.
+- The value given to `Returns`. A mock created by a later setup or verification of the same member
+  would replace it.
+
+`Setup(() => ...)`, `SetupRef` and `using (Setup())` run in `CaptureMode.None`: every member they
+invoke gets a mock, the last one included.
+
+`src/Acceptance/Compiled` covers typed setups of members that return a class, an interface and
+`object`. It reads them in a method that takes the mocked interface: an access through the mock in
+the test makes the generator compile the mock of the returned type, and the test passes without
+the capture mode.

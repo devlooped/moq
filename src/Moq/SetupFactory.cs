@@ -1,8 +1,25 @@
 using System;
 using System.ComponentModel;
+using System.Threading;
 
 namespace Moq.Sdk
 {
+    /// <summary>
+    /// What the member invoked within a <see cref="SetupFactory.Begin"/> scope is to its setup.
+    /// </summary>
+    enum CaptureMode
+    {
+        /// <summary>
+        /// No typed setup is capturing: the member can be a step towards the one being set up, as
+        /// <c>Child</c> in <c>Setup(() => mock.Object.Child.Value)</c>, so it returns a recursive mock.
+        /// </summary>
+        None,
+        /// <summary>
+        /// The member a typed setup sets up, which gets no recursive mock.
+        /// </summary>
+        Member,
+    }
+
     /// <summary>
     /// Creates the typed setups returned by the generated <see cref="IMock{T}"/> 
     /// extensions. Not intended to be used directly.
@@ -10,12 +27,19 @@ namespace Moq.Sdk
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class SetupFactory
     {
+        static readonly AsyncLocal<CaptureMode> captureMode = new AsyncLocal<CaptureMode>();
+
+        /// <summary>
+        /// The mode of the <see cref="Begin"/> scope in the running execution context.
+        /// </summary>
+        internal static CaptureMode Mode => captureMode.Value;
+
         /// <summary>
         /// Invokes a typed setup member and returns the setup it produced.
         /// </summary>
         public static ISetup<TDelegate, TResult> Capture<TDelegate, TResult>(Action invoke)
         {
-            using (Begin())
+            using (Begin(CaptureMode.Member))
             {
                 invoke();
                 return Create<TDelegate, TResult>();
@@ -27,7 +51,7 @@ namespace Moq.Sdk
         /// </summary>
         public static ISetup<TDelegate> Capture<TDelegate>(Action invoke)
         {
-            using (Begin())
+            using (Begin(CaptureMode.Member))
             {
                 invoke();
                 return Create<TDelegate>();
@@ -52,10 +76,10 @@ namespace Moq.Sdk
         /// Begins the scope of a setup or a verification, whose setup <see cref="Current"/>
         /// gets once its member was invoked on a mock.
         /// </summary>
-        internal static IDisposable Begin()
+        internal static IDisposable Begin(CaptureMode mode = CaptureMode.None)
         {
             MockContext.CurrentSetup = null;
-            return new Scope();
+            return new Scope(mode);
         }
 
         /// <summary>
@@ -73,7 +97,7 @@ namespace Moq.Sdk
             if (member == null)
                 throw new ArgumentNullException(nameof(member));
 
-            using (Begin())
+            using (Begin(CaptureMode.Member))
             {
                 member.InvokeUnwrapped(arguments);
                 return Create<TDelegate, TResult>();
@@ -85,7 +109,7 @@ namespace Moq.Sdk
             if (member == null)
                 throw new ArgumentNullException(nameof(member));
 
-            using (Begin())
+            using (Begin(CaptureMode.Member))
             {
                 member.InvokeUnwrapped(arguments);
                 return Create<TDelegate>();
@@ -145,15 +169,19 @@ namespace Moq.Sdk
         }
 
         /// <summary>
-        /// A setup scope that removes the argument matchers a failed setup leaves pushed,
-        /// so that the next setup does not take them.
+        /// A setup scope with a <see cref="CaptureMode"/>, restored when it is disposed. It also removes
+        /// the argument matchers a failed setup leaves pushed, so that the next setup does not take them.
         /// </summary>
         sealed class Scope : IDisposable
         {
             readonly SetupScope scope = new();
+            readonly CaptureMode previous = captureMode.Value;
+
+            public Scope(CaptureMode mode) => captureMode.Value = mode;
 
             public void Dispose()
             {
+                captureMode.Value = previous;
                 scope.Dispose();
                 MockSetup.TakeMatchers();
             }
