@@ -1,4 +1,6 @@
-﻿using Xunit;
+using Moq.Sdk;
+using Stunts;
+using Xunit;
 using static Moq.Syntax;
 
 namespace Moq.Tests.Recursive
@@ -57,6 +59,119 @@ namespace Moq.Tests.Recursive
             Assert.Equal("foo", mock.Object.Branch.Leaf.Name);
             Assert.Equal("bar", mock.Object.Branch.GetLeaf(1).Name);
         }
+
+        [Fact]
+        public void RecursiveMockOfStrictMockIsStrict()
+        {
+            var mock = new Mock<IRecursiveRoot>(MockBehavior.Strict);
+
+            Setup(() => mock.Object.Branch.Leaf.Name).Returns("foo");
+
+            var branch = mock.Object.Branch;
+
+            Assert.Equal(MockBehavior.Strict, Mock.Get(branch).Behavior);
+            Assert.Equal(MockBehavior.Strict, Mock.Get(branch.Leaf).Behavior);
+            Assert.Equal("foo", branch.Leaf.Name);
+            Assert.Throws<StrictMockException>(() => branch.Name);
+            Assert.Throws<StrictMockException>(() => branch.GetLeaf(1));
+            Assert.Throws<StrictMockException>(() => branch.Leaf.Name = "bar");
+        }
+
+        [Fact]
+        public void RecursiveMockOfLooseMockIsLoose()
+        {
+            var mock = new Mock<IRecursiveRoot>();
+
+            Setup(() => mock.Object.Branch.Leaf.Name).Returns("foo");
+
+            var branch = mock.Object.Branch;
+
+            Assert.Equal(MockBehavior.Loose, Mock.Get(branch).Behavior);
+            Assert.False(Mock.Get(branch).CallBase);
+            Assert.Null(branch.Name);
+            Assert.Null(branch.GetLeaf(1));
+        }
+
+        [Fact]
+        public void RecursiveMockOfCallBaseMockCallsBase()
+        {
+            var mock = new Mock<RecursiveOwner> { CallBase = true };
+
+            Setup(() => mock.Object.Part.Count()).Returns(42);
+
+            var part = mock.Object.Part;
+
+            Assert.True(Mock.Get(part).CallBase);
+            Assert.Equal(42, part.Count());
+            Assert.Equal("base", part.Name);
+        }
+
+        [Fact]
+        public void RecursiveMockOfInterfaceDoesNotCallBase()
+        {
+            var mock = new Mock<RecursiveOwner> { CallBase = true };
+
+            Setup(() => mock.Object.Branch.Leaf.Name).Returns("foo");
+
+            var branch = mock.Object.Branch;
+
+            Assert.False(Mock.Get(branch).CallBase);
+            Assert.Equal("foo", branch.Leaf.Name);
+            Assert.Null(branch.Name);
+            Assert.Null(branch.GetLeaf(1));
+        }
+
+        [Fact]
+        public void RecursiveMockOfMockThatDoesNotCallBaseDoesNotCallBase()
+        {
+            var mock = new Mock<RecursiveOwner>();
+
+            Setup(() => mock.Object.Part.Count()).Returns(42);
+
+            var part = mock.Object.Part;
+
+            Assert.False(Mock.Get(part).CallBase);
+            Assert.Equal(42, part.Count());
+            Assert.Null(part.Name);
+        }
+
+        [Fact]
+        public void RecursiveMockGetsDefaultValueOfMock()
+        {
+            var mock = new Mock<IRecursiveRoot>();
+            mock.DefaultValue.Register(() => "root");
+            IRecursiveLeaf leaf;
+
+            using (Setup())
+            {
+                leaf = mock.Object.Branch.Leaf;
+            }
+
+            Assert.Same(mock.DefaultValue, Mock.Get(leaf).DefaultValue);
+            Assert.Equal("root", leaf.Name);
+        }
+
+        [Fact]
+        public void ChangingDefaultValueOfRecursiveMockKeepsTheOneOfMock()
+        {
+            var mock = new Mock<IRecursiveRoot>();
+            mock.DefaultValue.Register(() => "root");
+            IRecursiveBranch branch;
+            IRecursiveLeaf leaf;
+
+            using (Setup())
+            {
+                branch = mock.Object.Branch;
+                leaf = branch.Leaf;
+            }
+
+            var defaults = new DefaultValueProvider();
+            defaults.Register(() => "leaf");
+            Mock.Get(leaf).DefaultValue = defaults;
+
+            Assert.Equal("leaf", leaf.Name);
+            Assert.Equal("root", branch.Name);
+        }
     }
 
     public interface IRecursiveRoot
@@ -66,6 +181,8 @@ namespace Moq.Tests.Recursive
 
     public interface IRecursiveBranch
     {
+        string Name { get; }
+
         IRecursiveLeaf Leaf { get; }
 
         IRecursiveLeaf GetLeaf(int index);
@@ -74,5 +191,19 @@ namespace Moq.Tests.Recursive
     public interface IRecursiveLeaf
     {
         string Name { get; set; }
+    }
+
+    public class RecursiveOwner
+    {
+        public virtual RecursivePart Part { get; } = new RecursivePart();
+
+        public virtual IRecursiveBranch Branch => null;
+    }
+
+    public class RecursivePart
+    {
+        public virtual string Name => "base";
+
+        public virtual int Count() => 1;
     }
 }

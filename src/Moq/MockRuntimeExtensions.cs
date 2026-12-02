@@ -65,7 +65,9 @@ namespace Moq
                         value != defaultValue &&
                         runtime.Behaviors.OfType<DefaultValueBehavior>().FirstOrDefault() is DefaultValueBehavior behavior)
                     {
-                        behavior.Provider = value;
+                        // The behavior is replaced, not changed: the recursive mocks and
+                        // the clones of this mock have the same instance.
+                        runtime.Behaviors[runtime.Behaviors.IndexOf(behavior)] = new DefaultValueBehavior(value);
                     }
 
                     runtime.State.Set(value);

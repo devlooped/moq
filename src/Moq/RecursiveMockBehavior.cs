@@ -57,6 +57,14 @@ namespace Moq
                         new Type[0],
                         new object[0])).Runtime;
 
+                    // The recursive mock is configured as the mock it comes from.
+                    recursiveMock.Behavior = currentMock.Behavior;
+                    recursiveMock.DefaultValue = currentMock.DefaultValue;
+                    // An interface has no base members, and CallBase throws for a member without
+                    // one instead of returning its default value.
+                    if (!info.ReturnType.IsInterface)
+                        recursiveMock.CallBase = currentMock.CallBase;
+
                     // Clone the current mock's behaviors, except for the setups and the 
                     // context and recording behaviors which are added already by default.
                     foreach (var behavior in currentMock.Behaviors.Where(x =>
