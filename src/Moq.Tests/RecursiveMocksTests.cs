@@ -172,6 +172,95 @@ namespace Moq.Tests.Recursive
             Assert.Equal("leaf", leaf.Name);
             Assert.Equal("root", branch.Name);
         }
+
+        [Fact]
+        public void SyntaxSetupDoesNotMockLastMember()
+        {
+            var mock = new Mock<IRecursiveRoot>();
+
+            Setup(() => mock.Object.Branch).Callback(_ => { });
+
+            Assert.Null(mock.Object.Branch);
+        }
+
+        [Fact]
+        public void SyntaxSetupKeepsReturnValueOfSameMember()
+        {
+            var mock = new Mock<IRecursiveBranch>();
+            var leaf = new RecursiveLeaf();
+
+            Setup(() => mock.Object.GetLeaf(1)).Returns(leaf);
+            Setup(() => mock.Object.GetLeaf(1)).Callback(_ => { });
+
+            Assert.Same(leaf, mock.Object.GetLeaf(1));
+        }
+
+        [Fact]
+        public void VerificationKeepsReturnValue()
+        {
+            var mock = new Mock<IRecursiveBranch>();
+            var leaf = new RecursiveLeaf();
+            mock.GetLeaf(1).Returns(leaf);
+            mock.Object.GetLeaf(1);
+
+            Verify.Called(() => mock.Object.GetLeaf(1));
+
+            Assert.Same(leaf, mock.Object.GetLeaf(1));
+        }
+
+        [Fact]
+        public void VerificationKeepsReturnHandler()
+        {
+            var mock = new Mock<IRecursiveBranch>();
+            var leaf = new RecursiveLeaf();
+            mock.GetLeaf(Any<int>()).Returns(index => leaf);
+            mock.Object.GetLeaf(1);
+
+            Verify.Called(() => mock.Object.GetLeaf(Any<int>()));
+
+            Assert.Same(leaf, mock.Object.GetLeaf(2));
+        }
+
+        [Fact]
+        public void VerifierKeepsReturnValue()
+        {
+            var mock = new Mock<IRecursiveBranch>();
+            var leaf = new RecursiveLeaf();
+            mock.GetLeaf(1).Returns(leaf);
+            mock.Object.GetLeaf(1);
+
+            Verify.Called(mock).GetLeaf(1);
+
+            Assert.Same(leaf, mock.Object.GetLeaf(1));
+        }
+
+        [Fact]
+        public void VerificationWithoutSetupDoesNotSetUp()
+        {
+            var mock = new Mock<IRecursiveRoot>();
+
+            Verify.NotCalled(() => mock.Object.Branch);
+            Verify.NotCalled(() => mock.Object.Branch.Leaf.Name);
+            Assert.Throws<VerifyException>(() => Verify.Called(() => mock.Object.Branch.GetLeaf(1)));
+            Assert.Empty(MockRuntime.InvocationsFor(() => mock.Object.Branch.GetLeaf(1)));
+
+            Assert.Null(mock.Object.Branch);
+        }
+
+        [Fact]
+        public void VerificationThroughRecursiveMockFindsItsCalls()
+        {
+            var mock = new Mock<IRecursiveRoot>();
+            Setup(() => mock.Object.Branch.Leaf.Name).Returns("foo");
+            var branch = mock.Object.Branch;
+            _ = branch.Leaf.Name;
+
+            Verify.Called(() => mock.Object.Branch.Leaf.Name, 1);
+            Verify.NotCalled(() => mock.Object.Branch.GetLeaf(1));
+
+            Assert.Same(branch, mock.Object.Branch);
+            Assert.Null(branch.GetLeaf(1));
+        }
     }
 
     public interface IRecursiveRoot
@@ -191,6 +280,11 @@ namespace Moq.Tests.Recursive
     public interface IRecursiveLeaf
     {
         string Name { get; set; }
+    }
+
+    public class RecursiveLeaf : IRecursiveLeaf
+    {
+        public string Name { get; set; } = "";
     }
 
     public class RecursiveOwner

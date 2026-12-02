@@ -20,7 +20,7 @@ namespace Moq
         /// member: that member is the one being set up, so no mock is needed to go on from it.
         /// </summary>
         public bool AppliesTo(IMethodInvocation invocation)
-            => SetupScope.IsActive && SetupFactory.Mode == CaptureMode.None;
+            => SetupScope.IsActive && SetupFactory.Mode != CaptureMode.Member;
 
         /// <summary>
         /// Ensures that a recursive mock invocation during a setup returns a 
@@ -28,6 +28,9 @@ namespace Moq
         /// </summary>
         public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
         {
+            // A member invoked on a deferred recursive mock makes it a step of the setup.
+            SetupFactory.Keep(invocation.Target);
+
             if (invocation.MethodBase is MethodInfo info &&
                 info.ReturnType != typeof(void) &&
                 info.ReturnType.CanBeIntercepted())
@@ -75,11 +78,19 @@ namespace Moq
                         recursiveMock.Behaviors.Add(behavior);
                     }
 
-                    // Set up the current invocation to return the created value
-                    if (returnBehavior != null)
-                        returnBehavior.Value = recursiveMock.Object;
-                    else
-                        setup.Behaviors.Add(new ReturnsBehavior(recursiveMock.Object));
+                    // Set up the current invocation to return the created value. A verification
+                    // must not change what the mock returns, and a syntax setup keeps the value
+                    // only once the member turns out to be a step, not the one set up.
+                    void Keep()
+                    {
+                        if (setup.Behaviors.OfType<ReturnsBehavior>().FirstOrDefault() is { } returns)
+                            returns.Value = recursiveMock.Object;
+                        else
+                            setup.Behaviors.Add(new ReturnsBehavior(recursiveMock.Object));
+                    }
+
+                    if (!SetupScope.IsVerifying && !SetupFactory.Defer(recursiveMock.Object, Keep))
+                        Keep();
 
                     return invocation.CreateValueReturn(recursiveMock.Object, WithOutputs(invocation, result));
                 }
