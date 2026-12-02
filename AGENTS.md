@@ -128,6 +128,25 @@ without it because the mock generator needs the Stunts generator). Installing th
 - A mock that was not generated throws the `NotSupportedException` of `CompiledStuntFactory`, whose
   message suggests `[assembly: Stunt<...>]`. That does not generate a mock.
 
+## Recursive mocks
+
+`RecursiveMockBehavior` runs while a setup is active. When a member that returns a type that can be
+mocked has no value, it creates a mock of that type and makes it the value the setup returns, so
+`Setup(() => mock.Object.Child.Value)` sets up `Value` on the mock that `Child` returns.
+
+The new mock is configured as the mock it comes from, as inner mocks are in Moq 4. When it is
+created, it gets:
+
+- `Behavior`, so a recursive mock of a strict mock is strict.
+- `DefaultValue`, the same provider: a value registered on it applies to both mocks.
+- `CallBase`, unless it is a mock of an interface, which has no base members. `CallBaseBehavior`
+  throws `NotImplementedException` for a member without one, instead of returning its default value.
+- The behaviors of the mock, the same instances, except its setups.
+
+Because mocks share behavior instances, setting `DefaultValue` replaces the `DefaultValueBehavior`
+of the mock with one for the new provider. Changing the behavior in place would change the provider
+of every mock that has it.
+
 ## Argument matchers
 
 `Arg.Any<T>()` and the other matchers push an `IArgumentMatcher` on a queue of the call context and
