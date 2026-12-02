@@ -141,4 +141,7 @@
   <data name="AmbiguousMatchers" xml:space="preserve">
     <value>Cannot tell which arguments of '{0}' are argument matchers. A matcher is passed as the default value of its type, and that is the value of: {1}. Use a matcher for each of those arguments, in the order of the parameters. To match only a default value, use a condition, as in Any&lt;int&gt;(x =&gt; x == 0).</value>
   </data>
+  <data name="UnusedMatchers" xml:space="preserve">
+    <value>No argument of '{0}' took the argument matchers: {1}. A matcher stands for a whole argument and must have the type of its parameter: use Any&lt;long&gt;() for a long parameter, and Any&lt;int[]&gt;() with a condition for a params array, since a matcher cannot be one of its values.</value>
+  </data>
 </root>

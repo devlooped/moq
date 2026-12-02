@@ -49,13 +49,13 @@ namespace Moq.Sdk
             => Invoke<TDelegate>(member, With(argument, arguments));
 
         /// <summary>
-        /// Begins a setup scope for a single member invocation on a mock,
-        /// which can be retrieved afterwards with one of the <c>Create</c> overloads.
+        /// Begins the scope of a setup or a verification, whose setup <see cref="Current"/>
+        /// gets once its member was invoked on a mock.
         /// </summary>
         internal static IDisposable Begin()
         {
             MockContext.CurrentSetup = null;
-            return new SetupScope();
+            return new Scope();
         }
 
         /// <summary>
@@ -132,7 +132,31 @@ namespace Moq.Sdk
         public static TDelegate? GetEventHandler<TDelegate>(IMock mock, string name) where TDelegate : Delegate
             => MockRuntime.Get(mock.Object).State.TryGetValue<Delegate>(name, out var handler) ? handler as TDelegate : null;
 
+        /// <summary>
+        /// Gets the setup of the last member invoked on a mock within a <see cref="Begin"/> scope.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">No member of a mock was invoked.</exception>
+        /// <exception cref="UnusedMatcherException">No argument took an argument matcher pushed for the setup.</exception>
         internal static IMockSetup Current()
-            => MockContext.CurrentSetup ?? throw new InvalidOperationException(ThisAssembly.Strings.SetupNotFound);
+        {
+            var setup = MockContext.CurrentSetup ?? throw new InvalidOperationException(ThisAssembly.Strings.SetupNotFound);
+            MockSetup.ThrowIfUnusedMatchers(setup);
+            return setup;
+        }
+
+        /// <summary>
+        /// A setup scope that removes the argument matchers a failed setup leaves pushed,
+        /// so that the next setup does not take them.
+        /// </summary>
+        sealed class Scope : IDisposable
+        {
+            readonly SetupScope scope = new();
+
+            public void Dispose()
+            {
+                scope.Dispose();
+                MockSetup.TakeMatchers();
+            }
+        }
     }
 }

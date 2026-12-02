@@ -80,6 +80,7 @@ namespace Moq.Sdk
             {
                 action();
                 var setup = MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>();
+                MockSetup.ThrowIfUnusedMatchers(setup);
                 return Get(setup.Invocation.Target).Invocations.Where(x => setup.AppliesTo(x)).ToArray();
             }
         }
