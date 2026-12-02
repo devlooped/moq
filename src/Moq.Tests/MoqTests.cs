@@ -419,6 +419,27 @@ namespace Moq.Tests
         }
 
         [Fact]
+        public void ChangeBehaviorToStrictRejectsPropertySet()
+        {
+            var calculator = new Mock<ICalculator>();
+
+            calculator.Behavior = MockBehavior.Strict;
+
+            Assert.Throws<StrictMockException>(() => calculator.Object.Mode = CalculatorMode.Scientific);
+        }
+
+        [Fact]
+        public void ChangeBehaviorToLooseAcceptsPropertySet()
+        {
+            var calculator = new Mock<ICalculator>(MockBehavior.Strict);
+
+            calculator.Behavior = MockBehavior.Loose;
+            calculator.Object.Mode = CalculatorMode.Scientific;
+
+            Assert.Equal(CalculatorMode.Scientific, calculator.Object.Mode);
+        }
+
+        [Fact]
         public void ChangingBehaviorPreservesDefaultValue()
         {
             var calculator = new Mock<ICalculator>();

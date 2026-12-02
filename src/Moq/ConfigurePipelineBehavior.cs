@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using Moq.Sdk;
 using Stunts;
@@ -26,6 +27,15 @@ namespace Moq
             if (moq.Behavior != MockBehavior.Strict)
             {
                 invocation.SkipBehaviors.Add(typeof(StrictMockBehavior));
+            }
+            else if (!SetupScope.IsActive &&
+                invocation.MethodBase.IsSpecialName &&
+                invocation.MethodBase.Name.StartsWith("set_", StringComparison.Ordinal))
+            {
+                // A strict mock accepts a property set only in a setup. The rule is applied
+                // here, from the behavior the mock has now: it can change after the mock is
+                // created, and its recursive mocks and clones share the PropertyBehavior.
+                invocation.SkipBehaviors.Add(typeof(PropertyBehavior));
             }
 
             // Ensure the Mock pipeline is always created for the matching setup

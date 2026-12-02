@@ -38,7 +38,7 @@ namespace Moq
                 behaviors.Add(new ConfigurePipelineBehavior());
                 behaviors.Add(new MockRecordingBehavior());
                 behaviors.Add(new EventBehavior());
-                behaviors.Add(new PropertyBehavior { SetterRequiresSetup = behavior == MockBehavior.Strict });
+                behaviors.Add(new PropertyBehavior());
                 behaviors.Add(new DefaultEqualityBehavior());
                 behaviors.Add(new RecursiveMockBehavior());
                 behaviors.Add(new CallBaseBehavior());
