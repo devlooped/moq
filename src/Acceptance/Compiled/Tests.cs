@@ -92,6 +92,21 @@ public class Tests
     }
 
     [Fact]
+    public void UnusedMatcher()
+    {
+        var finder = new Mock<IFinder>();
+
+        // A matcher is not a value of a params array, and one for int does not match a long.
+        Assert.Throws<UnusedMatcherException>(() => finder.Count(Any<string>(), "b"));
+        Assert.Throws<UnusedMatcherException>(() => finder.Skip(Any<int>()));
+
+        finder.Take(Any<int>()).Returns("taken");
+
+        Assert.Equal("taken", finder.Object.Take(5));
+        Assert.Null(finder.Object.Take(null));
+    }
+
+    [Fact]
     public void RecursiveSetup()
     {
         var calc = new Mock<ICalculator, IDisposable>();
@@ -214,6 +229,9 @@ public interface IParser
 public interface IFinder
 {
     string? Find(string name, string? scope = null);
+    string? Take(int? count);
+    string? Skip(long count);
+    int Count(params string[] names);
 }
 
 public interface ICustomized { }

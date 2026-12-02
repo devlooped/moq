@@ -93,6 +93,12 @@ namespace Moq.Tests
             bool TryGet(out string value, string key);
             int Count(IEnumerable<int> items);
             int Sum(int[] items);
+            int Scale(long factor);
+            int Pick(int? index, int? fallback = null);
+            int Log(object value);
+            int Total(params int[] values);
+            long Limit { get; set; }
+            int this[long key] { get; }
         }
 
         [Fact]
@@ -173,6 +179,7 @@ namespace Moq.Tests
             Assert.Null(mock.Object.Find("a", "scope"));
             // An optional argument is not left out when its value is not the declared default.
             Assert.Throws<AmbiguousMatcherException>(() => mock.Retry(Any<int>(), 0));
+            Assert.Throws<AmbiguousMatcherException>(() => mock.Pick(Any<int>(), 0));
         }
 
         [Fact]
@@ -196,6 +203,115 @@ namespace Moq.Tests
 
             Assert.Equal(1, mock.Object.Count(new[] { 1 }));
             Assert.Equal(2, mock.Object.Sum(new[] { 1 }));
+        }
+
+        [Fact]
+        public void MatcherOfValueTypeMatchesNullableAndObjectParameters()
+        {
+            var mock = new Mock<IMatching>();
+
+            mock.Pick(Any<int>()).Returns(1);
+            mock.Log(Any<int>()).Returns(2);
+
+            Assert.Equal(1, mock.Object.Pick(5));
+            Assert.Equal(1, mock.Object.Pick(0));
+            // A matcher for int does not match null, or a value of another type.
+            Assert.Equal(0, mock.Object.Pick(null));
+            Assert.Equal(2, mock.Object.Log(5));
+            Assert.Equal(0, mock.Object.Log("5"));
+        }
+
+        [Fact]
+        public void NullArgumentIsNotMatcherOfValueType()
+        {
+            var mock = new Mock<IMatching>();
+
+            mock.Pick(null, Any<int>()).Returns(1);
+
+            Assert.Equal(1, mock.Object.Pick(null, 5));
+            Assert.Equal(0, mock.Object.Pick(0, 5));
+            // Zero is what the matcher returns, so it can be either argument.
+            Assert.Throws<AmbiguousMatcherException>(() => mock.Pick(0, Any<int>()));
+        }
+
+        [Fact]
+        public void MatcherOfTypeConvertedToParameterTypeIsUnused()
+        {
+            var mock = new Mock<IMatching>();
+            var calculator = Mock.Get(Mock.Of<ICalculator>());
+
+            // The int is converted to long, and a matcher for int does not match a long.
+            var exception = Assert.Throws<UnusedMatcherException>(() => mock.Scale(Any<int>()));
+
+            Assert.Contains("Scale(long factor)", exception.Message);
+            Assert.Contains("Any<int>", exception.Message);
+
+            // The failed setup leaves no matcher behind for the next one.
+            calculator.Add(0, 5).Returns(9);
+            mock.Scale(Any<long>()).Returns(1);
+
+            Assert.Equal(9, calculator.Object.Add(0, 5));
+            Assert.Equal(0, calculator.Object.Add(3, 5));
+            Assert.Equal(1, mock.Object.Scale(5));
+        }
+
+        [Fact]
+        public void MatcherInsideParamsArrayIsUnused()
+        {
+            var mock = new Mock<IMatching>();
+
+            var exception = Assert.Throws<UnusedMatcherException>(() => mock.Total(Any<int>(), 2));
+
+            Assert.Contains("Total(params int[] values)", exception.Message);
+            Assert.Contains("Any<int>", exception.Message);
+
+            mock.Total(Any<int[]>(x => x.Length == 2 && x[1] == 2)).Returns(1);
+
+            Assert.Equal(1, mock.Object.Total(7, 2));
+            Assert.Equal(0, mock.Object.Total(7, 3));
+        }
+
+        [Fact]
+        public void UnusedMatcherFailsEverySetupAndVerification()
+        {
+            var mock = new Mock<IMatching>();
+
+            Assert.Throws<UnusedMatcherException>(() => Setup(() => mock.Object.Scale(Any<int>())));
+            Assert.Throws<UnusedMatcherException>(() => Setup(() => { mock.Object.Scale(Any<int>()); }));
+            Assert.Throws<UnusedMatcherException>(() => mock.Limit.Set(Any<int>()));
+            Assert.Throws<UnusedMatcherException>(() => mock[Any<int>()].Get());
+            // A verification reports the matcher rather than its own outcome, which is not the one written.
+            Assert.Throws<UnusedMatcherException>(() => Verify.Called(() => mock.Object.Scale(Any<int>())));
+            Assert.Throws<UnusedMatcherException>(() => Verify.NotCalled(() => mock.Object.Scale(Any<int>())));
+            Assert.Throws<UnusedMatcherException>(() => Verify.Calls(() => mock.Object.Scale(Any<int>()), calls => { }));
+            Assert.Throws<UnusedMatcherException>(() => Verify.Calls(() => { mock.Object.Scale(Any<int>()); }, calls => { }));
+            Assert.Throws<UnusedMatcherException>(() => Verify.Called(mock).Scale(Any<int>()));
+            Assert.Throws<UnusedMatcherException>(() => Verify.NotCalled(mock).Scale(Any<int>()));
+            Assert.Throws<UnusedMatcherException>(() => MockRuntime.InvocationsFor(() => mock.Object.Scale(Any<int>())));
+
+            Assert.Empty(MockSetup.TakeMatchers());
+        }
+
+        [Fact]
+        public void FailedSetupLeavesNoMatcher()
+        {
+            Assert.Throws<InvalidOperationException>(() => Setup(() => Any<int>()));
+
+            Assert.Empty(MockSetup.TakeMatchers());
+        }
+
+        [Fact]
+        public void MatcherVariableGoesToLastInvocationOfSetup()
+        {
+            var mock = new Mock<SetupTests.IRecursiveRoot>();
+            int x = Any<int>(), y = Any<int>();
+
+            // Getting the calculator takes no matcher, and leaves both for the member set up.
+            Setup(() => mock.Object.Calculator.TryAdd(ref x, ref y, out _)).Returns(true);
+
+            x = 2;
+            y = 3;
+            Assert.True(mock.Object.Calculator.TryAdd(ref x, ref y, out _));
         }
 
         static IArgumentCollection InvocationWithTwoArguments()

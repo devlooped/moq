@@ -133,15 +133,21 @@ without it because the mock generator needs the Stunts generator). Installing th
 `Arg.Any<T>()` and the other matchers push an `IArgumentMatcher` on a queue of the call context and
 return `default(T)`, so the mock receives a default value where the matcher was written.
 `MockSetup.Freeze` runs on every invocation of a mock and turns the invocation and that queue into
-the setup: the queued matchers go, in order, to the arguments that have the default value of a type
-the matcher is assignable to, and every other argument becomes a `ValueMatcher`.
+the setup: the queued matchers go, in order, to the arguments that can be them, and every other
+argument becomes a `ValueMatcher`.
+
+An argument can be a matcher when it has the default value of the type of the matcher, and the type
+of its parameter is assignable from that type. Such a parameter takes the value as it is, so the
+matcher gets the values of the actual calls in the type it expects: `Any<int>()` is a boxed `0`
+for an `int`, an `int?` or an `object` parameter, and matches any `int` there, not `null`.
+The compiler also accepts `Any<int>()` for a `long` parameter, but the matcher would never match
+the `long` of a call, so no argument takes it.
 
 A value does not say where the matcher was written: `Add(0, Any<int>())` and `Add(Any<int>(), 0)`
 reach the mock as the same invocation with the same queue. `Freeze` therefore throws
-`AmbiguousMatcherException` when an argument that could be one of the queued matchers (default
-value, assignable type) gets none. The message names the member and those arguments, and the queue
-is cleared. Every queued matcher counts, not only the next one, because named arguments are
-evaluated in the order they are written.
+`AmbiguousMatcherException` when an argument that can be one of the queued matchers gets none.
+The message names the member and those arguments, and the queue is cleared. Every queued matcher
+counts, not only the next one, because named arguments are evaluated in the order they are written.
 
 Two kinds of argument never count:
 
@@ -154,6 +160,23 @@ Two kinds of argument never count:
 The default value is the one of the language (`null`, `0`), from a `DefaultValueProvider(false)`,
 because that is what a matcher returns. The provider of the mock returns an empty array or a
 completed task for some types.
+
+A matcher that no argument takes stays in the queue, where the next setup would take it:
+`Any<int>()` for a `long` parameter, or as one of the values of a `params` array, which reaches
+the mock as an array. `Freeze` cannot report it, because the matcher can be meant for a later
+invocation of the same setup: after `int x = Any<int>()`,
+`Setup(() => mock.Object.Child.TryFoo(ref x))` invokes `Child` first. The end of the setup reports
+it: `MockSetup.ThrowIfUnusedMatchers` throws `UnusedMatcherException`, which names the member and
+the matchers, and clears the queue.
+
+`SetupFactory.Current()` calls it. Every setup and verification gets its setup from there, in a
+scope of `SetupFactory.Begin()` that also clears the queue when the setup fails for another reason:
+typed setups, `Syntax.Setup`, `SetupRef`, property and indexer setups, and `Verify.Called`,
+`Verify.NotCalled` and `Verify.Calls` with a lambda. The behaviors of a verifier mock
+(`Verify.Called(mock)`, `Verify.NotCalled(mock)`) call it before they verify, because they would
+verify another call than the one written: `Called` would fail as a call that was not made, and
+`NotCalled` would pass. `MockRuntime.InvocationsFor` calls `ThrowIfUnusedMatchers` itself.
+A block the test opens with `using (Setup())` is not checked.
 
 Typed setups with `ref` or `out` parameters and `SetupRef` invoke the member through a delegate.
 `InvokeUnwrapped` (`SetupExtensions`) rethrows what the member throws, so the exception does not

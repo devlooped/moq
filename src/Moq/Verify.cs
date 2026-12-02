@@ -61,10 +61,10 @@ namespace Moq
         /// <param name="message">Optional user message to show.</param>
         internal static void CalledImpl<T>(Func<T> function, Sdk.Times times = default, string? message = null)
         {
-            using (new SetupScope())
+            using (SetupFactory.Begin())
             {
                 function();
-                var setup = MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>();
+                var setup = SetupFactory.Current();
                 var mock = MockRuntime.Get((MockContext.CurrentInvocation ?? CallContext.ThrowUnexpectedNull<IMethodInvocation>()).Target);
                 var calls = mock.Invocations.Where(x => setup.AppliesTo(x));
                 if (!times.Validate(calls.Count()))
@@ -108,10 +108,10 @@ namespace Moq
         /// <param name="message">Optional user message to show.</param>
         internal static void CalledImpl(Action action, Sdk.Times times = default, string? message = null)
         {
-            using (new SetupScope())
+            using (SetupFactory.Begin())
             {
                 action();
-                var setup = MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>();
+                var setup = SetupFactory.Current();
                 var mock = MockRuntime.Get((MockContext.CurrentInvocation ?? CallContext.ThrowUnexpectedNull<IMethodInvocation>()).Target);
                 var calls = mock.Invocations.Where(x => setup.AppliesTo(x));
                 if (!times.Validate(calls.Count()))
@@ -157,10 +157,10 @@ namespace Moq
         /// <param name="calls">Actual calls that match the given <paramref name="function"/>.</param>
         public static void Calls(Func<object> function, Action<IEnumerable<IMethodInvocation>> calls)
         {
-            using (new SetupScope())
+            using (SetupFactory.Begin())
             {
                 function();
-                var setup = MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>();
+                var setup = SetupFactory.Current();
                 var mock = MockRuntime.Get((MockContext.CurrentInvocation ?? CallContext.ThrowUnexpectedNull<IMethodInvocation>()).Target);
                 calls.Invoke(mock.Invocations.Where(x => setup.AppliesTo(x)));
             }
@@ -174,10 +174,10 @@ namespace Moq
         /// <param name="calls">Actual calls that match the given <paramref name="action"/>.</param>
         public static void Calls(Action action, Action<IEnumerable<IMethodInvocation>> calls)
         {
-            using (new SetupScope())
+            using (SetupFactory.Begin())
             {
                 action();
-                var setup = MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>();
+                var setup = SetupFactory.Current();
                 var mock = MockRuntime.Get((MockContext.CurrentInvocation ?? CallContext.ThrowUnexpectedNull<IMethodInvocation>()).Target);
                 calls.Invoke(mock.Invocations.Where(x => setup.AppliesTo(x)));
             }
@@ -256,7 +256,7 @@ namespace Moq
             public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
             {
                 var mock = MockRuntime.Get(invocation.Target);
-                var setup = MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>();
+                var setup = SetupFactory.Current();
                 if (!mock.Invocations.Any(x => setup.AppliesTo(x)))
                     throw new VerifyException(mock, setup);
 
@@ -275,7 +275,7 @@ namespace Moq
             public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
             {
                 var mock = MockRuntime.Get(invocation.Target);
-                var setup = MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>();
+                var setup = SetupFactory.Current();
                 if (mock.Invocations.Any(x => setup.AppliesTo(x)))
                     throw new VerifyException(mock, setup);
 

@@ -46,14 +46,35 @@ namespace Moq.Sdk
         }
 
         /// <summary>
+        /// Fails when a setup or a verification ends with argument matchers still pushed in the 
+        /// current <see cref="CallContext{T}"/>: no argument of the invocations it made took them. 
+        /// The matchers are removed, so that the next setup does not take them.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="Freeze"/> cannot tell on its own: a matcher it does not take can be meant
+        /// for a later invocation of the same setup, as in <c>mock.Child.TryParse(ref input)</c>
+        /// after <c>string input = Any&lt;string&gt;()</c>.
+        /// </remarks>
+        /// <param name="setup">The setup of the last member invoked, named in the message.</param>
+        /// <exception cref="UnusedMatcherException">Matchers were still pushed.</exception>
+        public static void ThrowIfUnusedMatchers(IMockSetup setup)
+        {
+            var unused = TakeMatchers();
+            if (unused.Length != 0)
+                throw new UnusedMatcherException(ThisAssembly.Strings.UnusedMatchers(
+                    Render(setup.Invocation), string.Join(", ", unused.Select(x => x.ToString()))));
+        }
+
+        /// <summary>
         /// Freezes the argument matchers for the given method invocation, taking the collected 
         /// matchers so far in the <see cref="CallContext{T}"/> with the key <see cref="Queue{IArgumentMatcher}"/>.
         /// </summary>
         /// <remarks>
         /// A pushed matcher reaches the invocation as the default value of its type, so the queued
-        /// matchers go, in order, to the arguments that have the default value of a type the matcher
+        /// matchers go, in order, to the arguments that have that value and a type the matcher
         /// is assignable to. That is only certain when every such argument takes a matcher:
         /// <c>Add(0, Any&lt;int&gt;())</c> and <c>Add(Any&lt;int&gt;(), 0)</c> are the same invocation.
+        /// A matcher that no argument takes stays pushed, see <see cref="ThrowIfUnusedMatchers"/>.
         /// Two kinds of argument are never taken for a matcher:
         /// <list type="bullet">
         /// <item>An <see langword="out"/> argument, which is not an input and matches any value.</item>
@@ -94,14 +115,14 @@ namespace Moq.Sdk
 
                 if (CanBeMatcher(pushed, type, argument))
                 {
-                    if (queue.Count != 0 && type.IsAssignableFrom(queue.Peek().ArgumentType))
+                    if (queue.Count != 0 && IsMatcher(queue.Peek(), type, argument))
                     {
                         matchers[i] = queue.Dequeue();
                         (candidates ??= new()).Add(parameter.Name);
                         continue;
                     }
 
-                    if (!IsOmitted(parameter, argument))
+                    if (!IsOmitted(parameter, type, argument))
                     {
                         (candidates ??= new()).Add(parameter.Name);
                         ambiguous = true;
@@ -116,39 +137,62 @@ namespace Moq.Sdk
                 // None of the matchers can be trusted to belong to a later invocation either.
                 queue.Clear();
                 throw new AmbiguousMatcherException(ThisAssembly.Strings.AmbiguousMatchers(
-                    invocation.MethodBase.Name + "(" + string.Join(", ", arguments.Select(x => Render(x.Parameter))) + ")",
-                    string.Join(", ", candidates!.Select(name => "'" + name + "'"))));
+                    Render(invocation), string.Join(", ", candidates!.Select(name => "'" + name + "'"))));
             }
 
             return new MockSetup(invocation, matchers);
         }
 
         /// <summary>
-        /// Whether the argument has the value that <see cref="Push{T}(IArgumentMatcher)"/> returns
-        /// for a matcher that its type can take.
+        /// Whether the argument can be one of the pushed matchers.
         /// </summary>
         static bool CanBeMatcher(IArgumentMatcher[] pushed, Type type, object? argument)
         {
             foreach (var matcher in pushed)
             {
-                if (type.IsAssignableFrom(matcher.ArgumentType))
-                    return argument == null || Equals(argument, defaults.GetDefault(type));
+                if (IsMatcher(matcher, type, argument))
+                    return true;
             }
 
             return false;
         }
 
+        /// <summary>
+        /// Whether the argument is what <see cref="Push{T}(IArgumentMatcher)"/> returned for the
+        /// matcher, as a parameter of the given type receives it: the default value of the type of
+        /// the matcher. A parameter the matcher is assignable to takes that value unchanged, so
+        /// <c>Any&lt;int&gt;()</c> is <c>0</c> for an <see cref="int"/>, a nullable <see cref="int"/> or
+        /// an <see cref="object"/> parameter. The compiler accepts it for a <see cref="long"/> one
+        /// too, but the matcher never matches the <see cref="long"/> values of the actual calls.
+        /// </summary>
+        static bool IsMatcher(IArgumentMatcher matcher, Type type, object? argument)
+            => type.IsAssignableFrom(matcher.ArgumentType) && IsDefault(matcher.ArgumentType, argument);
+
+        /// <summary>
+        /// Whether the value is the default value of the type, as the mock receives it: boxed.
+        /// </summary>
+        static bool IsDefault(Type type, object? value)
+            => value == null ?
+                !type.IsValueType || Nullable.GetUnderlyingType(type) != null :
+                value.GetType() == type && Equals(value, defaults.GetDefault(type));
+
+        /// <summary>
+        /// Whether the argument is the declared default value of an optional parameter,
+        /// which is what the mock receives when the call leaves it out.
+        /// </summary>
+        static bool IsOmitted(ParameterInfo parameter, Type type, object? argument)
+            => parameter.IsOptional &&
+               (parameter.HasDefaultValue && parameter.DefaultValue != null ?
+                   Equals(argument, parameter.DefaultValue) :
+                   IsDefault(type, argument));
+
+        static string Render(IMethodInvocation invocation)
+            => invocation.MethodBase.Name + "(" + string.Join(", ", invocation.Arguments.Select(x => Render(x.Parameter))) + ")";
+
         static string Render(ParameterInfo parameter)
             => (parameter.ParameterType.IsByRef && parameter.IsOut ?
                 "out " + parameter.ParameterType.GetElementType()!.GetFormattedName() :
+                (parameter.IsDefined(typeof(ParamArrayAttribute), false) ? "params " : "") +
                 parameter.ParameterType.GetFormattedName()) + " " + parameter.Name;
-
-        /// <summary>
-        /// Whether the argument can be the declared default value of an optional parameter
-        /// that the call left out. The argument has the default value of its type.
-        /// </summary>
-        static bool IsOmitted(ParameterInfo parameter, object? argument)
-            => parameter.IsOptional &&
-               (!parameter.HasDefaultValue || parameter.DefaultValue == null || Equals(argument, parameter.DefaultValue));
     }
 }
