@@ -78,7 +78,7 @@ generation on a null candidate type; `Scenarios/RecursiveUnmockableReturns.cs` c
 initializer that registers a typed constructor delegate for every generated mock, keyed by the
 generator attribute, the requesting assembly and the set of mocked types. `CreateMock` looks the
 mock up there: no type name lookup, no `Activator`, safe for trimming and Native AOT. A delegate
-mock is registered as the delegate bound to the generated instance, which is why `Mock.Create`
+mock is registered as the delegate bound to the generated instance, which is why `MockRuntime.Get`
 unwraps `Delegate.Target`. The registrations need C# 9 (`ST020`).
 
 The generator attribute keeps the generators of a project apart. `StaticMockFactory` passes
@@ -87,6 +87,18 @@ The generator attribute keeps the generators of a project apart. `StaticMockFact
 the registrations class from that attribute, so a project can have a stunt and a mock of the same
 type. `src/Acceptance/Compiled.Stunts` covers it against the packed Moq, in a project that references
 Stunts directly: `Stunt.Of<T>()` is not available through the Moq dependency alone.
+
+`Mock.Create` creates a mock through `MockInitializer.Create`, so that it is a mock while its
+constructor runs, as `StuntReference.ToObject` does for a stunt: the mock is created inside
+`BehaviorPipelineFactory.UseAmbient`, with a factory that returns the Moq pipeline for a mock and
+the pipeline of the factory it hides for any other stunt. A member that a base constructor invokes
+returns the default value, is recorded, and throws on a strict mock, as after construction. The
+factory does not get the instance, so the first behavior of that pipeline sets the `Behavior` and
+the default value provider on the runtime at the first invocation, and ends the constructor
+invocation, which is neither recorded nor rejected. A run-time proxy creates its pipeline on its
+first intercepted call and does not send its constructor through it, so `Create` reads the runtime
+before it leaves the scope and ends the construction there. `Scenarios/Construction.cs` and
+`ConstructionTests` cover both kinds of mocks.
 
 ### Packaging the generator
 
