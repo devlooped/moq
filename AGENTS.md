@@ -127,3 +127,34 @@ without it because the mock generator needs the Stunts generator). Installing th
   generator call and no access through a mock names cannot be requested.
 - A mock that was not generated throws the `NotSupportedException` of `CompiledStuntFactory`, whose
   message suggests `[assembly: Stunt<...>]`. That does not generate a mock.
+
+## Argument matchers
+
+`Arg.Any<T>()` and the other matchers push an `IArgumentMatcher` on a queue of the call context and
+return `default(T)`, so the mock receives a default value where the matcher was written.
+`MockSetup.Freeze` runs on every invocation of a mock and turns the invocation and that queue into
+the setup: the queued matchers go, in order, to the arguments that have the default value of a type
+the matcher is assignable to, and every other argument becomes a `ValueMatcher`.
+
+A value does not say where the matcher was written: `Add(0, Any<int>())` and `Add(Any<int>(), 0)`
+reach the mock as the same invocation with the same queue. `Freeze` therefore throws
+`AmbiguousMatcherException` when an argument that could be one of the queued matchers (default
+value, assignable type) gets none. The message names the member and those arguments, and the queue
+is cleared. Every queued matcher counts, not only the next one, because named arguments are
+evaluated in the order they are written.
+
+Two kinds of argument never count:
+
+- An `out` argument is not an input. It gets an `AnyMatcher`, and `SetupRef` pushes no matcher for it.
+- An optional parameter that has its declared default value and gets no matcher is taken as left out
+  of the call. Without that, `Find(Any<string>())` would be ambiguous for
+  `Find(string name, string? scope = null)`. The cost is that `Find(null, Any<string>())` is read the
+  same way, as `Find(Any<string>(), null)`: only a compile-time check can tell them apart.
+
+The default value is the one of the language (`null`, `0`), from a `DefaultValueProvider(false)`,
+because that is what a matcher returns. The provider of the mock returns an empty array or a
+completed task for some types.
+
+Typed setups with `ref` or `out` parameters and `SetupRef` invoke the member through a delegate.
+`InvokeUnwrapped` (`SetupExtensions`) rethrows what the member throws, so the exception does not
+arrive inside a `TargetInvocationException`.

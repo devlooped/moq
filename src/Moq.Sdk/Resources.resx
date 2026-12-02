@@ -138,4 +138,7 @@
   <data name="UnexpectedNullContextState" xml:space="preserve">
     <value>Did not expect the call context to have a null value for key '{0}'.</value>
   </data>
+  <data name="AmbiguousMatchers" xml:space="preserve">
+    <value>Cannot tell which arguments of '{0}' are argument matchers. A matcher is passed as the default value of its type, and that is the value of: {1}. Use a matcher for each of those arguments, in the order of the parameters. To match only a default value, use a condition, as in Any&lt;int&gt;(x =&gt; x == 0).</value>
+  </data>
 </root>

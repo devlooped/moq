@@ -75,7 +75,7 @@ namespace Moq.Sdk
 
             using (Begin())
             {
-                member.DynamicInvoke(arguments);
+                member.InvokeUnwrapped(arguments);
                 return Create<TDelegate, TResult>();
             }
         }
@@ -87,7 +87,7 @@ namespace Moq.Sdk
 
             using (Begin())
             {
-                member.DynamicInvoke(arguments);
+                member.InvokeUnwrapped(arguments);
                 return Create<TDelegate>();
             }
         }

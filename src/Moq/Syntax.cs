@@ -117,13 +117,16 @@ namespace Moq
                 for (var i = 0; i < arguments.Length; i++)
                 {
                     var parameter = parameters[i];
+                    // An out argument is not an input: it takes no matcher (it matches any value) and no value.
+                    if (parameter.ParameterType.IsByRef && parameter.IsOut)
+                        continue;
+
                     var type = parameter.ParameterType.IsByRef ? parameter.ParameterType.GetElementType()! : parameter.ParameterType;
                     MockSetup.Push(new AnyMatcher(type));
-                    if (!parameter.IsOut)
-                        arguments[i] = defaults.GetDefault(type);
+                    arguments[i] = defaults.GetDefault(type);
                 }
 
-                member.DynamicInvoke(arguments);
+                member.InvokeUnwrapped(arguments);
                 return new SetupHandle<TDelegate>(SetupFactory.Current());
             }
         }

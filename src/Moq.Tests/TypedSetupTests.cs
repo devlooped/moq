@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Threading.Tasks;
@@ -82,6 +83,119 @@ namespace Moq.Tests
             calculator.Object.Store("a", 7);
 
             Assert.Equal(2, matches);
+        }
+
+        public interface IMatching
+        {
+            string Join(string a, string b, string c);
+            string Find(string name, string? scope = null);
+            string Retry(int delay, int times = 3);
+            bool TryGet(out string value, string key);
+            int Count(IEnumerable<int> items);
+            int Sum(int[] items);
+        }
+
+        [Fact]
+        public void DefaultArgumentBesideMatcherOfSameTypeIsAmbiguous()
+        {
+            var calculator = Mock.Get(Mock.Of<ICalculator>());
+
+            var exception = Assert.Throws<AmbiguousMatcherException>(() => calculator.Add(0, Any<int>()));
+
+            Assert.Contains("Add(int x, int y)", exception.Message);
+            Assert.Contains("'x', 'y'", exception.Message);
+            // The arguments are the same when the matcher comes first.
+            Assert.Throws<AmbiguousMatcherException>(() => calculator.Add(Any<int>(), 0));
+            Assert.Throws<AmbiguousMatcherException>(() => Setup(() => calculator.Object.Add(0, Any<int>())));
+            Assert.Throws<AmbiguousMatcherException>(() => Verify.Called(calculator).Add(0, Any<int>()));
+        }
+
+        [Fact]
+        public void MatcherForDefaultValueIsNotAmbiguous()
+        {
+            var calculator = Mock.Get(Mock.Of<ICalculator>());
+
+            calculator.Add(Any<int>(x => x == 0), Any<int>()).Returns(42);
+
+            Assert.Equal(42, calculator.Object.Add(0, 7));
+            Assert.Equal(0, calculator.Object.Add(7, 0));
+        }
+
+        [Fact]
+        public void DefaultArgumentBeforeMatchersOfSameTypeIsAmbiguous()
+        {
+            var mock = new Mock<IMatching>();
+
+            var exception = Assert.Throws<AmbiguousMatcherException>(() => mock.Join(null, Any<string>(), Any<string>()));
+
+            Assert.Contains("'a', 'b', 'c'", exception.Message);
+
+            mock.Join(Any<string>(x => x == null), Any<string>(), Any<string>()).Returns("x");
+
+            Assert.Equal("x", mock.Object.Join(null, "a", "b"));
+            Assert.Null(mock.Object.Join("a", "b", null));
+        }
+
+        [Fact]
+        public void DefaultRefArgumentBesideMatcherIsAmbiguous()
+        {
+            var calculator = Mock.Get(Mock.Of<ICalculator>());
+            int x = Any<int>(), y = 0;
+
+            Assert.Throws<AmbiguousMatcherException>(() => calculator.TryAdd(ref x, ref y, out _));
+        }
+
+        [Fact]
+        public void MatchersOutOfParameterOrderAreAmbiguous()
+        {
+            var calculator = Mock.Get(Mock.Of<ICalculator>());
+            var matches = 0;
+
+            Assert.Throws<AmbiguousMatcherException>(() => calculator.Store(value: Any<int>(), name: Any<string>()));
+
+            // The failed setup leaves no matcher behind for the next one.
+            calculator.Store(null!, 7).Callback(() => matches++);
+
+            calculator.Object.Store("a", 7);
+            calculator.Object.Store(null!, 7);
+
+            Assert.Equal(1, matches);
+        }
+
+        [Fact]
+        public void OmittedOptionalArgumentIsNotAmbiguous()
+        {
+            var mock = new Mock<IMatching>();
+
+            mock.Find(Any<string>()).Returns("found");
+
+            Assert.Equal("found", mock.Object.Find("a"));
+            Assert.Null(mock.Object.Find("a", "scope"));
+            // An optional argument is not left out when its value is not the declared default.
+            Assert.Throws<AmbiguousMatcherException>(() => mock.Retry(Any<int>(), 0));
+        }
+
+        [Fact]
+        public void OutArgumentTakesNoMatcher()
+        {
+            var mock = new Mock<IMatching>();
+            var value = "previous";
+
+            mock.TryGet(out _, Any<string>()).Returns(true);
+
+            Assert.True(mock.Object.TryGet(out value, "key"));
+        }
+
+        [Fact]
+        public void MatchesArgumentOfTypeWithNonNullDefaultValue()
+        {
+            var mock = new Mock<IMatching>();
+
+            mock.Count(Any<IEnumerable<int>>()).Returns(1);
+            mock.Sum(Any<int[]>()).Returns(2);
+
+            Assert.Equal(1, mock.Object.Count(new[] { 1 }));
+            Assert.Equal(2, mock.Object.Sum(new[] { 1 }));
         }
 
         static IArgumentCollection InvocationWithTwoArguments()
