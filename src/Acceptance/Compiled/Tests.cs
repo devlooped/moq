@@ -68,6 +68,30 @@ public class Tests
     }
 
     [Fact]
+    public void AmbiguousMatcher()
+    {
+        var calc = new Mock<ICalculator>();
+
+        Assert.Throws<AmbiguousMatcherException>(() => calc.Add(0, Any<int>()));
+
+        calc.Add(Any<int>(x => x == 0), Any<int>()).Returns(42);
+
+        Assert.Equal(42, calc.Object.Add(0, 7));
+        Assert.Equal(0, calc.Object.Add(7, 0));
+    }
+
+    [Fact]
+    public void OmittedOptionalArgument()
+    {
+        var finder = new Mock<IFinder>();
+
+        finder.Find(Any<string>()).Returns("found");
+
+        Assert.Equal("found", finder.Object.Find("a"));
+        Assert.Null(finder.Object.Find("a", "scope"));
+    }
+
+    [Fact]
     public void RecursiveSetup()
     {
         var calc = new Mock<ICalculator, IDisposable>();
@@ -185,6 +209,11 @@ public interface IEnvironment
 public interface IParser
 {
     bool TryParse(string input, out DateTimeOffset date);
+}
+
+public interface IFinder
+{
+    string? Find(string name, string? scope = null);
 }
 
 public interface ICustomized { }

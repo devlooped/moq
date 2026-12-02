@@ -86,16 +86,7 @@ namespace Moq
             for (var i = 0; i < values.Length; i++)
                 values[i] = arguments.GetValue(i);
 
-            object? result;
-            try
-            {
-                result = handler.DynamicInvoke(values);
-            }
-            catch (TargetInvocationException e) when (e.InnerException != null)
-            {
-                ExceptionDispatchInfo.Capture(e.InnerException).Throw();
-                throw;
-            }
+            var result = handler.InvokeUnwrapped(values);
 
             for (var i = 0; i < values.Length; i++)
             {
@@ -104,6 +95,23 @@ namespace Moq
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Invokes a delegate with the given values, which receive any ref/out values it sets,
+        /// throwing what it throws rather than a <see cref="TargetInvocationException"/>.
+        /// </summary>
+        internal static object? InvokeUnwrapped(this Delegate target, object?[] values)
+        {
+            try
+            {
+                return target.DynamicInvoke(values);
+            }
+            catch (TargetInvocationException e) when (e.InnerException != null)
+            {
+                ExceptionDispatchInfo.Capture(e.InnerException).Throw();
+                throw;
+            }
         }
 
         /// <summary>
