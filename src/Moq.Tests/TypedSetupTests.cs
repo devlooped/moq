@@ -437,6 +437,62 @@ namespace Moq.Tests
             Assert.Equal(42, calculator.Object.Memory.Recall());
         }
 
+        public class Customer { }
+
+        public interface IRepository
+        {
+            Customer Current { get; }
+            Customer this[int id] { get; }
+            Customer Find(int id);
+            Customer TryFind(int id, out bool found);
+        }
+
+        [Fact]
+        public void SetupOfMockableMemberCreatesNoMock()
+        {
+            var repository = new Mock<IRepository>();
+
+            repository.Current.Get();
+            repository[1].Get();
+            repository.Find(1);
+            repository.TryFind(1, out _);
+
+            Assert.Null(repository.Object.Current);
+            Assert.Null(repository.Object[1]);
+            Assert.Null(repository.Object.Find(1));
+            Assert.Null(repository.Object.TryFind(1, out _));
+        }
+
+        [Fact]
+        public void SetupOfMockableMemberKeepsReturnedValue()
+        {
+            var repository = new Mock<IRepository>();
+            var customer = new Customer();
+            var calls = 0;
+
+            repository.Find(1).Returns(customer);
+            // Neither a second setup of the member nor its verification replaces the value with a mock.
+            repository.Find(1).Callback(() => calls++);
+
+            Assert.Same(customer, repository.Object.Find(1));
+            Verify.Called(repository).Find(1);
+            Assert.Same(customer, repository.Object.Find(1));
+            Assert.Equal(2, calls);
+        }
+
+        [Fact]
+        public void SetupOfMockableMemberKeepsRecursiveMock()
+        {
+            var calculator = Mock.Get(Mock.Of<ICalculator>());
+            var reads = 0;
+
+            Setup(() => calculator.Object.Memory.Recall()).Returns(42);
+            calculator.Memory.Get().Callback(() => reads++);
+
+            Assert.Equal(42, calculator.Object.Memory.Recall());
+            Assert.Equal(1, reads);
+        }
+
         [Fact]
         public void RaisesEvents()
         {

@@ -77,7 +77,7 @@ namespace Moq
 
             // The value matchers (if any) were pushed before our key matchers are replayed.
             var values = MockSetup.TakeMatchers();
-            using (SetupFactory.Begin())
+            using (SetupFactory.Begin(CaptureMode.Member))
             {
                 foreach (var matcher in matchers)
                     MockSetup.Push(matcher);
@@ -91,7 +91,7 @@ namespace Moq
 
         IMockSetup SetupGetter()
         {
-            using (SetupFactory.Begin())
+            using (SetupFactory.Begin(CaptureMode.Member))
             {
                 foreach (var matcher in matchers)
                     MockSetup.Push(matcher);

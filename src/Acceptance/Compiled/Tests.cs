@@ -107,6 +107,32 @@ public class Tests
     }
 
     [Fact]
+    public void TypedSetupsOfUnmockedTypes()
+    {
+        var repo = new Mock<IRepository>();
+        var customer = new Customer();
+        var session = new Session();
+
+        repo.Current.Returns(customer);
+        repo.Find(1).Returns(customer);
+        repo.Open().Returns(session);
+        repo.Get(typeof(int)).Returns(42);
+
+        AssertReturns(repo.Object, customer, session, 42);
+        Verify.Called(repo).Find(1);
+    }
+
+    // Reads the members away from the test: an access through the mock there would make the
+    // mock generator compile a mock of each returned type, which a typed setup must not need.
+    static void AssertReturns(IRepository repo, Customer customer, ISession session, object value)
+    {
+        Assert.Same(customer, repo.Current);
+        Assert.Same(customer, repo.Find(1));
+        Assert.Same(session, repo.Open());
+        Assert.Equal(value, repo.Get(typeof(int)));
+    }
+
+    [Fact]
     public void RecursiveSetup()
     {
         var calc = new Mock<ICalculator, IDisposable>();
@@ -235,6 +261,20 @@ public interface IFinder
 }
 
 public interface ICustomized { }
+
+public interface IRepository
+{
+    Customer Current { get; }
+    Customer Find(int id);
+    ISession Open();
+    object Get(Type type);
+}
+
+public class Customer { }
+
+public interface ISession { }
+
+public class Session : ISession { }
 
 namespace Moq
 {
