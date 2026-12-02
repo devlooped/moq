@@ -77,7 +77,7 @@ namespace Moq
         /// </summary>
         public static ISetup<Func<IArgumentCollection, TResult>, TResult> Setup<TResult>(Func<TResult> member)
         {
-            using (SetupFactory.Begin())
+            using (SetupFactory.Begin(CaptureMode.Chain))
             {
                 member();
                 return new SetupHandle<Func<IArgumentCollection, TResult>, TResult>(SetupFactory.Current(), IsTyped: false);
@@ -91,7 +91,7 @@ namespace Moq
         /// </summary>
         public static ISetup<Action<IArgumentCollection>> Setup(Action member)
         {
-            using (SetupFactory.Begin())
+            using (SetupFactory.Begin(CaptureMode.Chain))
             {
                 member();
                 return new SetupHandle<Action<IArgumentCollection>>(SetupFactory.Current(), IsTyped: false);
@@ -109,7 +109,7 @@ namespace Moq
             if (member == null)
                 throw new ArgumentNullException(nameof(member));
 
-            using (SetupFactory.Begin())
+            using (SetupFactory.Begin(CaptureMode.Chain))
             {
                 var parameters = member.GetMethodInfo().GetParameters();
                 var arguments = new object?[parameters.Length];

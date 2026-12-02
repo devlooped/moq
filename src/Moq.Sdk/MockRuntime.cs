@@ -76,7 +76,7 @@ namespace Moq.Sdk
         /// </summary>
         public static IEnumerable<IMethodInvocation> InvocationsFor(Action action)
         {
-            using (new SetupScope())
+            using (new SetupScope(verifying: true))
             {
                 action();
                 var setup = MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>();

@@ -61,7 +61,7 @@ namespace Moq
         /// <param name="message">Optional user message to show.</param>
         internal static void CalledImpl<T>(Func<T> function, Sdk.Times times = default, string? message = null)
         {
-            using (SetupFactory.Begin())
+            using (SetupFactory.Begin(verifying: true))
             {
                 function();
                 var setup = SetupFactory.Current();
@@ -108,7 +108,7 @@ namespace Moq
         /// <param name="message">Optional user message to show.</param>
         internal static void CalledImpl(Action action, Sdk.Times times = default, string? message = null)
         {
-            using (SetupFactory.Begin())
+            using (SetupFactory.Begin(verifying: true))
             {
                 action();
                 var setup = SetupFactory.Current();
@@ -157,7 +157,7 @@ namespace Moq
         /// <param name="calls">Actual calls that match the given <paramref name="function"/>.</param>
         public static void Calls(Func<object> function, Action<IEnumerable<IMethodInvocation>> calls)
         {
-            using (SetupFactory.Begin())
+            using (SetupFactory.Begin(verifying: true))
             {
                 function();
                 var setup = SetupFactory.Current();
@@ -174,7 +174,7 @@ namespace Moq
         /// <param name="calls">Actual calls that match the given <paramref name="action"/>.</param>
         public static void Calls(Action action, Action<IEnumerable<IMethodInvocation>> calls)
         {
-            using (SetupFactory.Begin())
+            using (SetupFactory.Begin(verifying: true))
             {
                 action();
                 var setup = SetupFactory.Current();

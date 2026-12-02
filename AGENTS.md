@@ -146,6 +146,26 @@ without it because the mock generator needs the Stunts generator). Installing th
 mocked has no value, it creates a mock of that type and makes it the value the setup returns, so
 `Setup(() => mock.Object.Child.Value)` sets up `Value` on the mock that `Child` returns.
 
+Whether a member gets that mock, and when, depends on the `CaptureMode` of the `SetupFactory.Begin`
+scope it is invoked in:
+
+- `CaptureMode.Member`: the member of a generated typed setup is the one being set up, never a step
+  towards it, so `RecursiveMockBehavior` does not apply. After `calc.Memory.Get();` alone,
+  `calc.Object.Memory` is `null` on a loose mock. Compiled mocks depend on that: `repo.Find(1)` does
+  not bind in the compilation the mock generator sees, because the setup extensions come from
+  another generator, so the mock of the type `Find` returns is not generated, and creating it throws
+  `NotSupportedException`.
+- `CaptureMode.Chain`: a syntax setup (`Setup(() => ...)`, `SetupRef`). Its last member is the one
+  set up, and the lambda only tells which one that is when it returns, so `SetupFactory` defers the
+  mock and keeps it when a member is invoked on it: only then was it a step.
+- `CaptureMode.None`: `using (Setup())` and the verifications. Every member gets a mock, the last one
+  included.
+
+So no setup replaces the value or the handler given to `Returns` for its member with a mock. A
+verification (`Verify` with a lambda, `MockRuntime.InvocationsFor`, any `SetupScope(verifying: true)`)
+never keeps the mock either: it must not change what a mock returns. It still uses the mock a setup
+kept, which is where the calls through it were recorded.
+
 The new mock is configured as the mock it comes from, as inner mocks are in Moq 4. When it is
 created, it gets:
 
@@ -158,6 +178,11 @@ created, it gets:
 Because mocks share behavior instances, setting `DefaultValue` replaces the `DefaultValueBehavior`
 of the mock with one for the new provider. Changing the behavior in place would change the provider
 of every mock that has it.
+
+`src/Acceptance/Compiled` covers typed setups of members that return a class, an interface and
+`object`. It reads them in a method that takes the mocked interface: an access through the mock in
+the test makes the generator compile the mock of the returned type, and the test passes without
+the capture mode.
 
 ## Argument matchers
 
@@ -212,28 +237,3 @@ A block the test opens with `using (Setup())` is not checked.
 Typed setups with `ref` or `out` parameters and `SetupRef` invoke the member through a delegate.
 `InvokeUnwrapped` (`SetupExtensions`) rethrows what the member throws, so the exception does not
 arrive inside a `TargetInvocationException`.
-
-## Recursive mocks
-
-A setup invokes its member inside a `SetupScope`. There `RecursiveMockBehavior` gives a member that
-returns a type that can be mocked a mock of that type, and makes it the value the setup returns.
-That is how `Setup(() => mock.Object.Child.Value)` walks through `Child`.
-
-The member of a generated typed setup is the one being set up, never a step towards it, so it gets
-no mock: `SetupFactory` invokes it in `CaptureMode.Member`, where `RecursiveMockBehavior` does not
-apply. After `calc.Memory.Get();` alone, `calc.Object.Memory` is `null` on a loose mock. Two things
-depend on that:
-
-- Compiled mocks. `repo.Find(1)` does not bind in the compilation the mock generator sees, because
-  the setup extensions come from another generator. The mock of the type `Find` returns is not
-  generated, and creating it throws `NotSupportedException`.
-- The value given to `Returns`. A mock created by a later setup or verification of the same member
-  would replace it.
-
-`Setup(() => ...)`, `SetupRef` and `using (Setup())` run in `CaptureMode.None`: every member they
-invoke gets a mock, the last one included.
-
-`src/Acceptance/Compiled` covers typed setups of members that return a class, an interface and
-`object`. It reads them in a method that takes the mocked interface: an access through the mock in
-the test makes the generator compile the mock of the returned type, and the test passes without
-the capture mode.

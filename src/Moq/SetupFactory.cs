@@ -1,23 +1,30 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading;
 
 namespace Moq.Sdk
 {
     /// <summary>
-    /// What the member invoked within a <see cref="SetupFactory.Begin"/> scope is to its setup.
+    /// What the members invoked within a <see cref="SetupFactory.Begin"/> scope are to its setup.
     /// </summary>
     enum CaptureMode
     {
         /// <summary>
-        /// No typed setup is capturing: the member can be a step towards the one being set up, as
-        /// <c>Child</c> in <c>Setup(() => mock.Object.Child.Value)</c>, so it returns a recursive mock.
+        /// Every member invoked returns a recursive mock, the last one included, as in a verification.
         /// </summary>
         None,
         /// <summary>
         /// The member a typed setup sets up, which gets no recursive mock.
         /// </summary>
         Member,
+        /// <summary>
+        /// The members of a syntax setup, as <c>Child</c> and <c>Value</c> in
+        /// <c>Setup(() => mock.Object.Child.Value)</c>. The last one is the member set up, and
+        /// the ones before it are steps towards it, so a member keeps the recursive mock it
+        /// returns only once a member is invoked on that mock.
+        /// </summary>
+        Chain,
     }
 
     /// <summary>
@@ -27,12 +34,12 @@ namespace Moq.Sdk
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class SetupFactory
     {
-        static readonly AsyncLocal<CaptureMode> captureMode = new AsyncLocal<CaptureMode>();
+        static readonly AsyncLocal<Scope?> current = new();
 
         /// <summary>
         /// The mode of the <see cref="Begin"/> scope in the running execution context.
         /// </summary>
-        internal static CaptureMode Mode => captureMode.Value;
+        internal static CaptureMode Mode => current.Value?.Mode ?? CaptureMode.None;
 
         /// <summary>
         /// Invokes a typed setup member and returns the setup it produced.
@@ -76,10 +83,45 @@ namespace Moq.Sdk
         /// Begins the scope of a setup or a verification, whose setup <see cref="Current"/>
         /// gets once its member was invoked on a mock.
         /// </summary>
-        internal static IDisposable Begin(CaptureMode mode = CaptureMode.None)
+        /// <param name="mode">What the members invoked in the scope are to its setup.</param>
+        /// <param name="verifying">Whether the scope verifies calls: see <see cref="SetupScope.IsVerifying"/>.</param>
+        internal static IDisposable Begin(CaptureMode mode = CaptureMode.None, bool verifying = false)
         {
             MockContext.CurrentSetup = null;
-            return new Scope(mode);
+            return new Scope(mode, verifying);
+        }
+
+        /// <summary>
+        /// Defers <paramref name="keep"/>, which keeps a recursive mock created in a
+        /// <see cref="CaptureMode.Chain"/> scope, until a member is invoked on the mock: only then
+        /// was it a step. Returns <see langword="false"/> outside such a scope, where the mock is kept at once.
+        /// </summary>
+        internal static bool Defer(object mock, Action keep)
+        {
+            if (current.Value is not { Mode: CaptureMode.Chain } scope)
+                return false;
+
+            scope.Deferred.Add((mock, keep));
+            return true;
+        }
+
+        /// <summary>
+        /// Keeps the recursive mocks deferred for <paramref name="target"/>, which a member is invoked on.
+        /// </summary>
+        internal static void Keep(object target)
+        {
+            if (current.Value is not { } scope)
+                return;
+
+            for (var i = scope.Deferred.Count - 1; i >= 0; i--)
+            {
+                if (scope.Deferred[i].Mock == target)
+                {
+                    var keep = scope.Deferred[i].Keep;
+                    scope.Deferred.RemoveAt(i);
+                    keep();
+                }
+            }
         }
 
         /// <summary>
@@ -169,19 +211,29 @@ namespace Moq.Sdk
         }
 
         /// <summary>
-        /// A setup scope with a <see cref="CaptureMode"/>, restored when it is disposed. It also removes
-        /// the argument matchers a failed setup leaves pushed, so that the next setup does not take them.
+        /// A setup scope with a <see cref="CaptureMode"/> and the recursive mocks it deferred, restored
+        /// to the enclosing scope when it is disposed. It also removes the argument matchers a failed
+        /// setup leaves pushed, so that the next setup does not take them.
         /// </summary>
         sealed class Scope : IDisposable
         {
-            readonly SetupScope scope = new();
-            readonly CaptureMode previous = captureMode.Value;
+            readonly SetupScope scope;
+            readonly Scope? previous = current.Value;
 
-            public Scope(CaptureMode mode) => captureMode.Value = mode;
+            public Scope(CaptureMode mode, bool verifying)
+            {
+                scope = new SetupScope(verifying);
+                Mode = mode;
+                current.Value = this;
+            }
+
+            public CaptureMode Mode { get; }
+
+            public List<(object Mock, Action Keep)> Deferred { get; } = new();
 
             public void Dispose()
             {
-                captureMode.Value = previous;
+                current.Value = previous;
                 scope.Dispose();
                 MockSetup.TakeMatchers();
             }
