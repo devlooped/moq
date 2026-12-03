@@ -50,7 +50,7 @@ namespace Moq.Sdk.Tests
 
         public object Target { get; set; }
 
-        public HashSet<Type> SkipBehaviors { get; } = new HashSet<Type>();
+        public ISet<Type> SkipBehaviors { get; } = new HashSet<Type>();
 
         public bool HasImplementation => false;
 

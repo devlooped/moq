@@ -170,19 +170,19 @@ namespace Moq
 
             public bool IsCandidate(SyntaxNode node) => node is CompilationUnitSyntax;
 
-            public IEnumerable<(SyntaxNode source, INamedTypeSymbol[] candidate)> GetCandidates(SyntaxNode node, ProcessorContext context)
+            public IEnumerable<(SyntaxNode Source, ImmutableArray<INamedTypeSymbol> Types)> GetCandidates(SyntaxNode node, ProcessorContext context)
             {
                 if (node is not CompilationUnitSyntax unit)
-                    return Enumerable.Empty<(SyntaxNode, INamedTypeSymbol[])>();
+                    return Enumerable.Empty<(SyntaxNode, ImmutableArray<INamedTypeSymbol>)>();
 
                 var state = states.GetValue(context.Compilation, compilation => new CompilationState(compilation, generatorAttribute));
                 if (state.GeneratorAttribute is not INamedTypeSymbol generatorAttr)
-                    return Enumerable.Empty<(SyntaxNode, INamedTypeSymbol[])>();
+                    return Enumerable.Empty<(SyntaxNode, ImmutableArray<INamedTypeSymbol>)>();
 
                 return GetFileCandidates(unit, state, generatorAttr, context.CancellationToken);
             }
 
-            static IEnumerable<(SyntaxNode source, INamedTypeSymbol[] candidate)> GetFileCandidates(
+            static IEnumerable<(SyntaxNode Source, ImmutableArray<INamedTypeSymbol> Types)> GetFileCandidates(
                 CompilationUnitSyntax unit,
                 CompilationState state,
                 INamedTypeSymbol generatorAttr,
@@ -227,7 +227,7 @@ namespace Moq
             /// Object creations, like <c>new Mock&lt;T, T1&gt;()</c>, whose constructor or created type
             /// is annotated with [MockGenerator], mock the type arguments of the created type.
             /// </summary>
-            static IEnumerable<(SyntaxNode source, INamedTypeSymbol[] candidate)> GetCreatedMocks(
+            static IEnumerable<(SyntaxNode Source, ImmutableArray<INamedTypeSymbol> Types)> GetCreatedMocks(
                 CompilationUnitSyntax unit,
                 List<BaseObjectCreationExpressionSyntax> creations,
                 HashSet<string> localAliases,
@@ -253,7 +253,7 @@ namespace Moq
                             .Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, generatorAttr)))
                         continue;
 
-                    var types = ctor.ContainingType.TypeArguments.OfType<INamedTypeSymbol>().ToArray();
+                    var types = ctor.ContainingType.TypeArguments.OfType<INamedTypeSymbol>().ToImmutableArray();
                     // Open generic or unmockable types are flagged by the corresponding analyzer.
                     if (types.Length != ctor.ContainingType.TypeArguments.Length ||
                         types.Any(type => type.TypeKind == TypeKind.Error || type.GetMembers().OfType<IMethodSymbol>()
@@ -279,7 +279,7 @@ namespace Moq
             /// <summary>
             /// The members accessed through a mock, such as <c>mock.Bar.Baz</c>, return a mock too.
             /// </summary>
-            static IEnumerable<(SyntaxNode source, INamedTypeSymbol[] candidate)> GetRecursiveMocks(
+            static IEnumerable<(SyntaxNode Source, ImmutableArray<INamedTypeSymbol> Types)> GetRecursiveMocks(
                 CompilationUnitSyntax unit,
                 List<VariableDeclaratorSyntax> localDeclarators,
                 List<SyntaxNode> accesses,
@@ -398,7 +398,7 @@ namespace Moq
                     if (!IsMockAccess(semantic, node))
                         continue;
 
-                    yield return (node, new[] { type });
+                    yield return (node, ImmutableArray.Create(type));
                 }
             }
 
