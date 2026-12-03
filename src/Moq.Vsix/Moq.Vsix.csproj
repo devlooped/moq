@@ -20,7 +20,7 @@
 
   <ItemGroup>
     <PackageReference Include="Stunts" />
-    <PackageReference Include="Stunts.CodeAnalysis" />
+    <PackageReference Include="Stunts.CompiledProxy" />
   </ItemGroup>
 
   <!-- The VSSDK build tools and the VS SDK are Windows-only; condition them so the project still loads cross-platform. -->
@@ -59,7 +59,7 @@
     <ItemGroup>
       <VSIXSourceItem Include="@(RuntimeCopyLocalItems)"
                       Condition="'%(NuGetPackageId)' == 'Stunts' or 
-                                 '%(NuGetPackageId)' == 'Stunts.CodeAnalysis'"/>
+                                 '%(Filename)' == 'Stunts.CodeAnalysis'"/>
     </ItemGroup>
   </Target>
 

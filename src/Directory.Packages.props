@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <!-- Sibling ..\stunts\bin is the local 42.42.42 feed. Published packages stay on the beta line. -->
-    <StuntsVersion Condition="'$(StuntsLocalBuild)' != 'true'">[1.0.0-beta.6]</StuntsVersion>
+    <StuntsVersion Condition="'$(StuntsLocalBuild)' != 'true'">[1.0.0-beta.9]</StuntsVersion>
     <StuntsVersion Condition="'$(StuntsLocalBuild)' == 'true'">42.42.42</StuntsVersion>
   </PropertyGroup>
 
@@ -15,7 +15,6 @@
     <PackageVersion Include="NuGetizer" Version="1.5.1" />
     <PackageVersion Update="NuGetizer" Version="42.42.42" Condition="Exists('$(MSBuildThisFileDirectory)..\..\nugetizer\bin\')" />
     <PackageVersion Include="Stunts" Version="$(StuntsVersion)" />
-    <PackageVersion Include="Stunts.CodeAnalysis" Version="$(StuntsVersion)" />
     <PackageVersion Include="Stunts.DynamicProxy" Version="$(StuntsVersion)" />
     <PackageVersion Include="Stunts.CompiledProxy" Version="$(StuntsVersion)" />
     <PackageVersion Include="Microsoft.CSharp" Version="4.7.0" />

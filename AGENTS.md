@@ -3,8 +3,9 @@
 ## Stunts dependency
 
 Moq builds on [Stunts](https://github.com/devlooped/stunts). `StuntsVersion` in `src/Directory.Packages.props`
-pins one exact published version for every Stunts package: `Stunts`, `Stunts.CodeAnalysis`,
-`Stunts.CompiledProxy`, `Stunts.DynamicProxy` and `ManualStunts`.
+pins one exact published version for every Stunts package: `Stunts`, `Stunts.CompiledProxy`,
+`Stunts.DynamicProxy` and `ManualStunts`. `Stunts.CodeAnalysis` has no package of its own: `Moq.CodeFixes`
+and `Moq.Vsix` get it from `Stunts.CompiledProxy`.
 
 A sibling `..\stunts` clone replaces it with its locally packed `42.42.42` build when `..\stunts\bin`
 holds `Stunts.CompiledProxy.42.42.42.nupkg` (`StuntsLocalBuild` in `src/Directory.props`). The check
