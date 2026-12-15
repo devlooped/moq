@@ -10,7 +10,10 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Moq" />
-    <PackageReference Include="ManualStunts" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Sample\*.cs" Link="Sample\%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

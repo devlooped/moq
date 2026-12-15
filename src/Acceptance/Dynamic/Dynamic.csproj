@@ -14,8 +14,11 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Moq" />
     <PackageReference Include="Moq.DynamicProxy" />
-    <PackageReference Include="ManualStunts" />
     <Using Remove="@(Using)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Sample\*.cs" Link="Sample\%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

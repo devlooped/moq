@@ -45,7 +45,6 @@
     <PackageVersion Include="xunit.runner.msbuild" Version="2.4.1" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="2.4.3" />
     <PackageVersion Include="System.ComponentModel.Composition" Version="5.0.0" />
-    <PackageVersion Include="ManualStunts" Version="$(StuntsVersion)" />
   </ItemGroup>
 
   <ItemGroup Label="MSBuild">
