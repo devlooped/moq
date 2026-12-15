@@ -18,8 +18,9 @@ then restores with `nuget.local.config`, which maps the Stunts packages to that 
 
 - `MockNamingConvention`: namespace `Mocks`, suffix `Mock`.
 - `[MockGenerator]` as the attribute that marks generator methods and constructors.
-- Two processors after the Stunts ones: `DefaultImports` for the `Moq.Sdk` and `System.Threading`
-  namespaces, and `CSharpMocked`, which implements `IMocked` on the generated class.
+- One additional processor after the Stunts ones: `CSharpMocked` (`ProcessorPhase.Fixup`), which
+  adds `global::Moq.Sdk.IMocked` and its members to top-level generated classes and records using
+  `global::`-qualified pre-built syntax nodes without descending into member bodies.
 - `MockCandidatesProvider` (`IStuntCandidatesProvider`), for the types to mock that generator method invocations do not name.
 
 Stunts qualifies the generated `pipeline` and `implementation` field accesses with `this`, and keeps
@@ -38,7 +39,11 @@ Stunts disables it for the whole generator, unless it is marked `[SyntaxOnlyProc
 is marked, so it must only rewrite the syntax it receives: reading the compilation, a semantic model
 or a symbol from its `ProcessorContext` is the error `ST022`, reported by the Stunts analyzers when
 `Moq.CompiledProxy` builds. A processor whose output depends on its constructor arguments implements
-`IConfiguredSyntaxProcessor`, as `DefaultImports` does.
+`IConfiguredSyntaxProcessor`, as Stunts' `DefaultImports` does.
+
+Because `CSharpMocked` is marked `[SyntaxOnlyProcessor]` and runs in `ProcessorPhase.Fixup` with no
+extra `DefaultImports`, `MockGenerator` uses Stunts' `DirectStuntEmitter` on cache misses and runs
+only `CSharpMocked` post-emit (avoiding the full 9-stage AST pipeline and `NormalizeWhitespace`).
 
 Mocks have their own folder in the cache. Its name hashes the module versions of the generator,
 Roslyn and the processor assemblies, `Moq.CompiledProxy` included, so a rebuilt `Moq.CompiledProxy`
@@ -51,24 +56,28 @@ time spent in `discover`, `cache`, `process`, `normalize` and `register`.
 
 Discovery is not cached. It runs on every compilation, and it is most of the generator's time once
 the mocks come from the cache, so `MockCandidatesProvider` (matching one `CompilationUnitSyntax` per
-file) avoids binding what cannot reach a mock:
+file) avoids binding method bodies and expressions that cannot reach a mock:
 
 - One `SemanticModel` per syntax tree for the whole generation (`CompilationState`, keyed per
-  `Compilation` with `ConditionalWeakTable`). A model keeps what it binds; a new one per node binds
-  the containing statement again each time.
-- Object creations are bound only when they can create a constructed generic type: a generic name,
-  a using alias, or a target-typed `new()`.
-- Recursive mocks start from the variables that hold a mock: the declarators initialized from a
-  generator call. Finding them binds every declarator initialized from an invocation or an object
-  creation. A member access is then bound only inside a member that declares such a local (the whole
-  file for top-level statements), or when the expression its chain starts at contains the name of a
-  field that holds one.
-- Symbol checks come before `AnalyzeDataFlow`, and the flow of an enclosing lambda is computed once.
+  `Compilation` with `ConditionalWeakTable`), with syntax scanning and per-file candidate discovery
+  parallelized across syntax trees.
+- Known `[MockGenerator]` method and type names are collected once per compilation from MVID-cached
+  PE metadata (`GeneratorMetadataScanner`) and source syntax, so non-mock `new ...()` expressions and
+  variable declarators are skipped before any semantic lookup.
+- Object creations (`new Mock<T>()`, target-typed `new()`) and static generator calls (`Mock.Of<T>()`)
+  are resolved with `GetSpeculativeTypeInfo`/`GetSpeculativeSymbolInfo` at the enclosing type or
+  generic-method signature position (outside method bodies, memoized per scope), avoiding
+  `MethodBodySemanticModel` construction in methods that contain unresolved typed-setup calls.
+- Recursive mocks start from variables initialized by a generator call, distinguishing direct mocks
+  (`Mock.Of<T>()`) from `Mock<T>`/`IMock<T>` wrappers (whose chains cannot reach intercepted members
+  without `.Object`). Unambiguous member chains on uniquely named local or field mocks are walked
+  directly on `INamedTypeSymbol` members without binding the method body; lambdas, overloads,
+  shadowed names, and complex receivers fall back to `SemanticModel` and `AnalyzeDataFlow` (computed
+  once per enclosing lambda).
 
-The rules that decide what is a mock access did not change with any of this: the candidates are the
-same as with one model and one data flow analysis per node. On a synthetic test project of 1,000
-test methods and 37,000 member accesses, discovery went from about a minute to about 1.4 seconds.
-What remains is binding the statements of the members that use mocks.
+`MockSetupGenerator` (`src/Moq.CodeAnalysis`) uses the same per-compilation PE metadata scan and
+type-scope speculative binding per `CompilationUnitSyntax`, and renders extension members in parallel
+via `MockSetupRenderer.RenderBatch` with shared symbol-formatting caches and pooled `StringBuilder`s.
 
 A member returning an array or a type parameter is not a candidate. Stunts fails the whole
 generation on a null candidate type; `Scenarios/RecursiveUnmockableReturns.cs` covers it.

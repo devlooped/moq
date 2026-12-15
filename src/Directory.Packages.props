@@ -1,8 +1,8 @@
 <Project>
 
   <PropertyGroup>
-    <!-- Sibling ..\stunts\bin is the local 42.42.42 feed. Published packages stay on the beta line. -->
-    <StuntsVersion Condition="'$(StuntsLocalBuild)' != 'true'">[1.0.0-beta.9]</StuntsVersion>
+    <!-- Sibling ..\stunts\bin is the local 42.42.42 feed. Published packages pin one exact Stunts release. -->
+    <StuntsVersion Condition="'$(StuntsLocalBuild)' != 'true'">[1.0.0-rc]</StuntsVersion>
     <StuntsVersion Condition="'$(StuntsLocalBuild)' == 'true'">42.42.42</StuntsVersion>
   </PropertyGroup>
 

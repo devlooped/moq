@@ -1,6 +1,7 @@
+using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -23,44 +24,61 @@ namespace Moq.CodeFixes
             context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
             context.RegisterCompilationStartAction(start =>
             {
+                if (CompileTimeStuntsAndUnsafe(start.Options.AnalyzerConfigOptionsProvider.GlobalOptions))
+                    return;
+
                 if (start.Compilation.GetTypeByMetadataName(typeof(MockGeneratorAttribute).FullName!) is not { } generator)
                     return;
+
+                var isGeneratorCache = new ConcurrentDictionary<IMethodSymbol, bool>(SymbolEqualityComparer.Default);
+                var unsafeMemberCache = new ConcurrentDictionary<INamedTypeSymbol, ISymbol?>(SymbolEqualityComparer.Default);
+
+                bool IsGenerator(IMethodSymbol method) => isGeneratorCache.GetOrAdd(
+                    method.OriginalDefinition,
+                    def => HasGenerator(def, generator) ||
+                        (def.MethodKind == MethodKind.Constructor && HasGenerator(def.ContainingType.OriginalDefinition, generator)));
 
                 start.RegisterOperationAction(context =>
                 {
                     var invocation = (IInvocationOperation)context.Operation;
-                    if (IsGenerator(invocation.TargetMethod, generator))
-                        AnalyzeTypes(context, invocation.TargetMethod.TypeArguments);
+                    var method = invocation.TargetMethod;
+                    if (!method.TypeArguments.IsEmpty && IsGenerator(method))
+                        AnalyzeTypes(context, method.TypeArguments, unsafeMemberCache);
                 }, OperationKind.Invocation);
 
                 start.RegisterOperationAction(context =>
                 {
                     var creation = (IObjectCreationOperation)context.Operation;
-                    if (creation.Constructor is { } constructor && IsGenerator(constructor, generator))
-                        AnalyzeTypes(context, constructor.ContainingType.TypeArguments);
+                    if (creation.Constructor is { ContainingType.TypeArguments.IsEmpty: false } constructor && IsGenerator(constructor))
+                        AnalyzeTypes(context, constructor.ContainingType.TypeArguments, unsafeMemberCache);
                 }, OperationKind.ObjectCreation);
             });
         }
 
-        static bool IsGenerator(IMethodSymbol method, INamedTypeSymbol generator)
-            => HasGenerator(method.OriginalDefinition, generator) ||
-                (method.MethodKind == MethodKind.Constructor && HasGenerator(method.ContainingType.OriginalDefinition, generator));
-
         static bool HasGenerator(ISymbol symbol, INamedTypeSymbol generator)
-            => symbol.GetAttributes().Any(attribute =>
-                SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, generator));
-
-        static void AnalyzeTypes(OperationAnalysisContext context, ImmutableArray<ITypeSymbol> types)
         {
-            if (CompileTimeStuntsAndUnsafe(context.Options.AnalyzerConfigOptionsProvider.GlobalOptions))
-                return;
-
-            foreach (var type in types)
+            var attrs = symbol.GetAttributes();
+            for (var i = 0; i < attrs.Length; i++)
             {
-                if (type is not INamedTypeSymbol named || named.TypeKind == TypeKind.Error)
+                if (SymbolEqualityComparer.Default.Equals(attrs[i].AttributeClass, generator))
+                    return true;
+            }
+
+            return false;
+        }
+
+        static void AnalyzeTypes(
+            OperationAnalysisContext context,
+            ImmutableArray<ITypeSymbol> types,
+            ConcurrentDictionary<INamedTypeSymbol, ISymbol?> unsafeMemberCache)
+        {
+            var assembly = context.Compilation.Assembly;
+            for (var i = 0; i < types.Length; i++)
+            {
+                if (types[i] is not INamedTypeSymbol named || named.TypeKind == TypeKind.Error)
                     continue;
 
-                if (UnsafeMember(named, context.Compilation.Assembly) is not { } member)
+                if (unsafeMemberCache.GetOrAdd(named, type => UnsafeMember(type, assembly)) is not { } member)
                     continue;
 
                 context.ReportDiagnostic(Diagnostic.Create(
@@ -78,19 +96,20 @@ namespace Moq.CodeFixes
 
         static bool IsTrue(AnalyzerConfigOptions options, string name)
             => options.TryGetValue(name, out var value) &&
-               string.Equals(value, "true", System.StringComparison.OrdinalIgnoreCase);
+               string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
 
         static ISymbol? UnsafeMember(INamedTypeSymbol type, IAssemblySymbol assembly)
         {
             if (type.TypeKind == TypeKind.Interface)
             {
-                foreach (var current in new[] { type }.Concat(type.AllInterfaces))
+                if (FindUnsafeInterfaceMember(type) is { } direct)
+                    return direct;
+
+                var allInterfaces = type.AllInterfaces;
+                for (var i = 0; i < allInterfaces.Length; i++)
                 {
-                    foreach (var member in current.GetMembers())
-                    {
-                        if (IsInterfaceMember(member) && UsesUnsafe(member))
-                            return member;
-                    }
+                    if (FindUnsafeInterfaceMember(allInterfaces[i]) is { } inherited)
+                        return inherited;
                 }
 
                 return null;
@@ -99,8 +118,10 @@ namespace Moq.CodeFixes
             var overridden = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
             for (var current = type; current != null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
             {
-                foreach (var member in current.GetMembers())
+                var members = current.GetMembers();
+                for (var i = 0; i < members.Length; i++)
                 {
+                    var member = members[i];
                     if (Overridden(member) is ISymbol previous)
                         overridden.Add(previous);
                     if (overridden.Contains(member))
@@ -110,10 +131,13 @@ namespace Moq.CodeFixes
                 }
             }
 
-            foreach (var iface in type.AllInterfaces)
+            var interfaces = type.AllInterfaces;
+            for (var i = 0; i < interfaces.Length; i++)
             {
-                foreach (var member in iface.GetMembers())
+                var members = interfaces[i].GetMembers();
+                for (var m = 0; m < members.Length; m++)
                 {
+                    var member = members[m];
                     if (!IsInterfaceMember(member) || !UsesUnsafe(member))
                         continue;
 
@@ -121,6 +145,19 @@ namespace Moq.CodeFixes
                     if (implementation == null || implementation.ContainingType.TypeKind == TypeKind.Interface)
                         return member;
                 }
+            }
+
+            return null;
+        }
+
+        static ISymbol? FindUnsafeInterfaceMember(INamedTypeSymbol iface)
+        {
+            var members = iface.GetMembers();
+            for (var i = 0; i < members.Length; i++)
+            {
+                var member = members[i];
+                if (IsInterfaceMember(member) && UsesUnsafe(member))
+                    return member;
             }
 
             return null;
@@ -179,13 +216,35 @@ namespace Moq.CodeFixes
             _ => null,
         };
 
-        static bool UsesUnsafe(ISymbol member) => member switch
+        static bool UsesUnsafe(ISymbol member)
         {
-            IMethodSymbol method => IsUnsafe(method.ReturnType) || method.Parameters.Any(parameter => IsUnsafe(parameter.Type)),
-            IPropertySymbol property => IsUnsafe(property.Type) || property.Parameters.Any(parameter => IsUnsafe(parameter.Type)),
-            IEventSymbol symbol => IsUnsafe(symbol.Type),
-            _ => false,
-        };
+            switch (member)
+            {
+                case IMethodSymbol method:
+                    if (IsUnsafe(method.ReturnType))
+                        return true;
+                    return AnyUnsafe(method.Parameters);
+                case IPropertySymbol property:
+                    if (IsUnsafe(property.Type))
+                        return true;
+                    return AnyUnsafe(property.Parameters);
+                case IEventSymbol symbol:
+                    return IsUnsafe(symbol.Type);
+                default:
+                    return false;
+            }
+        }
+
+        static bool AnyUnsafe(ImmutableArray<IParameterSymbol> parameters)
+        {
+            for (var i = 0; i < parameters.Length; i++)
+            {
+                if (IsUnsafe(parameters[i].Type))
+                    return true;
+            }
+
+            return false;
+        }
 
         static bool IsUnsafe(ITypeSymbol type)
         {
@@ -197,9 +256,10 @@ namespace Moq.CodeFixes
 
             if (type is INamedTypeSymbol named)
             {
-                foreach (var argument in named.TypeArguments)
+                var args = named.TypeArguments;
+                for (var i = 0; i < args.Length; i++)
                 {
-                    if (IsUnsafe(argument))
+                    if (IsUnsafe(args[i]))
                         return true;
                 }
             }

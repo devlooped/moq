@@ -24,7 +24,13 @@ namespace Moq.CodeFixes
         {
             context.EnableConcurrentExecution();
             context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-            context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.InvocationExpression);
+            context.RegisterCompilationStartAction(start =>
+            {
+                if (start.Compilation.GetTypeByMetadataName("Moq.Syntax") is null)
+                    return;
+
+                start.RegisterSyntaxNodeAction(Analyze, SyntaxKind.InvocationExpression);
+            });
         }
 
         static void Analyze(SyntaxNodeAnalysisContext context)

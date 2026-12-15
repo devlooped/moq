@@ -21,9 +21,18 @@ namespace Moq.CodeFixes
             if (type is not INamedTypeSymbol named)
                 return null;
 
-            return new[] { named }.Concat(named.AllInterfaces)
-                .FirstOrDefault(x => x.Name == "IMock" && x.Arity == 1 && IsMoqNamespace(x.ContainingNamespace))
-                ?.TypeArguments[0];
+            if (named.Name == "IMock" && named.Arity == 1 && IsMoqNamespace(named.ContainingNamespace))
+                return named.TypeArguments[0];
+
+            var interfaces = named.AllInterfaces;
+            for (var i = 0; i < interfaces.Length; i++)
+            {
+                var iface = interfaces[i];
+                if (iface.Name == "IMock" && iface.Arity == 1 && IsMoqNamespace(iface.ContainingNamespace))
+                    return iface.TypeArguments[0];
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -73,15 +82,40 @@ namespace Moq.CodeFixes
         /// </summary>
         public static ISymbol? FindMember(ITypeSymbol mocked, string name)
         {
-            IEnumerable<ITypeSymbol> types = new[] { mocked }.Concat(mocked.AllInterfaces);
-            for (var type = mocked.BaseType; type != null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
-                types = types.Append(type);
+            if (FindOnType(mocked, name) is { } direct)
+                return direct;
 
-            return types
-                .SelectMany(x => x.GetMembers(name))
-                .FirstOrDefault(x => !x.IsStatic && x.CanBeReferencedByName &&
-                    x.DeclaredAccessibility != Accessibility.Private &&
-                    x is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol);
+            var interfaces = mocked.AllInterfaces;
+            for (var i = 0; i < interfaces.Length; i++)
+            {
+                if (FindOnType(interfaces[i], name) is { } ifaceMember)
+                    return ifaceMember;
+            }
+
+            for (var type = mocked.BaseType; type != null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+            {
+                if (FindOnType(type, name) is { } baseMember)
+                    return baseMember;
+            }
+
+            return null;
+        }
+
+        static ISymbol? FindOnType(ITypeSymbol type, string name)
+        {
+            var members = type.GetMembers(name);
+            for (var i = 0; i < members.Length; i++)
+            {
+                var member = members[i];
+                if (!member.IsStatic && member.CanBeReferencedByName &&
+                    member.DeclaredAccessibility != Accessibility.Private &&
+                    member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol)
+                {
+                    return member;
+                }
+            }
+
+            return null;
         }
 
         /// <summary>

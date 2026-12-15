@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -20,22 +21,37 @@ namespace Moq.CodeFixes
         {
             context.EnableConcurrentExecution();
             context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-            context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.SimpleMemberAccessExpression);
+            context.RegisterCompilationStartAction(start =>
+            {
+                if (start.Compilation.GetTypeByMetadataName("Moq.IMock`1") is null)
+                    return;
+
+                var mockedTypeCache = new ConcurrentDictionary<ITypeSymbol, ITypeSymbol?>(SymbolEqualityComparer.Default);
+                start.RegisterSyntaxNodeAction(ctx => Analyze(ctx, mockedTypeCache), SyntaxKind.SimpleMemberAccessExpression);
+            });
         }
 
-        static void Analyze(SyntaxNodeAnalysisContext context)
+        static void Analyze(SyntaxNodeAnalysisContext context, ConcurrentDictionary<ITypeSymbol, ITypeSymbol?> mockedTypeCache)
         {
             var access = (MemberAccessExpressionSyntax)context.Node;
             var name = access.Name.Identifier.ValueText;
 
             // Assigning mock members (i.e. mock.CallBase = true) configures the mock itself.
             if (name == "Object" ||
-                access.Parent is AssignmentExpressionSyntax assignment && assignment.Left == access)
+                access.Expression is PredefinedTypeSyntax ||
+                (access.Parent is AssignmentExpressionSyntax assignment && assignment.Left == access))
                 return;
 
             var symbol = context.SemanticModel.GetSymbolInfo(access, context.CancellationToken).Symbol;
-            if (symbol == null || MockSyntax.IsGeneratedSetup(symbol) ||
-                MockSyntax.GetMockedType(context.SemanticModel.GetTypeInfo(access.Expression, context.CancellationToken).Type) is not { } mocked ||
+            if (symbol == null ||
+                symbol.Kind is SymbolKind.Namespace or SymbolKind.NamedType ||
+                (symbol.IsStatic && symbol is not IMethodSymbol { IsExtensionMethod: true }) ||
+                MockSyntax.IsGeneratedSetup(symbol))
+                return;
+
+            var receiverType = context.SemanticModel.GetTypeInfo(access.Expression, context.CancellationToken).Type;
+            if (receiverType == null ||
+                mockedTypeCache.GetOrAdd(receiverType, static t => MockSyntax.GetMockedType(t)) is not { } mocked ||
                 MockSyntax.FindMember(mocked, name) is not { } member)
                 return;
 

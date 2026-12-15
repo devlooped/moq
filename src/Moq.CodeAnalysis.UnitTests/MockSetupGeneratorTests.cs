@@ -716,6 +716,98 @@ namespace Moq.CodeAnalysis.UnitTests
         }
 
         [Fact]
+        public void IgnoresShadowedMockReceiver()
+        {
+            var result = new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
+                """
+                using Moq;
+
+                public interface IShadowedParam { void Run(); }
+                public interface IShadowedLocal { void Run(); }
+                public interface IShadowedProperty { void Run(); }
+                public interface IReal { void Run(); }
+
+                public sealed class FakeMock
+                {
+                    public T? Of<T>() where T : class => null;
+                }
+
+                class Usage
+                {
+                    FakeMock Mock { get; } = new();
+
+                    void ByParam(FakeMock Mock)
+                    {
+                        Mock.Of<IShadowedParam>();
+                    }
+
+                    static void ByLocal()
+                    {
+                        var Mock = new FakeMock();
+                        Mock.Of<IShadowedLocal>();
+                    }
+
+                    void ByProperty()
+                    {
+                        Mock.Of<IShadowedProperty>();
+                    }
+
+                    static void Real()
+                    {
+                        Moq.Mock.Of<IReal>();
+                    }
+                }
+                """), out _);
+
+            Assert.Equal(
+                new[] { "MockSetupExtensions.IReal.g.cs" },
+                HintNames(result));
+        }
+
+        [Fact]
+        public void RendersParallelBatchAcrossManyTypes()
+        {
+            var source =
+                """
+                using Moq;
+
+                public interface IB0 { int A(); }
+                public interface IB1 { int A(); }
+                public interface IB2 { int A(); }
+                public interface IB3 { int A(); }
+                public interface IB4 { int A(); }
+                public interface IB5 { int A(); }
+                public interface IB6 { int A(); }
+                public interface IB7 { int A(); }
+                public interface IB8 { int A(); }
+                public interface IB9 { int A(); }
+
+                static class Usage
+                {
+                    static void Run<T>() where T : class
+                    {
+                        Mock.Of<T>();
+                        Mock.Of<IB0>();
+                        Mock.Of<IB1>();
+                        Mock.Of<IB2>();
+                        Mock.Of<IB3>();
+                        Mock.Of<IB4>();
+                        Mock.Of<IB5>();
+                        Mock.Of<IB6>();
+                        Mock.Of<IB7>();
+                        Mock.Of<IB8>();
+                        Mock.Of<IB9>();
+                    }
+                }
+                """;
+
+            var result = new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(source), out var output);
+
+            Assert.Equal(10, result.GeneratedTrees.Length);
+            Assert.Empty(GeneratedDiagnostics(output));
+        }
+
+        [Fact]
         public void UnchangedCompilationIsCached()
             => new MockSetupGenerator().AssertIncremental(
                 GeneratorTester.CreateCompilation(Calculator, Usage("Sample.ICalculator")),
