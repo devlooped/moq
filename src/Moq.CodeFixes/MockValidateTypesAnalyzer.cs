@@ -1,5 +1,5 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -31,48 +31,87 @@ namespace Moq
                 if (start.Compilation.GetTypeByMetadataName(typeof(MockGeneratorAttribute).FullName!) is not { } generator)
                     return;
 
+                var isGeneratorCache = new ConcurrentDictionary<IMethodSymbol, bool>(SymbolEqualityComparer.Default);
+
+                bool IsGenerator(IMethodSymbol method) => isGeneratorCache.GetOrAdd(
+                    method.OriginalDefinition,
+                    def => HasGenerator(def, generator) ||
+                        (def.MethodKind == MethodKind.Constructor && HasGenerator(def.ContainingType.OriginalDefinition, generator)));
+
                 start.RegisterOperationAction(context =>
                 {
                     var invocation = (IInvocationOperation)context.Operation;
-                    if (IsGenerator(invocation.TargetMethod, generator))
-                        Validate(context, invocation.TargetMethod.TypeArguments);
+                    var method = invocation.TargetMethod;
+                    if (!method.TypeArguments.IsEmpty && IsGenerator(method))
+                        Validate(context, method.TypeArguments);
                 }, OperationKind.Invocation);
 
                 start.RegisterOperationAction(context =>
                 {
                     // For mock constructors, the mocked types are the type arguments of the created mock type.
                     var creation = (IObjectCreationOperation)context.Operation;
-                    if (creation.Constructor is { } constructor && IsGenerator(constructor, generator))
+                    if (creation.Constructor is { ContainingType.TypeArguments.IsEmpty: false } constructor && IsGenerator(constructor))
                         Validate(context, constructor.ContainingType.TypeArguments);
                 }, OperationKind.ObjectCreation);
             });
         }
 
-        static bool IsGenerator(IMethodSymbol method, INamedTypeSymbol generator)
-            => HasGenerator(method.OriginalDefinition, generator) ||
-                (method.MethodKind == MethodKind.Constructor && HasGenerator(method.ContainingType.OriginalDefinition, generator));
-
         static bool HasGenerator(ISymbol symbol, INamedTypeSymbol generator)
-            => symbol.GetAttributes().Any(x => SymbolEqualityComparer.Default.Equals(x.AttributeClass, generator));
+        {
+            var attrs = symbol.GetAttributes();
+            for (var i = 0; i < attrs.Length; i++)
+            {
+                if (SymbolEqualityComparer.Default.Equals(attrs[i].AttributeClass, generator))
+                    return true;
+            }
+
+            return false;
+        }
 
         static void Validate(OperationAnalysisContext context, ImmutableArray<ITypeSymbol> types)
         {
-            var location = context.Operation.Syntax.GetLocation();
+            Location? location = null;
+            ITypeSymbol? firstClass = null;
+            var firstClassIndex = -1;
+            var classCount = 0;
 
-            foreach (var type in types.Where(x => x.TypeKind == TypeKind.Enum))
-                context.ReportDiagnostic(Diagnostic.Create(StuntDiagnostics.EnumType, location, type.Name));
-
-            var classes = types.Where(x => x.TypeKind == TypeKind.Class).ToArray();
-            if (classes.Length > 1)
+            for (var i = 0; i < types.Length; i++)
             {
+                var type = types[i];
+                if (type.TypeKind == TypeKind.Enum)
+                {
+                    location ??= context.Operation.Syntax.GetLocation();
+                    context.ReportDiagnostic(Diagnostic.Create(StuntDiagnostics.EnumType, location, type.Name));
+                }
+                else if (type.TypeKind == TypeKind.Class)
+                {
+                    if (classCount == 0)
+                    {
+                        firstClass = type;
+                        firstClassIndex = i;
+                    }
+
+                    classCount++;
+                }
+            }
+
+            if (classCount > 1)
+            {
+                location ??= context.Operation.Syntax.GetLocation();
                 context.ReportDiagnostic(Diagnostic.Create(StuntDiagnostics.DuplicateBaseType, location));
             }
-            else if (classes.Length == 1)
+            else if (classCount == 1)
             {
-                if (classes[0].IsSealed)
-                    context.ReportDiagnostic(Diagnostic.Create(StuntDiagnostics.SealedBaseType, location, classes[0].Name));
-                else if (types.IndexOf(classes[0]) != 0)
-                    context.ReportDiagnostic(Diagnostic.Create(StuntDiagnostics.BaseTypeNotFirst, location, classes[0].Name));
+                if (firstClass!.IsSealed)
+                {
+                    location ??= context.Operation.Syntax.GetLocation();
+                    context.ReportDiagnostic(Diagnostic.Create(StuntDiagnostics.SealedBaseType, location, firstClass.Name));
+                }
+                else if (firstClassIndex != 0)
+                {
+                    location ??= context.Operation.Syntax.GetLocation();
+                    context.ReportDiagnostic(Diagnostic.Create(StuntDiagnostics.BaseTypeNotFirst, location, firstClass.Name));
+                }
             }
         }
     }
