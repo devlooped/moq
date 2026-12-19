@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Xunit;
 
 namespace Moq.Sdk.Tests
@@ -12,6 +12,6 @@ namespace Moq.Sdk.Tests
         [Fact]
         public void ThrowsStrictMockException()
             => Assert.Throws<StrictMockException>(() =>
-                new StrictMockBehavior().Execute(new FakeInvocation(), (m, n) => throw new NotImplementedException()));
+                new StrictMockBehavior().Execute(new FakeInvocation(), m => throw new NotImplementedException()));
     }
 }

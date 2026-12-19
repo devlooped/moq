@@ -64,8 +64,8 @@ namespace Moq
             using (BehaviorPipelineFactory.UseAmbient(new PipelineFactory(behavior, fallback)))
             {
                 var mock = create();
-                // Run-time proxies create their pipeline on the first intercepted call, which reading
-                // the runtime is, and do not send their constructor through it.
+                // Run-time proxies do not send their constructor through the pipeline, so nothing
+                // ended the construction yet.
                 var runtime = MockRuntime.Get(mock);
                 runtime.Behaviors.OfType<ConstructionBehavior>().FirstOrDefault()?.Complete(runtime);
 
@@ -139,13 +139,13 @@ namespace Moq
 
             public bool AppliesTo(IMethodInvocation invocation) => true;
 
-            public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
+            public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
             {
                 var runtime = MockRuntime.Get(invocation.Target);
                 Configure(runtime);
 
                 if (invocation.MethodBase is not ConstructorInfo)
-                    return next.Invoke(invocation, next);
+                    return next(invocation);
 
                 runtime.Behaviors.Remove(this);
                 return invocation.HasImplementation

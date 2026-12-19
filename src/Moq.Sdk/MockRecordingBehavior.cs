@@ -17,11 +17,11 @@ namespace Moq.Sdk
         /// <summary>
         /// Implements the tracking of invocations for the excuted invocations.
         /// </summary>
-        public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
+        public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
         {
             MockRuntime.Get(invocation.Target).Invocations.Add(invocation);
 
-            return next.Invoke(invocation, next);
+            return next(invocation);
         }
     }
 }

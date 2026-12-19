@@ -16,7 +16,7 @@ namespace Moq
         public bool AppliesTo(IMethodInvocation invocation) => true;
 
         /// <inheritdoc />
-        public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
+        public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
         {
             // Check if CallBase is configured at the Mock or Invocation level
             var shouldCallBase = MockRuntimeExtensions.GetCallBase(MockRuntime.Get(invocation.Target)) || invocation.Context.ContainsKey(nameof(IMock.CallBase));
@@ -32,7 +32,7 @@ namespace Moq
                     invocation.SkipBehaviors.Add(typeof(StrictMockBehavior));
             }
 
-            return next.Invoke(invocation, next);
+            return next(invocation);
         }
     }
 }

@@ -26,7 +26,7 @@ namespace Moq
         /// Ensures that a recursive mock invocation during a setup returns a 
         /// new mock instead of null.
         /// </summary>
-        public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
+        public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
         {
             // A member invoked on a deferred recursive mock makes it a step of the setup.
             SetupFactory.Keep(invocation.Target);
@@ -35,7 +35,7 @@ namespace Moq
                 info.ReturnType != typeof(void) &&
                 info.ReturnType.CanBeIntercepted())
             {
-                var result = next.Invoke(invocation, next);
+                var result = next(invocation);
                 if (result.ReturnValue == null)
                 {
                     // Turn the null value into a mock for the current invocation setup
@@ -98,7 +98,7 @@ namespace Moq
                 return result;
             }
 
-            return next.Invoke(invocation, next);
+            return next(invocation);
         }
 
         /// <summary>

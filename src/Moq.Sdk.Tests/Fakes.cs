@@ -48,6 +48,8 @@ namespace Moq.Sdk.Tests
 
         public MethodBase MethodBase { get; set; }
 
+        public Type? ContractType => MethodBase?.DeclaringType;
+
         public object Target { get; set; }
 
         public ISet<Type> SkipBehaviors { get; } = new HashSet<Type>();

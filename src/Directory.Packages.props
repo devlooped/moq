@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <!-- Sibling ..\stunts\bin is the local 42.42.42 feed. Published packages pin one exact Stunts release. -->
-    <StuntsVersion Condition="'$(StuntsLocalBuild)' != 'true'">[1.0.0-rc]</StuntsVersion>
+    <StuntsVersion Condition="'$(StuntsLocalBuild)' != 'true'">[1.0.0-rc.1]</StuntsVersion>
     <StuntsVersion Condition="'$(StuntsLocalBuild)' == 'true'">42.42.42</StuntsVersion>
   </PropertyGroup>
 

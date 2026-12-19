@@ -39,7 +39,7 @@ namespace Moq.Sdk.Tests
             var mock = new Mocked();
 
             behavior.Execute(new MethodInvocation(mock, typeof(object).GetMethod(nameof(object.ToString))),
-                (m, n) => m.CreateReturn());
+                m => m.CreateReturn());
 
             Assert.Equal(1, mock.Runtime.Invocations.Count);
         }
@@ -52,7 +52,7 @@ namespace Moq.Sdk.Tests
             Assert.Throws<ArgumentException>(() => behavior.Execute(new MethodInvocation(
                 new object(),
                 typeof(Mocked).GetProperty(nameof(IMocked.Runtime)).GetGetMethod()),
-                (m, n) => m.CreateReturn()));
+                m => m.CreateReturn()));
         }
 
         [Fact]

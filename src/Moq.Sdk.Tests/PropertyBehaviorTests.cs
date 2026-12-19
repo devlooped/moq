@@ -40,7 +40,7 @@ namespace Moq.Sdk.Tests
         [Fact]
         public void ThrowsIfNullInvocation()
             => Assert.Throws<ArgumentNullException>(()
-                => new PropertyBehavior().Execute(null, (m, n) => throw new NotImplementedException()));
+                => new PropertyBehavior().Execute(null, m => throw new NotImplementedException()));
 
         [Fact]
         public void ThrowsIfTargetNotMocked()
@@ -50,7 +50,7 @@ namespace Moq.Sdk.Tests
                 new object(),
                 typeof(PropertiesMock).GetProperty(nameof(PropertiesMock.Id)).GetSetMethod(),
                 "foo"),
-                (m, n) => throw new NotImplementedException()));
+                m => throw new NotImplementedException()));
         }
 
         public class PropertiesMock : FakeMock

@@ -105,10 +105,12 @@ the pipeline of the factory it hides for any other stunt. A member that a base c
 returns the default value, is recorded, and throws on a strict mock, as after construction. The
 factory does not get the instance, so the first behavior of that pipeline sets the `Behavior` and
 the default value provider on the runtime at the first invocation, and ends the constructor
-invocation, which is neither recorded nor rejected. A run-time proxy creates its pipeline on its
-first intercepted call and does not send its constructor through it, so `Create` reads the runtime
-before it leaves the scope and ends the construction there. `Scenarios/Construction.cs` and
-`ConstructionTests` cover both kinds of mocks.
+invocation, which is neither recorded nor rejected. A run-time proxy creates its pipeline before
+the proxy, for the proxy type the interfaces given to `DynamicStuntFactory.CreateStunt` make, so
+`DynamicMockFactory.CreateMock` adds `IMocked` to them first: without it, the factory returns the
+pipeline of a stunt. A run-time proxy does not send its constructor through the pipeline, so
+`Create` reads the runtime before it leaves the scope and ends the construction there.
+`Scenarios/Construction.cs` and `ConstructionTests` cover both kinds of mocks.
 
 ### Packaging the generator
 
