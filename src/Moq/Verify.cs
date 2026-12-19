@@ -253,14 +253,14 @@ namespace Moq
         {
             public bool AppliesTo(IMethodInvocation invocation) => true;
 
-            public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
+            public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
             {
                 var mock = MockRuntime.Get(invocation.Target);
                 var setup = SetupFactory.Current();
                 if (!mock.Invocations.Any(x => setup.AppliesTo(x)))
                     throw new VerifyException(mock, setup);
 
-                return next.Invoke(invocation, next);
+                return next(invocation);
             }
         }
 
@@ -272,14 +272,14 @@ namespace Moq
         {
             public bool AppliesTo(IMethodInvocation invocation) => true;
 
-            public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
+            public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
             {
                 var mock = MockRuntime.Get(invocation.Target);
                 var setup = SetupFactory.Current();
                 if (mock.Invocations.Any(x => setup.AppliesTo(x)))
                     throw new VerifyException(mock, setup);
 
-                return next.Invoke(invocation, next);
+                return next(invocation);
             }
         }
     }

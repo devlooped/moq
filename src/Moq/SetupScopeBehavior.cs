@@ -31,14 +31,14 @@ namespace Moq
         /// <summary>
         /// Skips all non-setup behaviors from execution.
         /// </summary>
-        public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
+        public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
         {
             foreach (var behavior in MockRuntime.Get(invocation.Target).Behaviors.Where(x => !setupScopeBehaviors.Contains(x.GetType())))
             {
                 invocation.SkipBehaviors.Add(behavior.GetType());
             }
 
-            return next.Invoke(invocation, next);
+            return next(invocation);
         }
     }
 }

@@ -13,7 +13,7 @@ namespace Moq.Sdk.Tests
             var invocation = new MethodInvocation(target, typeof(TrackingMock).GetMethod(nameof(TrackingMock.Do)));
             var tracking = new MockContextBehavior();
 
-            Assert.NotNull(tracking.Execute(invocation, (m, n) => m.CreateReturn()));
+            Assert.NotNull(tracking.Execute(invocation, m => m.CreateReturn()));
 
             Assert.Same(invocation, MockContext.CurrentInvocation);
             Assert.NotNull(MockContext.CurrentSetup);
@@ -27,7 +27,7 @@ namespace Moq.Sdk.Tests
             var invocation = new MethodInvocation(target, typeof(TrackingMock).GetMethod(nameof(TrackingMock.Do)));
             var recording = new MockRecordingBehavior();
 
-            Assert.NotNull(recording.Execute(invocation, (m, n) => m.CreateReturn()));
+            Assert.NotNull(recording.Execute(invocation, m => m.CreateReturn()));
 
             Assert.Single(target.Runtime.Invocations);
         }
@@ -41,7 +41,7 @@ namespace Moq.Sdk.Tests
 
             using (new SetupScope())
             {
-                Assert.NotNull(tracking.Execute(invocation, (m, n) => m.CreateReturn()));
+                Assert.NotNull(tracking.Execute(invocation, m => m.CreateReturn()));
             }
 
             Assert.Empty(target.Runtime.Invocations);

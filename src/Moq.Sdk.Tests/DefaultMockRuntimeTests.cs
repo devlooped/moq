@@ -60,7 +60,7 @@ namespace Moq.Sdk.Tests
             var behavior = new MockBehaviorPipeline(setup);
 
             stunt.AddBehavior(behavior);
-            stunt.AddBehavior((m, n) => n(m, n));
+            stunt.AddBehavior((m, n) => n(m));
             Assert.Equal(initialBehaviors + 2, stunt.Behaviors.Count);
 
             Assert.Single(stunt.Runtime.Setups);

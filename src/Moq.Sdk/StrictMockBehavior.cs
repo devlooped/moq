@@ -17,6 +17,6 @@ namespace Moq.Sdk
         /// <summary>
         /// Throws <see cref="StrictMockException"/>.
         /// </summary>
-        public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next) => throw new StrictMockException();
+        public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next) => throw new StrictMockException();
     }
 }

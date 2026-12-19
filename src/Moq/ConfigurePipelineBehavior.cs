@@ -21,7 +21,7 @@ namespace Moq
         /// Configures the current invocation depending on the <see cref="MockBehavior"/> 
         /// specified for the mock.
         /// </summary>
-        public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
+        public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
         {
             var moq = MockRuntime.Get(invocation.Target);
             if (moq.Behavior != MockBehavior.Strict)
@@ -46,7 +46,7 @@ namespace Moq
                     .GetPipeline(MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>());
             }
 
-            return next.Invoke(invocation, next);
+            return next(invocation);
         }
     }
 }

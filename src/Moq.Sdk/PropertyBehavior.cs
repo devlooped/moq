@@ -22,7 +22,7 @@ namespace Moq.Sdk
         /// <summary>
         /// Gets or sets the value of the given property as an entry in the mock <see cref="IMockRuntime.State"/>.
         /// </summary>
-        public IMethodReturn Execute(IMethodInvocation invocation, ExecuteHandler next)
+        public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
         {
             if (invocation == null) throw new ArgumentNullException(nameof(invocation));
 
@@ -39,7 +39,7 @@ namespace Moq.Sdk
                 return invocation.CreateReturn();
             }
 
-            return next(invocation, next);
+            return next(invocation);
         }
     }
 }

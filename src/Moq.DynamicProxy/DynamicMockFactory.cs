@@ -14,13 +14,10 @@ namespace Moq.Sdk
     {
         /// <inheritdoc />
         public object CreateMock(Assembly mocksAssembly, Type baseType, Type[] implementedInterfaces, object[] constructorArguments)
-            => CreateStunt(mocksAssembly, baseType, implementedInterfaces, constructorArguments);
-
-        /// <summary>
-        /// Creates the mock proxy.
-        /// </summary>
-        protected override object CreateProxy(Type baseType, Type[] implementedInterfaces, object[] constructorArguments, ProxyGenerationOptions options, Func<IInterceptor> getDefaultInterceptor)
         {
+            // Added before the base factory sees the interfaces: it creates the pipeline for the
+            // proxy type they make, before the proxy, and only a type that is IMocked gets the
+            // pipeline of a mock from MockInitializer.
             if (!implementedInterfaces.Contains(typeof(IMocked)))
             {
                 var fixedInterfaces = new Type[implementedInterfaces.Length + 1];
@@ -29,6 +26,14 @@ namespace Moq.Sdk
                 implementedInterfaces = fixedInterfaces;
             }
 
+            return CreateStunt(mocksAssembly, baseType, implementedInterfaces, constructorArguments);
+        }
+
+        /// <summary>
+        /// Creates the mock proxy.
+        /// </summary>
+        protected override object CreateProxy(Type baseType, Type[] implementedInterfaces, object[] constructorArguments, ProxyGenerationOptions options, Func<IInterceptor> getDefaultInterceptor)
+        {
             var mocked = (IMocked)Generator.CreateClassProxy(baseType, implementedInterfaces, options, constructorArguments,
                 new IInterceptor[] { new MockInterceptor(), getDefaultInterceptor() });
 
