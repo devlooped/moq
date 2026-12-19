@@ -30,9 +30,10 @@ does not rewrite them. `Scenarios/DelegateNameCollision.cs` covers that.
 ### Generation cache
 
 Stunts reuses the text of a generated type while the types it implements keep their shape, across
-builds and across the projects of a repository. `Stunts.targets` sets the compiler-visible
-`StuntsCacheDir`, by default `.vs/stunts-cache` at the repository root; `EnableStuntsCache=false`
-turns it off. Moq consumers get it because the Moq package depends on Stunts.
+builds and across the projects of a repository. `Moq.targets` sets the compiler-visible
+`StuntsCacheDir` to `.vs/moq-cache` at the repository root before Stunts' `ResolveStuntsCacheDir`
+defaults it to `.vs/stunts-cache`; `EnableStuntsCache=false` turns it off. Moq consumers get it
+because the Moq package depends on Stunts.
 
 The cache is used only while every processor is cacheable. A processor from an assembly other than
 Stunts disables it for the whole generator, unless it is marked `[SyntaxOnlyProcessor]`. `CSharpMocked`

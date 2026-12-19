@@ -15,6 +15,32 @@
     <CompilerVisibleProperty Include="DebugMockGenerator" />
   </ItemGroup>
 
+  <!-- Reuse the Stunts generation cache, storing generated code in .vs/moq-cache at the
+       repository root (then solution directory, then obj/moq-cache) unless overridden. -->
+  <Target Name="ResolveMoqCacheDir" BeforeTargets="ResolveStuntsCacheDir;GenerateMSBuildEditorConfigFileShouldRun"
+          DependsOnTargets="_MoqRepositoryRoot"
+          Condition="'$(EnableCompileTimeMocks)' == 'true' AND '$(SkipCompilerExecution)' != 'true' AND '$(DesignTimeBuild)' != 'true' AND '$(EnableStuntsCache)' != 'false' AND '$(StuntsCacheDir)' == ''">
+
+    <PropertyGroup>
+      <_MoqCacheRoot Condition="'$(_MoqCacheRoot)' == '' AND '$(SolutionDir)' != '' AND '$(SolutionDir)' != '*Undefined*'">$(SolutionDir)</_MoqCacheRoot>
+      <StuntsCacheDir Condition="'$(_MoqCacheRoot)' != ''">$([MSBuild]::NormalizeDirectory($(_MoqCacheRoot), '.vs', 'moq-cache'))</StuntsCacheDir>
+      <StuntsCacheDir Condition="'$(_MoqCacheRoot)' == ''">$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(BaseIntermediateOutputPath), 'moq-cache'))</StuntsCacheDir>
+    </PropertyGroup>
+
+  </Target>
+
+  <Target Name="_MoqRepositoryRoot" DependsOnTargets="InitializeSourceControlInformation"
+          Condition="'$(SourceControlInformationFeatureSupported)' == 'true' AND '$(EnableCompileTimeMocks)' == 'true' AND '$(SkipCompilerExecution)' != 'true' AND '$(DesignTimeBuild)' != 'true' AND '$(EnableStuntsCache)' != 'false' AND '$(StuntsCacheDir)' == ''">
+    <ItemGroup>
+      <_MoqGitSourceRoot Include="@(SourceRoot -> WithMetadataValue('SourceControl', 'git'))"
+                         Exclude="@(SourceRoot -> HasMetadata('NestedRoot'))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_MoqCacheRoot>@(_MoqGitSourceRoot)</_MoqCacheRoot>
+      <_MoqCacheRoot Condition="$(_MoqCacheRoot.Contains(';'))" />
+    </PropertyGroup>
+  </Target>
+
   <!-- The compiler resolves the assemblies the mock generator needs among the analyzers of the project:
        Stunts.targets adds its generator in ResolveCompileTimeStunts, and Moq.Sdk is in analyzers\dotnet. -->
   <Target Name="AddMockGenerator" AfterTargets="ResolveCompileTimeStunts" Condition="'$(EnableCompileTimeMocks)' == 'true'">
