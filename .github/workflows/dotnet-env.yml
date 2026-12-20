@@ -26,7 +26,7 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 🤘 checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with: 
           token: ${{ env.PR_TOKEN || github.token }}
 
@@ -35,7 +35,7 @@ jobs:
 
       - name: ✍ pull request
         if: env.PR_TOKEN != ''
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@v8
         with:
           base: main
           branch: which-dotnet

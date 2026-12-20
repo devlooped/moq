@@ -206,6 +206,9 @@
           Condition="'$(SourceControlInformationFeatureSupported)' == 'true' And
                      '$(IsPackable)' == 'true'">
     <PropertyGroup>
+      <!-- devlooped repos publish their docs to https://devlooped.com/[repo] -->
+      <PackageProjectUrl Condition="'$(PackageProjectUrl)' == '' and '$(PublishRepositoryUrl)' == 'true' and
+                                    $([System.Text.RegularExpressions.Regex]::IsMatch('$(RepositoryUrl)', '(?i)^https://github\.com/devlooped/[^/]+/?$'))">$([System.Text.RegularExpressions.Regex]::Replace('$(RepositoryUrl)', '(?i)^https://github\.com/devlooped/(.+?)(\.git)?/?$', 'https://devlooped.com/$1'))</PackageProjectUrl>
       <PackageProjectUrl Condition="'$(PackageProjectUrl)' == '' and '$(PublishRepositoryUrl)' == 'true'">$(RepositoryUrl.Replace('.git', ''))</PackageProjectUrl>
       <PackageDescription>$(Description)</PackageDescription>
       <PackageReleaseNotes Condition="'$(RepositoryUrl)' != '' and Exists('$(MSBuildThisFileDirectory)..\changelog.md')">$(RepositoryUrl.Replace('.git', ''))/blob/main/changelog.md</PackageReleaseNotes>
@@ -225,17 +228,5 @@
   <!-- Import before UsingTask because first to declare tasks wins -->
   <Import Project="Directory.targets" Condition="Exists('Directory.targets')"/>
   <Import Project="Directory.targets.user" Condition="Exists('Directory.targets.user')" />
-
-  <!-- ThisAssembly.Resources 2.x batches %(FileExtension) across every EmbeddedResource.
-       VSSDK injects an absolute Empty.resx that has no FileExtension, which is MSB4096.
-       Qualified metadata reads as empty instead of failing, so we can fill it in first. -->
-  <Target Name="EnsureEmbeddedResourceFileExtension" BeforeTargets="_InjectResourcesAdditionalFiles">
-    <ItemGroup>
-      <EmbeddedResource>
-        <FileExtension Condition="'%(EmbeddedResource.FileExtension)' == '' and '%(Extension)' != ''">%(Extension)</FileExtension>
-        <FileExtension Condition="'%(EmbeddedResource.FileExtension)' == '' and '%(Extension)' == ''">.resx</FileExtension>
-      </EmbeddedResource>
-    </ItemGroup>
-  </Target>
 
 </Project>
