@@ -22,11 +22,11 @@ namespace Moq.Tests
 
         static IMock<T> Create<T>() where T : class => Mock.Get(Mock.Of<T>());
 
-        static ISetup<TDelegate, TResult> Typed<TDelegate, TResult>(Action member)
-            => SetupFactory.Capture<TDelegate, TResult>(member);
+        static ISetup<TDelegate, TResult> Typed<TDelegate, TResult>(IMock mock, Action member, params IArgumentMatcher[] matchers)
+            => SetupFactory.Capture<TDelegate, TResult>(mock, member, matchers);
 
-        static ISetup<TDelegate> Typed<TDelegate>(Action member)
-            => SetupFactory.Capture<TDelegate>(member);
+        static ISetup<TDelegate> Typed<TDelegate>(IMock mock, Action member, params IArgumentMatcher[] matchers)
+            => SetupFactory.Capture<TDelegate>(mock, member, matchers);
 
         [Fact]
         public void SetupDoesNotRecordInvocation()
@@ -124,7 +124,7 @@ namespace Moq.Tests
         {
             var calculator = Create<ICalculator>();
 
-            Typed<Func<int, int, int>, int>(() => calculator.Object.Add(Any<int>(), Any<int>()))
+            Typed<Func<int, int, int>, int>(calculator, () => calculator.Object.Add(0, 0), AnyMatcher<int>.Default, AnyMatcher<int>.Default)
                 .Returns((x, y) => x * y);
 
             Assert.Equal(6, calculator.Object.Add(2, 3));
@@ -136,7 +136,12 @@ namespace Moq.Tests
             var calculator = Create<ICalculator>();
             int x = 0, y = 0;
 
-            Typed<TryAddHandler, bool>(() => calculator.Object.TryAdd(ref x, ref y, out _))
+            Typed<TryAddHandler, bool>(
+                calculator,
+                () => calculator.Object.TryAdd(ref x, ref y, out _),
+                new ValueMatcher(typeof(int), 0),
+                new ValueMatcher(typeof(int), 0),
+                AnyMatcher<int?>.Default)
                 .Returns((ref x, ref y, out z) =>
                 {
                     z = x + y;
@@ -256,9 +261,9 @@ namespace Moq.Tests
         {
             var service = Create<IAsyncService>();
 
-            Typed<Func<int, Task<int>>, Task<int>>(() => service.Object.GetAsync(Any<int>()))
+            Typed<Func<int, Task<int>>, Task<int>>(service, () => service.Object.GetAsync(0), AnyMatcher<int>.Default)
                 .Returns(id => id * 2);
-            Typed<Func<int, string, ValueTask<int>>, ValueTask<int>>(() => service.Object.GetLengthAsync(Any<int>(), Any<string>()))
+            Typed<Func<int, string, ValueTask<int>>, ValueTask<int>>(service, () => service.Object.GetLengthAsync(0, ""), AnyMatcher<int>.Default, AnyMatcher<string>.Default)
                 .Returns((id, prefix) => prefix.Length + id);
 
             Assert.Equal(10, service.Object.GetAsync(5).Result);
@@ -270,7 +275,7 @@ namespace Moq.Tests
         {
             var service = Create<IAsyncService>();
 
-            Typed<Func<int, Task<int>>, Task<int>>(() => service.Object.GetAsync(Any<int>()))
+            Typed<Func<int, Task<int>>, Task<int>>(service, () => service.Object.GetAsync(0), AnyMatcher<int>.Default)
                 .Returns(async id =>
                 {
                     await Task.Yield();
@@ -324,9 +329,9 @@ namespace Moq.Tests
             string? name = null;
             int? value = null;
 
-            Typed<Action<string, int>>(() => calculator.Object.Store(Any<string>(), Any<int>()))
+            Typed<Action<string, int>>(calculator, () => calculator.Object.Store("", 0), AnyMatcher<string>.Default, AnyMatcher<int>.Default)
                 .Callback((n, v) => (name, value) = (n, v));
-            Typed<Func<int, int, int>, int>(() => calculator.Object.Add(Any<int>(), Any<int>()))
+            Typed<Func<int, int, int>, int>(calculator, () => calculator.Object.Add(0, 0), AnyMatcher<int>.Default, AnyMatcher<int>.Default)
                 .Callback((x, y) => value = x + y)
                 .Returns(1);
 
@@ -453,13 +458,14 @@ namespace Moq.Tests
         public void SetupIndexerHandle()
         {
             var calculator = Create<ICalculator>();
-            var key = Any<string>(x => x.StartsWith("a"));
+            var key = Arg<string>.Is(x => x.StartsWith("a"));
+            var keyValue = SetupFactory.Value(key);
             var item = SetupFactory.Indexer<ICalculator, Func<string, int?>, Action<string, int?>, int?>(
-                calculator, "Item", c => _ = c[key], (c, v) => c[key] = v);
+                calculator, "Item", c => _ = c[keyValue], (c, v) => c[keyValue] = v, SetupFactory.Matcher(key));
 
             item.Returns(10);
             string? stored = null;
-            item.Set(Any<int?>()).Callback(() => stored = "set");
+            item.Set(Arg<int?>.Any).Callback(() => stored = "set");
 
             Assert.Equal(10, calculator.Object["a1"]);
             Assert.Null(calculator.Object["b"]);

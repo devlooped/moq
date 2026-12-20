@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Reflection;
 using System.Threading;
+using Stunts;
 
 namespace Moq.Sdk
 {
@@ -15,10 +17,6 @@ namespace Moq.Sdk
         /// </summary>
         None,
         /// <summary>
-        /// The member a typed setup sets up, which gets no recursive mock.
-        /// </summary>
-        Member,
-        /// <summary>
         /// The members of a syntax setup, as <c>Child</c> and <c>Value</c> in
         /// <c>Setup(() => mock.Object.Child.Value)</c>. The last one is the member set up, and
         /// the ones before it are steps towards it, so a member keeps the recursive mock it
@@ -28,13 +26,19 @@ namespace Moq.Sdk
     }
 
     /// <summary>
-    /// Creates the typed setups returned by the generated <see cref="IMock{T}"/> 
+    /// Creates the typed setups returned by the generated <see cref="IMock{T}"/>
     /// extensions. Not intended to be used directly.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class SetupFactory
     {
+        // Language defaults (0, null, default(T)), never the mock's DefaultValueProvider.
+        static readonly DefaultValueProvider languageDefaults = new(false);
+
         static readonly AsyncLocal<Scope?> current = new();
+
+        [ThreadStatic]
+        static CaptureFrame? activeCapture;
 
         /// <summary>
         /// The mode of the <see cref="Begin"/> scope in the running execution context.
@@ -42,42 +46,201 @@ namespace Moq.Sdk
         internal static CaptureMode Mode => current.Value?.Mode ?? CaptureMode.None;
 
         /// <summary>
-        /// Invokes a typed setup member and returns the setup it produced.
+        /// Extracts the exact constant value from <paramref name="arg"/>, or <see langword="default"/> for matchers.
         /// </summary>
-        public static ISetup<TDelegate, TResult> Capture<TDelegate, TResult>(Action invoke)
+        public static T Value<T>(Arg<T> arg) => arg.GetValue();
+
+        /// <summary>
+        /// Extracts the exact constant value from <paramref name="arg"/>, using <paramref name="defaultValue"/>
+        /// when <paramref name="arg"/> is <see langword="default"/>, or <see langword="default"/> for matchers.
+        /// </summary>
+        public static T Value<T>(Arg<T> arg, T defaultValue) => arg.GetValue(defaultValue);
+
+        /// <summary>
+        /// Converts <paramref name="arg"/> to an <see cref="IArgumentMatcher"/>.
+        /// </summary>
+        public static IArgumentMatcher Matcher<T>(Arg<T> arg) => arg.ToMatcher();
+
+        /// <summary>
+        /// Converts <paramref name="arg"/> to an <see cref="IArgumentMatcher"/>, using <paramref name="defaultValue"/>
+        /// when <paramref name="arg"/> is <see langword="default"/>.
+        /// </summary>
+        public static IArgumentMatcher Matcher<T>(Arg<T> arg, T defaultValue) => arg.ToMatcher(defaultValue);
+
+        /// <summary>
+        /// Returns an unconditional matcher for an <see langword="out"/> parameter.
+        /// </summary>
+        public static IArgumentMatcher Out<T>() => AnyMatcher<T>.Default;
+
+        /// <summary>
+        /// Extracts an array of proxy-call values from a <see langword="params"/> argument descriptor array.
+        /// </summary>
+        public static T[] ParamsValue<T>(Arg<T>[]? args)
         {
-            using (Begin(CaptureMode.Member))
-            {
-                invoke();
-                return Create<TDelegate, TResult>();
-            }
+            if (args == null)
+                return null!;
+            if (args.Length == 0)
+                return Array.Empty<T>();
+
+            var values = new T[args.Length];
+            for (var i = 0; i < args.Length; i++)
+                values[i] = args[i].GetValue();
+
+            return values;
         }
 
         /// <summary>
-        /// Invokes a void typed setup member and returns the setup it produced.
+        /// Snapshots a <see langword="params"/> argument descriptor array into one ordered element matcher,
+        /// or a <see langword="null"/> array matcher when <paramref name="args"/> is <see langword="null"/>.
         /// </summary>
-        public static ISetup<TDelegate> Capture<TDelegate>(Action invoke)
+        public static IArgumentMatcher ParamsMatcher<T>(Arg<T>[]? args)
         {
-            using (Begin(CaptureMode.Member))
-            {
-                invoke();
-                return Create<TDelegate>();
-            }
+            if (args == null)
+                return new ValueMatcher(typeof(T[]), null);
+            if (args.Length == 0)
+                return new ParamsMatcher<T>(Array.Empty<IArgumentMatcher>());
+
+            var matchers = new IArgumentMatcher[args.Length];
+            for (var i = 0; i < args.Length; i++)
+                matchers[i] = args[i].ToMatcher();
+
+            return new ParamsMatcher<T>(matchers);
         }
 
         /// <summary>
-        /// Invokes a typed setup member through <paramref name="member"/> so ref and out arguments can be passed.
+        /// Captures a typed setup member invocation on <paramref name="mock"/> in isolation and returns the setup.
         /// </summary>
-        public static ISetup<TDelegate, TResult> Capture<TDelegate, TResult>(TDelegate member, object? argument, params object?[] arguments)
-            where TDelegate : Delegate
-            => Invoke<TDelegate, TResult>(member, With(argument, arguments));
+        public static ISetup<TDelegate, TResult> Capture<TDelegate, TResult>(IMock mock, Action invoke, params IArgumentMatcher[] matchers)
+            => new SetupHandle<TDelegate, TResult>(CaptureSetup(mock, default(TResult), invoke, Snapshot(matchers)));
 
         /// <summary>
-        /// Invokes a void typed setup member through <paramref name="member"/> so ref and out arguments can be passed.
+        /// Captures a void typed setup member invocation on <paramref name="mock"/> in isolation and returns the setup.
         /// </summary>
-        public static ISetup<TDelegate> Capture<TDelegate>(TDelegate member, object? argument, params object?[] arguments)
-            where TDelegate : Delegate
-            => Invoke<TDelegate>(member, With(argument, arguments));
+        public static ISetup<TDelegate> Capture<TDelegate>(IMock mock, Action invoke, params IArgumentMatcher[] matchers)
+            => new SetupHandle<TDelegate>(CaptureSetup(mock, null, invoke, Snapshot(matchers)));
+
+        /// <summary>
+        /// Creates a lazy setup for a read-only property.
+        /// </summary>
+        public static IPropertySetup<TGetter, TValue> Property<T, TGetter, TValue>(IMock<T> mock, string name, Action<T> getter) where T : class
+            => new PropertySetupHandle<T, TGetter, Action<TValue>, TValue>(mock, name, getter, null, Array.Empty<IArgumentMatcher>());
+
+        /// <summary>
+        /// Creates a lazy setup for a read-write property.
+        /// </summary>
+        public static IPropertySetup<TGetter, TSetter, TValue> Property<T, TGetter, TSetter, TValue>(IMock<T> mock, string name, Action<T> getter, Action<T, TValue> setter) where T : class
+            => new PropertySetupHandle<T, TGetter, TSetter, TValue>(mock, name, getter, setter, Array.Empty<IArgumentMatcher>());
+
+        /// <summary>
+        /// Creates a lazy setup for a read-only indexer, retaining its key matchers.
+        /// </summary>
+        public static IPropertySetup<TGetter, TValue> Indexer<T, TGetter, TValue>(IMock<T> mock, string name, Action<T> getter, params IArgumentMatcher[] matchers) where T : class
+            => new PropertySetupHandle<T, TGetter, Action<TValue>, TValue>(mock, name, getter, null, Snapshot(matchers));
+
+        /// <summary>
+        /// Creates a lazy setup for a read-write indexer, retaining its key matchers.
+        /// </summary>
+        public static IPropertySetup<TGetter, TSetter, TValue> Indexer<T, TGetter, TSetter, TValue>(IMock<T> mock, string name, Action<T> getter, Action<T, TValue> setter, params IArgumentMatcher[] matchers) where T : class
+            => new PropertySetupHandle<T, TGetter, TSetter, TValue>(mock, name, getter, setter, Snapshot(matchers));
+
+        /// <summary>
+        /// Gets the handlers currently subscribed to the given event on the mock, if any.
+        /// </summary>
+        public static TDelegate? GetEventHandler<TDelegate>(IMock mock, string name) where TDelegate : Delegate
+            => MockRuntime.Get(mock.Object).State.TryGetValue<Delegate>(name, out var handler) ? handler as TDelegate : null;
+
+        /// <summary>
+        /// Whether an isolated typed setup capture on the current thread targets <paramref name="invocation"/>.
+        /// </summary>
+        internal static bool CanCapture(IMethodInvocation invocation)
+            => activeCapture is { Consumed: false } frame && ReferenceEquals(invocation.Target, frame.Target);
+
+        /// <summary>
+        /// Intercepts an isolated typed setup invocation, recording it once and returning the language default immediately.
+        /// </summary>
+        internal static bool TryCapture(IMethodInvocation invocation, out IMethodReturn? result)
+        {
+            if (activeCapture is not { Consumed: false } frame || !ReferenceEquals(invocation.Target, frame.Target))
+            {
+                result = null;
+                return false;
+            }
+
+            frame.Consumed = true;
+            frame.Invocation = invocation;
+
+            var arguments = invocation.Arguments;
+            for (var i = 0; i < arguments.Count; i++)
+            {
+                var parameter = arguments[i].Parameter;
+                if (parameter.IsOut)
+                {
+                    var type = parameter.ParameterType.IsByRef
+                        ? parameter.ParameterType.GetElementType()!
+                        : parameter.ParameterType;
+                    arguments.SetValue(i, languageDefaults.GetDefault(type));
+                }
+            }
+
+            var returnValue = frame.DefaultResult;
+            if (returnValue == null &&
+                invocation.MethodBase is MethodInfo { ReturnType: var returnType } &&
+                returnType != typeof(void) &&
+                returnType.IsValueType)
+            {
+                returnValue = languageDefaults.GetDefault(returnType);
+            }
+
+            result = invocation.CreateValueReturn(returnValue, arguments);
+            return true;
+        }
+
+        /// <summary>
+        /// Captures an invocation on <paramref name="mock"/> in an isolated thread-local frame,
+        /// builds the setup after restoring the previous frame, and either registers it or runs
+        /// the typed verifier check.
+        /// </summary>
+        internal static IMockSetup CaptureSetup(IMock mock, object? defaultResult, Action invoke, IArgumentMatcher[] matchers)
+        {
+            if (mock == null)
+                throw new ArgumentNullException(nameof(mock));
+            if (invoke == null)
+                throw new ArgumentNullException(nameof(invoke));
+
+            var runtime = mock.Sdk;
+            if (runtime.Behaviors.Count == 0 || runtime.Behaviors[0] is not SetupScopeBehavior)
+                throw new InvalidOperationException(ThisAssembly.Strings.SetupScopeBehaviorRequired);
+
+            var frame = new CaptureFrame(runtime.Object, defaultResult);
+            var previous = activeCapture;
+            activeCapture = frame;
+            try
+            {
+                invoke();
+            }
+            finally
+            {
+                activeCapture = previous;
+            }
+
+            if (frame.Invocation is not { } invocation)
+                throw new InvalidOperationException(ThisAssembly.Strings.SetupNotFound);
+
+            if (matchers.Length != invocation.Arguments.Count)
+            {
+                throw new ArgumentException(
+                    ThisAssembly.Strings.MatcherCountMismatch(invocation.Arguments.Count, invocation.MethodBase.Name, matchers.Length),
+                    nameof(matchers));
+            }
+
+            var setup = new MockSetup(invocation, matchers);
+            if (Verify.IsVerifying(runtime))
+                Verify.VerifyTyped(runtime, setup);
+            else
+                runtime.GetPipeline(setup);
+
+            return setup;
+        }
 
         /// <summary>
         /// Begins the scope of a setup or a verification, whose setup <see cref="Current"/>
@@ -125,80 +288,6 @@ namespace Moq.Sdk
         }
 
         /// <summary>
-        /// Creates the setup for the void member just invoked within a <see cref="Begin"/> scope.
-        /// </summary>
-        internal static ISetup<TDelegate> Create<TDelegate>() => new SetupHandle<TDelegate>(Current());
-
-        /// <summary>
-        /// Creates the setup for the non-void member just invoked within a <see cref="Begin"/> scope.
-        /// </summary>
-        internal static ISetup<TDelegate, TResult> Create<TDelegate, TResult>() => new SetupHandle<TDelegate, TResult>(Current());
-
-        static ISetup<TDelegate, TResult> Invoke<TDelegate, TResult>(Delegate member, object?[] arguments)
-        {
-            if (member == null)
-                throw new ArgumentNullException(nameof(member));
-
-            using (Begin(CaptureMode.Member))
-            {
-                member.InvokeUnwrapped(arguments);
-                return Create<TDelegate, TResult>();
-            }
-        }
-
-        static ISetup<TDelegate> Invoke<TDelegate>(Delegate member, object?[] arguments)
-        {
-            if (member == null)
-                throw new ArgumentNullException(nameof(member));
-
-            using (Begin(CaptureMode.Member))
-            {
-                member.InvokeUnwrapped(arguments);
-                return Create<TDelegate>();
-            }
-        }
-
-        static object?[] With(object? argument, object?[] arguments)
-        {
-            var values = new object?[arguments.Length + 1];
-            values[0] = argument;
-            Array.Copy(arguments, 0, values, 1, arguments.Length);
-            return values;
-        }
-
-        /// <summary>
-        /// Creates a lazy setup for a read-only property.
-        /// </summary>
-        public static IPropertySetup<TGetter, TValue> Property<T, TGetter, TValue>(IMock<T> mock, string name, Action<T> getter) where T : class
-            => new PropertySetupHandle<T, TGetter, Action<TValue>, TValue>(mock, name, getter, null, false);
-
-        /// <summary>
-        /// Creates a lazy setup for a read-write property.
-        /// </summary>
-        public static IPropertySetup<TGetter, TSetter, TValue> Property<T, TGetter, TSetter, TValue>(IMock<T> mock, string name, Action<T> getter, Action<T, TValue> setter) where T : class
-            => new PropertySetupHandle<T, TGetter, TSetter, TValue>(mock, name, getter, setter, false);
-
-        /// <summary>
-        /// Creates a lazy setup for a read-only indexer, capturing the argument 
-        /// matchers used for its arguments.
-        /// </summary>
-        public static IPropertySetup<TGetter, TValue> Indexer<T, TGetter, TValue>(IMock<T> mock, string name, Action<T> getter) where T : class
-            => new PropertySetupHandle<T, TGetter, Action<TValue>, TValue>(mock, name, getter, null, true);
-
-        /// <summary>
-        /// Creates a lazy setup for a read-write indexer, capturing the argument 
-        /// matchers used for its arguments.
-        /// </summary>
-        public static IPropertySetup<TGetter, TSetter, TValue> Indexer<T, TGetter, TSetter, TValue>(IMock<T> mock, string name, Action<T> getter, Action<T, TValue> setter) where T : class
-            => new PropertySetupHandle<T, TGetter, TSetter, TValue>(mock, name, getter, setter, true);
-
-        /// <summary>
-        /// Gets the handlers currently subscribed to the given event on the mock, if any.
-        /// </summary>
-        public static TDelegate? GetEventHandler<TDelegate>(IMock mock, string name) where TDelegate : Delegate
-            => MockRuntime.Get(mock.Object).State.TryGetValue<Delegate>(name, out var handler) ? handler as TDelegate : null;
-
-        /// <summary>
         /// Gets the setup of the last member invoked on a mock within a <see cref="Begin"/> scope.
         /// </summary>
         /// <exception cref="InvalidOperationException">No member of a mock was invoked.</exception>
@@ -208,6 +297,35 @@ namespace Moq.Sdk
             var setup = MockContext.CurrentSetup ?? throw new InvalidOperationException(ThisAssembly.Strings.SetupNotFound);
             MockSetup.ThrowIfUnusedMatchers(setup);
             return setup;
+        }
+
+        static IArgumentMatcher[] Snapshot(IArgumentMatcher[]? matchers)
+        {
+            if (matchers == null || matchers.Length == 0)
+                return Array.Empty<IArgumentMatcher>();
+
+            var copy = new IArgumentMatcher[matchers.Length];
+            for (var i = 0; i < matchers.Length; i++)
+                copy[i] = matchers[i] ?? throw new ArgumentNullException(nameof(matchers));
+
+            return copy;
+        }
+
+        sealed class CaptureFrame
+        {
+            public CaptureFrame(object target, object? defaultResult)
+            {
+                Target = target;
+                DefaultResult = defaultResult;
+            }
+
+            public object Target { get; }
+
+            public object? DefaultResult { get; }
+
+            public IMethodInvocation? Invocation { get; set; }
+
+            public bool Consumed { get; set; }
         }
 
         /// <summary>

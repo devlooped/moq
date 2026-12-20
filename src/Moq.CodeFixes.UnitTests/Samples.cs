@@ -13,6 +13,19 @@ namespace Moq.CodeFixes.UnitTests
             public interface ICalculator
             {
                 int Add(int x, int y);
+                int Add(int x, int y, int z);
+                int Compute(int x);
+                long Compute(long x);
+                int Log(object value);
+                object? Tag { get; set; }
+                void Store(string name, int value);
+                int Scale(long factor);
+                string Retry(int delay, int times = 3);
+                int Total(params int[] values);
+                void Format(string template, params object[] args);
+                void Accept(IParser parser);
+                void TakesArg(Moq.Arg<int> arg);
+                bool TryAdd(ref int x, ref int y, out int? z);
                 int Mode { get; set; }
                 int this[string name] { get; }
                 bool TryParse(string input, out int value);

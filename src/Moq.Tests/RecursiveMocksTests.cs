@@ -213,7 +213,7 @@ namespace Moq.Tests.Recursive
         {
             var mock = new Mock<IRecursiveBranch>();
             var leaf = new RecursiveLeaf();
-            mock.GetLeaf(Any<int>()).Returns(index => leaf);
+            mock.GetLeaf(Arg<int>.Any).Returns(index => leaf);
             mock.Object.GetLeaf(1);
 
             Verify.Called(() => mock.Object.GetLeaf(Any<int>()));

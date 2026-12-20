@@ -11,11 +11,56 @@ namespace Moq
     /// </summary>
     public static class Verify
     {
+        internal enum VerifyMode : byte
+        {
+            None = 0,
+            Calls = 1,
+            Called = 2,
+            NotCalled = 3,
+        }
+
         /// <summary>
         /// Gets whether the given mock is being verified.
         /// </summary>
         internal static bool IsVerifying(IMockRuntime mock)
-            => mock.State.TryGetValue<bool>(typeof(Verify), out var verifying) && verifying;
+            => mock.State.TryGetValue<VerifyMode>(typeof(Verify), out var mode) && mode != VerifyMode.None;
+
+        /// <summary>
+        /// Verifies that at least one recorded invocation on <paramref name="mock"/> matches <paramref name="setup"/>.
+        /// </summary>
+        internal static void VerifyCalled(IMockRuntime mock, IMockSetup setup)
+        {
+            if (!mock.Invocations.Any(setup.AppliesTo))
+                throw new VerifyException(mock, setup);
+        }
+
+        /// <summary>
+        /// Verifies that no recorded invocation on <paramref name="mock"/> matches <paramref name="setup"/>.
+        /// </summary>
+        internal static void VerifyNotCalled(IMockRuntime mock, IMockSetup setup)
+        {
+            if (mock.Invocations.Any(setup.AppliesTo))
+                throw new VerifyException(mock, setup);
+        }
+
+        /// <summary>
+        /// Applies the verifier clone's immediate verification check, if any, for a typed setup.
+        /// </summary>
+        internal static void VerifyTyped(IMockRuntime mock, IMockSetup setup)
+        {
+            if (!mock.State.TryGetValue<VerifyMode>(typeof(Verify), out var mode))
+                return;
+
+            switch (mode)
+            {
+                case VerifyMode.Called:
+                    VerifyCalled(mock, setup);
+                    break;
+                case VerifyMode.NotCalled:
+                    VerifyNotCalled(mock, setup);
+                    break;
+            }
+        }
 
         /// <summary>
         /// Verifies all setups that had an occurrence constraint applied, 
@@ -23,7 +68,7 @@ namespace Moq
         /// the member was called at least once.
         /// </summary>
         /// <returns>A mock that can be used to perform additional call verifications.</returns>
-        public static IMock<T> Called<T>(IMock<T> mock) where T : class => GetVerifier(mock, new CalledBehavior());
+        public static IMock<T> Called<T>(IMock<T> mock) where T : class => GetVerifier(mock, VerifyMode.Called, new CalledBehavior());
 
         /// <summary>
         /// Verifies a method invocation matching the <paramref name="function"/> was executed 
@@ -125,7 +170,7 @@ namespace Moq
         /// the member was never called.
         /// </summary>
         /// <returns>A mock that can be used to perform additional call verifications.</returns>
-        public static IMock<T> NotCalled<T>(IMock<T> mock) where T : class => GetVerifier(mock, new NotCalledBehavior());
+        public static IMock<T> NotCalled<T>(IMock<T> mock) where T : class => GetVerifier(mock, VerifyMode.NotCalled, new NotCalledBehavior());
 
         /// <summary>
         /// Verifies a method invocation matching the <paramref name="function"/> was never called.
@@ -147,7 +192,7 @@ namespace Moq
         /// verified with occurrence constraints, like <c>.Exactly(2)</c>.
         /// </summary>
         /// <returns>A mock that can be used to perform additional call verifications.</returns>
-        public static IMock<T> Calls<T>(IMock<T> mock) where T : class => GetVerifier(mock, null);
+        public static IMock<T> Calls<T>(IMock<T> mock) where T : class => GetVerifier(mock, VerifyMode.Calls, null);
 
         /// <summary>
         /// Allows performing custom verification against all actual calls that match the 
@@ -208,10 +253,11 @@ namespace Moq
         /// verifying all occurrence constraints on the original.
         /// </summary>
         /// <param name="mock">The mock to be cloned.</param>
+        /// <param name="mode">The verification mode applied to typed setups on the clone.</param>
         /// <param name="verifier">Optional behavior that verifies the invocations performed on 
         /// the clone against the invocations performed on the original mock.
         /// </param>
-        static IMock<T> GetVerifier<T>(IMock<T> mock, IStuntBehavior? verifier) where T : class
+        static IMock<T> GetVerifier<T>(IMock<T> mock, VerifyMode mode, IStuntBehavior? verifier) where T : class
         {
             var runtime = GetVerified(mock.Sdk);
 
@@ -235,7 +281,7 @@ namespace Moq
             // Sets up the right behaviors for a loose mock
             clone.Behavior = MockBehavior.Loose;
 
-            clone.State.Set(typeof(Verify), true);
+            clone.State.Set(typeof(Verify), mode);
 
             // Delegate mocks are delegates bound to the mocked instance.
             var instance = typeof(Delegate).IsAssignableFrom(typeof(T)) ?
@@ -257,8 +303,7 @@ namespace Moq
             {
                 var mock = MockRuntime.Get(invocation.Target);
                 var setup = SetupFactory.Current();
-                if (!mock.Invocations.Any(x => setup.AppliesTo(x)))
-                    throw new VerifyException(mock, setup);
+                VerifyCalled(mock, setup);
 
                 return next(invocation);
             }
@@ -276,8 +321,7 @@ namespace Moq
             {
                 var mock = MockRuntime.Get(invocation.Target);
                 var setup = SetupFactory.Current();
-                if (mock.Invocations.Any(x => setup.AppliesTo(x)))
-                    throw new VerifyException(mock, setup);
+                VerifyNotCalled(mock, setup);
 
                 return next(invocation);
             }

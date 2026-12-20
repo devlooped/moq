@@ -8,7 +8,8 @@ using Stunts;
 namespace Moq
 {
     /// <summary>
-    /// A behavior that skips all behaviors that do not apply during a setup scope.
+    /// A behavior that intercepts isolated typed setup captures and skips all behaviors
+    /// that do not apply during a <see cref="SetupScope"/>.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     class SetupScopeBehavior : IStuntBehavior
@@ -24,15 +25,21 @@ namespace Moq
         };
 
         /// <summary>
-        /// Applies only if <see cref="SetupScope.IsActive"/> is <see langword="true"/>.
+        /// Applies when an isolated typed setup capture targets this invocation or
+        /// <see cref="SetupScope.IsActive"/> is <see langword="true"/>.
         /// </summary>
-        public bool AppliesTo(IMethodInvocation invocation) => SetupScope.IsActive;
+        public bool AppliesTo(IMethodInvocation invocation)
+            => SetupFactory.CanCapture(invocation) || SetupScope.IsActive;
 
         /// <summary>
-        /// Skips all non-setup behaviors from execution.
+        /// Captures an isolated typed setup invocation immediately without running further behaviors,
+        /// or skips all non-setup behaviors during a <see cref="SetupScope"/>.
         /// </summary>
         public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
         {
+            if (SetupFactory.TryCapture(invocation, out var result))
+                return result!;
+
             foreach (var behavior in MockRuntime.Get(invocation.Target).Behaviors.Where(x => !setupScopeBehaviors.Contains(x.GetType())))
             {
                 invocation.SkipBehaviors.Add(behavior.GetType());

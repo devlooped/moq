@@ -18,7 +18,16 @@ namespace Moq.CodeAnalysis
     record MockSetup(string HintName, string Source);
 
     /// <summary>
-    /// Identifies a mocked type by its documentation comment ID and the assembly 
+    /// The rendered setups for a compilation and whether any overload used
+    /// <c>OverloadResolutionPriorityAttribute</c>.
+    /// </summary>
+    record MockSetupBatch(EquatableArray<MockSetup> Setups, bool NeedsOverloadResolutionPriority)
+    {
+        public static readonly MockSetupBatch Empty = new(EquatableArray<MockSetup>.Empty, false);
+    }
+
+    /// <summary>
+    /// Identifies a mocked type by its documentation comment ID and the assembly
     /// that defines it, since the ID alone may match types in other assemblies.
     /// </summary>
     record MockedType(string Id, string Assembly);
@@ -29,6 +38,9 @@ namespace Moq.CodeAnalysis
         const string Factory = "global::Moq.Sdk.SetupFactory";
         const string Setup = "global::Moq.ISetup";
         const string PropertySetup = "global::Moq.IPropertySetup";
+        const string ArgType = "global::Moq.Arg";
+        const string PredicateType = "global::System.Predicate";
+        const string PriorityAttribute = "global::System.Runtime.CompilerServices.OverloadResolutionPriority";
 
         /// <summary>
         /// Maximum number of parameters supported by <see cref="Func{TResult}"/> and <see cref="Action"/>.
@@ -72,11 +84,20 @@ namespace Moq.CodeAnalysis
 
         sealed class RenderContext
         {
+            readonly HashSet<INamedTypeSymbol> delegateInterfaces;
+
             public RenderContext(Compilation compilation, INamedTypeSymbol mockType, bool indexers)
             {
                 Compilation = compilation;
                 Indexers = indexers;
                 Reserved = GetReserved(compilation, mockType);
+                delegateInterfaces = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+                var multicast = compilation.GetSpecialType(SpecialType.System_MulticastDelegate);
+                if (multicast is not null)
+                {
+                    foreach (var iface in multicast.AllInterfaces)
+                        delegateInterfaces.Add(iface);
+                }
             }
 
             public Compilation Compilation { get; }
@@ -93,6 +114,8 @@ namespace Moq.CodeAnalysis
 
             public ConcurrentDictionary<IAssemblySymbol, string> AssemblyNames { get; } = new(SymbolEqualityComparer.Default);
 
+            public bool IsDelegateInterface(INamedTypeSymbol iface) => delegateInterfaces.Contains(iface);
+
             public string FormatType(ITypeSymbol type)
             {
                 if (FastSpecialType(type, includeNullability: true) is { } special)
@@ -103,6 +126,9 @@ namespace Moq.CodeAnalysis
 
             public string FormatKey(ITypeSymbol type)
             {
+                if (type.TypeKind == TypeKind.Dynamic)
+                    return "object";
+
                 if (FastSpecialType(type, includeNullability: false) is { } special)
                     return special;
 
@@ -116,21 +142,22 @@ namespace Moq.CodeAnalysis
                 => AssemblyNames.GetOrAdd(assembly, static a => a.Identity.GetDisplayName());
         }
 
-        public static EquatableArray<MockSetup> RenderBatch(
+        public static MockSetupBatch RenderBatch(
             Compilation compilation,
             ImmutableArray<MockedType> mockedTypes,
             int languageVersion,
             CancellationToken cancellation)
         {
             if (mockedTypes.IsEmpty)
-                return EquatableArray<MockSetup>.Empty;
+                return MockSetupBatch.Empty;
 
             if (compilation.GetTypeByMetadataName("Moq.IMock`1") is not { } mockType ||
-                compilation.GetTypeByMetadataName("Moq.Sdk.SetupFactory") is null)
-                return EquatableArray<MockSetup>.Empty;
+                compilation.GetTypeByMetadataName("Moq.Sdk.SetupFactory") is null ||
+                compilation.GetTypeByMetadataName("Moq.Arg`1") is null)
+                return MockSetupBatch.Empty;
 
             var ctx = new RenderContext(compilation, mockType, languageVersion > MockSetupGenerator.ExtensionMembersVersion);
-            var rendered = new MockSetup?[mockedTypes.Length];
+            var rendered = new (MockSetup? Setup, bool NeedsPriority)[mockedTypes.Length];
 
             if (mockedTypes.Length >= 8)
             {
@@ -148,45 +175,41 @@ namespace Moq.CodeAnalysis
             }
 
             var count = 0;
+            var needsPriority = false;
             for (var i = 0; i < rendered.Length; i++)
             {
-                if (rendered[i] is not null)
+                if (rendered[i].Setup is not null)
+                {
                     count++;
+                    if (rendered[i].NeedsPriority)
+                        needsPriority = true;
+                }
             }
 
             if (count == 0)
-                return EquatableArray<MockSetup>.Empty;
+                return MockSetupBatch.Empty;
 
             var builder = ImmutableArray.CreateBuilder<MockSetup>(count);
             for (var i = 0; i < rendered.Length; i++)
             {
-                if (rendered[i] is { } setup)
+                if (rendered[i].Setup is { } setup)
                     builder.Add(setup);
             }
 
-            return new EquatableArray<MockSetup>(builder.MoveToImmutable());
+            return new MockSetupBatch(new EquatableArray<MockSetup>(builder.MoveToImmutable()), needsPriority);
         }
 
-        public static MockSetup? Render(Compilation compilation, MockedType mocked, int languageVersion, CancellationToken cancellation)
-        {
-            if (compilation.GetTypeByMetadataName("Moq.IMock`1") is not { } mockType ||
-                compilation.GetTypeByMetadataName("Moq.Sdk.SetupFactory") is null)
-                return null;
-
-            var ctx = new RenderContext(compilation, mockType, languageVersion > MockSetupGenerator.ExtensionMembersVersion);
-            return RenderCore(ctx, mocked, cancellation);
-        }
-
-        static MockSetup? RenderCore(RenderContext ctx, MockedType mocked, CancellationToken cancellation)
+        static (MockSetup? Setup, bool NeedsPriority) RenderCore(RenderContext ctx, MockedType mocked, CancellationToken cancellation)
         {
             if (ResolveType(ctx, mocked) is not { } type ||
                 !ctx.Compilation.IsSymbolAccessibleWithin(type, ctx.Compilation.Assembly))
-                return null;
+                return (null, false);
 
             var name = GetSafeName(mocked.Id);
-            var source = new TypeRenderer(ctx, type, name, cancellation).Render();
+            var renderer = new TypeRenderer(ctx, type, name, cancellation);
+            var source = renderer.Render(out var needsPriority);
 
-            return source is null ? null : new MockSetup($"{ClassName}.{name}.g.cs", source);
+            return source is null ? (null, false) : (new MockSetup($"{ClassName}.{name}.g.cs", source), needsPriority);
         }
 
         static INamedTypeSymbol? ResolveType(RenderContext ctx, MockedType mocked)
@@ -252,6 +275,66 @@ namespace Moq.CodeAnalysis
 
         enum MemberKind { Method, Property }
 
+        enum RenderItemKind : byte { Method, Property, Indexer }
+
+        readonly struct MethodPlan
+        {
+            public MethodPlan(IMethodSymbol method, string? cast, AttributeData? obsolete, bool hasParamsArray)
+            {
+                Method = method;
+                Cast = cast;
+                Obsolete = obsolete;
+                HasParamsArray = hasParamsArray;
+            }
+
+            public IMethodSymbol Method { get; }
+            public string? Cast { get; }
+            public AttributeData? Obsolete { get; }
+            public bool HasParamsArray { get; }
+        }
+
+        readonly struct IndexerPlan
+        {
+            public IndexerPlan(IPropertySymbol property, string? cast, AttributeData? obsolete, bool hasParamsArray)
+            {
+                Property = property;
+                Cast = cast;
+                Obsolete = obsolete;
+                HasParamsArray = hasParamsArray;
+            }
+
+            public IPropertySymbol Property { get; }
+            public string? Cast { get; }
+            public AttributeData? Obsolete { get; }
+            public bool HasParamsArray { get; }
+        }
+
+        readonly struct PropertyPlan
+        {
+            public PropertyPlan(IPropertySymbol property, string? cast, AttributeData? obsolete)
+            {
+                Property = property;
+                Cast = cast;
+                Obsolete = obsolete;
+            }
+
+            public IPropertySymbol Property { get; }
+            public string? Cast { get; }
+            public AttributeData? Obsolete { get; }
+        }
+
+        readonly struct RenderItem
+        {
+            public RenderItem(RenderItemKind kind, int index)
+            {
+                Kind = kind;
+                Index = index;
+            }
+
+            public RenderItemKind Kind { get; }
+            public int Index { get; }
+        }
+
         struct TypeRenderer
         {
             readonly RenderContext ctx;
@@ -270,6 +353,7 @@ namespace Moq.CodeAnalysis
             readonly StringBuilder source;
             readonly StringBuilder scratch;
             string self;
+            bool needsPriority;
 
             public TypeRenderer(RenderContext ctx, INamedTypeSymbol type, string safeName, CancellationToken cancellation)
             {
@@ -290,9 +374,10 @@ namespace Moq.CodeAnalysis
                 source = pool.Source;
                 scratch = pool.Scratch;
                 self = "mock";
+                needsPriority = false;
             }
 
-            public string? Render()
+            public string? Render(out bool usesPriority)
             {
                 var rawMembers = GetMembers(type);
                 var candidates = new List<(ISymbol Member, AttributeData? Obsolete)>(rawMembers.Count);
@@ -315,13 +400,22 @@ namespace Moq.CodeAnalysis
                 }
 
                 if (candidates.Count == 0)
+                {
+                    usesPriority = false;
                     return null;
+                }
 
                 // The receiver parameter is in scope for all extension members, so it can't clash with any of their parameters.
                 self = paramNames != null && paramNames.Contains("mock")
                     ? Escape(Unique("mock", paramNames))
                     : "mock";
 
+                // Pass 1: filter, resolve member-kind precedence, and reserve main emitted signatures so
+                // competing-member checks see every method on the type regardless of declaration order.
+                var methods = new List<MethodPlan>();
+                var properties = new List<PropertyPlan>();
+                var indexersList = new List<IndexerPlan>();
+                var items = new List<RenderItem>(candidates.Count);
                 List<(IEventSymbol Event, AttributeData? Obsolete)>? events = null;
 
                 for (var i = 0; i < candidates.Count; i++)
@@ -343,13 +437,48 @@ namespace Moq.CodeAnalysis
                     switch (member)
                     {
                         case IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.DelegateInvoke } method:
-                            RenderMethod(method, cast, obsolete);
+                            if (TryAcceptMethod(method, cast, obsolete, out var methodPlan))
+                            {
+                                items.Add(new RenderItem(RenderItemKind.Method, methods.Count));
+                                methods.Add(methodPlan);
+                            }
+
                             break;
                         case IPropertySymbol { IsIndexer: false } property:
-                            RenderProperty(property, cast, obsolete);
+                            if (TryAcceptProperty(property, cast, obsolete, out var propertyPlan))
+                            {
+                                items.Add(new RenderItem(RenderItemKind.Property, properties.Count));
+                                properties.Add(propertyPlan);
+                            }
+
                             break;
                         case IPropertySymbol { IsIndexer: true } property:
-                            RenderIndexer(property, cast, obsolete);
+                            if (TryAcceptIndexer(property, cast, obsolete, out var indexerPlan))
+                            {
+                                items.Add(new RenderItem(RenderItemKind.Indexer, indexersList.Count));
+                                indexersList.Add(indexerPlan);
+                            }
+
+                            break;
+                    }
+                }
+
+                // Pass 2: emit main methods, whole-array params overloads, predicate forwarders,
+                // properties and indexers.
+                for (var i = 0; i < items.Count; i++)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    var item = items[i];
+                    switch (item.Kind)
+                    {
+                        case RenderItemKind.Method:
+                            RenderMethod(methods[item.Index], methods, indexersList);
+                            break;
+                        case RenderItemKind.Property:
+                            RenderProperty(properties[item.Index]);
+                            break;
+                        case RenderItemKind.Indexer:
+                            RenderIndexer(indexersList[item.Index]);
                             break;
                     }
                 }
@@ -362,7 +491,10 @@ namespace Moq.CodeAnalysis
                 }
 
                 if (members.Length == 0)
+                {
+                    usesPriority = false;
                     return null;
+                }
 
                 while (members.Length > 0 && members[members.Length - 1] == '\n')
                     members.Length--;
@@ -397,149 +529,543 @@ namespace Moq.CodeAnalysis
                         .Append("        }\n");
                 }
 
+                usesPriority = needsPriority;
                 return source
                     .Append("    }\n")
                     .Append("}\n")
                     .ToString();
             }
 
-            void RenderMethod(IMethodSymbol method, string? cast, AttributeData? obsolete)
+            bool TryAcceptMethod(IMethodSymbol method, string? cast, AttributeData? obsolete, out MethodPlan plan)
             {
+                plan = default;
+
                 if (reserved.Contains(method.Name) ||
                     (names.TryGetValue(method.Name, out var kind) && kind != MemberKind.Method) ||
                     method.ReturnsByRef || method.ReturnsByRefReadonly)
-                    return;
+                    return false;
 
                 var typeParams = method.TypeParameters;
                 for (var i = 0; i < typeParams.Length; i++)
                 {
                     if (typeParams[i].AllowsRefLikeType)
-                        return;
+                        return false;
                 }
 
                 if (!IsSupported(method.ReturnType))
-                    return;
+                    return false;
 
                 var parameters = method.Parameters;
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (!IsSupported(parameters[i].Type))
-                        return;
+                        return false;
                 }
 
-                var sigKey = BuildMethodSignatureKey(method.Name, typeParams.Length, parameters);
+                var hasParamsArray = parameters.Length > 0 && IsParamsArray(parameters[parameters.Length - 1], out _);
+                var sigKey = BuildEmittedSignatureKey(method.Name, typeParams.Length, parameters, expandParams: hasParamsArray, predSlot0: -1, predSlot1: -1);
                 if (!signatures.Add(sigKey))
-                    return;
+                    return false;
 
                 names[method.Name] = MemberKind.Method;
+                plan = new MethodPlan(method, cast, obsolete, hasParamsArray);
+                return true;
+            }
 
+            bool TryAcceptProperty(IPropertySymbol property, string? cast, AttributeData? obsolete, out PropertyPlan plan)
+            {
+                plan = default;
+
+                if (!CanGet(property, out var getterObsolete) || property.ReturnsByRef || property.ReturnsByRefReadonly ||
+                    !IsSupported(property.Type) || reserved.Contains(property.Name) || names.ContainsKey(property.Name))
+                    return false;
+
+                var canSet = CanSet(property, out var setterObsolete);
+                names[property.Name] = MemberKind.Property;
+                plan = new PropertyPlan(property, cast, obsolete ?? getterObsolete ?? (canSet ? setterObsolete : null));
+                return true;
+            }
+
+            bool TryAcceptIndexer(IPropertySymbol property, string? cast, AttributeData? obsolete, out IndexerPlan plan)
+            {
+                plan = default;
+
+                var name = property.MetadataName;
+                var parameters = property.Parameters;
+                if (!CanGet(property, out var getterObsolete) || property.ReturnsByRef || property.ReturnsByRefReadonly ||
+                    parameters.Length >= MaxDelegateParameters || !IsSupported(property.Type))
+                    return false;
+
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (!IsSupported(parameters[i].Type))
+                        return false;
+                }
+
+                var hasParamsArray = parameters.Length > 0 && IsParamsArray(parameters[parameters.Length - 1], out _);
+                if (indexers)
+                {
+                    if (!signatures.Add(BuildEmittedIndexerSignatureKey("this[]", parameters, expandParams: hasParamsArray)))
+                        return false;
+                }
+                else if (reserved.Contains(name) ||
+                    (names.TryGetValue(name, out var kind) && kind != MemberKind.Method) ||
+                    !signatures.Add(BuildEmittedSignatureKey(name, 0, parameters, expandParams: hasParamsArray, predSlot0: -1, predSlot1: -1)))
+                {
+                    return false;
+                }
+                else
+                {
+                    names[name] = MemberKind.Method;
+                }
+
+                var canSet = CanSet(property, out var setterObsolete);
+                plan = new IndexerPlan(property, cast, obsolete ?? getterObsolete ?? (canSet ? setterObsolete : null), hasParamsArray);
+                return true;
+            }
+
+            void RenderMethod(MethodPlan plan, List<MethodPlan> allMethods, List<IndexerPlan> allIndexers)
+            {
+                var method = plan.Method;
+                var parameters = method.Parameters;
+                var typeParams = method.TypeParameters;
                 var name = Escape(method.Name);
                 var typeParameters = typeParams.Length == 0 ? "" : FormatTypeParameters(typeParams);
                 var constraints = typeParams.Length == 0 ? "" : RenderConstraints(typeParams);
                 var setup = SetupType(method, typeParameters, constraints);
+                var typeArgumentsStart = Setup.Length + 1;
+                var typeArgumentsLength = setup.Length - typeArgumentsStart;
 
+                // 1. Main method taking Arg<T> inputs (and params Arg<E>[] when applicable).
+                EmitCapturedMethod(
+                    method,
+                    plan.Cast,
+                    plan.Obsolete,
+                    name,
+                    typeParameters,
+                    constraints,
+                    setup,
+                    typeArgumentsStart,
+                    typeArgumentsLength,
+                    expandParams: plan.HasParamsArray,
+                    requireAllParameters: false);
+
+                // 2. Whole-array Arg<E[]> overload for params E[] methods, with preceding arguments required.
+                if (plan.HasParamsArray)
+                {
+                    var wholeArrayKey = BuildEmittedSignatureKey(method.Name, typeParams.Length, parameters, expandParams: false, predSlot0: -1, predSlot1: -1);
+                    if (signatures.Add(wholeArrayKey))
+                    {
+                        EmitCapturedMethod(
+                            method,
+                            plan.Cast,
+                            plan.Obsolete,
+                            name,
+                            typeParameters,
+                            constraints,
+                            setup,
+                            typeArgumentsStart,
+                            typeArgumentsLength,
+                            expandParams: false,
+                            requireAllParameters: true);
+                    }
+                }
+
+                // 3. Predicate<T> convenience forwarders for eligible ordinary by-value inputs.
+                List<int>? eligible = null;
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (IsSlotEligibleForPredicate(method, i, allMethods, allIndexers))
+                        (eligible ??= new List<int>(2)).Add(i);
+                }
+
+                if (eligible == null || eligible.Count == 0)
+                    return;
+
+                for (var i = 0; i < eligible.Count; i++)
+                {
+                    var slot = eligible[i];
+                    var predKey = BuildEmittedSignatureKey(method.Name, typeParams.Length, parameters, expandParams: plan.HasParamsArray, predSlot0: slot, predSlot1: -1);
+                    if (signatures.Add(predKey))
+                    {
+                        EmitPredicateForwarder(
+                            method,
+                            plan.Obsolete,
+                            name,
+                            typeParameters,
+                            constraints,
+                            setup,
+                            expandParams: plan.HasParamsArray,
+                            predSlot0: slot,
+                            predSlot1: -1,
+                            priority: -1);
+                    }
+                }
+
+                if (eligible.Count == 2)
+                {
+                    var s0 = eligible[0];
+                    var s1 = eligible[1];
+                    if (!HasTypeParameterOnlyInSlots(method, s0, s1) &&
+                        !HasCompetingDelegateAt(method, s0, lastPred: s1, allMethods, allIndexers) &&
+                        !HasCompetingDelegateAt(method, s1, lastPred: s1, allMethods, allIndexers))
+                    {
+                        var pairKey = BuildEmittedSignatureKey(method.Name, typeParams.Length, parameters, expandParams: plan.HasParamsArray, predSlot0: s0, predSlot1: s1);
+                        if (signatures.Add(pairKey))
+                        {
+                            EmitPredicateForwarder(
+                                method,
+                                plan.Obsolete,
+                                name,
+                                typeParameters,
+                                constraints,
+                                setup,
+                                expandParams: plan.HasParamsArray,
+                                predSlot0: s0,
+                                predSlot1: s1,
+                                priority: -2);
+                        }
+                    }
+                }
+            }
+
+            void EmitCapturedMethod(
+                IMethodSymbol method,
+                string? cast,
+                AttributeData? obsolete,
+                string name,
+                string typeParameters,
+                string constraints,
+                string setup,
+                int typeArgumentsStart,
+                int typeArgumentsLength,
+                bool expandParams,
+                bool requireAllParameters)
+            {
+                var parameters = method.Parameters;
                 AppendMethodDocs(method, obsolete);
                 members.Append("            public ").Append(setup).Append(' ').Append(name).Append(typeParameters).Append('(');
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (i > 0)
                         members.Append(", ");
-                    AppendParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: true);
+                    var isParamsSlot = expandParams && i == parameters.Length - 1;
+                    AppendSetupParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: !requireAllParameters, isParamsArray: isParamsSlot);
                 }
 
                 members.Append(')').Append(constraints).Append('\n');
 
-                var typeArgumentsStart = Setup.Length + 1;
-                var typeArgumentsLength = setup.Length - typeArgumentsStart;
-                var hasRefOrOut = false;
-                for (var i = 0; i < parameters.Length; i++)
-                {
-                    if (parameters[i].RefKind != RefKind.None)
-                    {
-                        hasRefOrOut = true;
-                        break;
-                    }
-                }
-
-                if (hasRefOrOut)
-                {
-                    var used = new HashSet<string>(StringComparer.Ordinal) { self };
-                    for (var i = 0; i < parameters.Length; i++)
-                        used.Add(parameters[i].Name);
-
-                    var lambdaNames = new string[parameters.Length];
-                    for (var i = 0; i < parameters.Length; i++)
-                        lambdaNames[i] = Unique("moq", used, suffix: true);
-
-                    members.Append("            {\n");
-                    for (var i = 0; i < parameters.Length; i++)
-                    {
-                        if (parameters[i].RefKind == RefKind.Out)
-                            members.Append("                ").Append(Escape(parameters[i].Name)).Append(" = default!;\n");
-                    }
-
-                    members.Append("                return ").Append(Factory).Append(".Capture<")
-                        .Append(setup, typeArgumentsStart, typeArgumentsLength).Append("((");
-                    for (var i = 0; i < parameters.Length; i++)
-                    {
-                        if (i > 0)
-                            members.Append(", ");
-                        AppendParameter(members, parameters[i], lambdaNames[i], withDefault: false);
-                    }
-
-                    members.Append(") => ");
-                    AppendTarget(members, self, cast);
-                    members.Append('.').Append(name).Append(typeParameters).Append('(');
-                    for (var i = 0; i < parameters.Length; i++)
-                    {
-                        if (i > 0)
-                            members.Append(", ");
-                        AppendArgument(members, parameters[i], lambdaNames[i]);
-                    }
-
-                    members.Append("), ");
-                    for (var i = 0; i < parameters.Length; i++)
-                    {
-                        if (i > 0)
-                            members.Append(", ");
-                        members.Append(Escape(parameters[i].Name));
-                    }
-
-                    members.Append(");\n")
-                        .Append("            }\n");
-                }
-                else
+                if (parameters.Length == 0)
                 {
                     members.Append("                => ").Append(Factory).Append(".Capture<")
-                        .Append(setup, typeArgumentsStart, typeArgumentsLength).Append("(() => ");
+                        .Append(setup, typeArgumentsStart, typeArgumentsLength).Append('(').Append(self).Append(", () => ");
                     AppendTarget(members, self, cast);
-                    members.Append('.').Append(name).Append(typeParameters).Append('(');
-                    for (var i = 0; i < parameters.Length; i++)
-                    {
-                        if (i > 0)
-                            members.Append(", ");
-                        AppendArgument(members, parameters[i], Escape(parameters[i].Name));
-                    }
-
-                    members.Append("));\n");
+                    members.Append('.').Append(name).Append(typeParameters).Append("());\n\n");
+                    return;
                 }
 
-                members.Append('\n');
+                var used = CollectMethodLocalNames(parameters, method.TypeParameters);
+                var locals = new string[parameters.Length];
+                for (var i = 0; i < parameters.Length; i++)
+                    locals[i] = Unique("__arg" + i.ToString(CultureInfo.InvariantCulture), used, suffix: true);
+
+                members.Append("            {\n");
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (parameters[i].RefKind == RefKind.Out)
+                        members.Append("                ").Append(Escape(parameters[i].Name)).Append(" = default!;\n");
+                }
+
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    var p = parameters[i];
+                    var escaped = Escape(p.Name);
+                    var isParamsSlot = expandParams && i == parameters.Length - 1;
+                    AppendLocalValueExtraction(members, "                ", p, escaped, locals[i], isParamsSlot);
+                }
+
+                members.Append("                return ").Append(Factory).Append(".Capture<")
+                    .Append(setup, typeArgumentsStart, typeArgumentsLength).Append('(').Append(self).Append(", () => ");
+                AppendTarget(members, self, cast);
+                members.Append('.').Append(name).Append(typeParameters).Append('(');
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (i > 0)
+                        members.Append(", ");
+                    AppendArgument(members, parameters[i], locals[i]);
+                }
+
+                members.Append(')');
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    members.Append(", ");
+                    var isParamsSlot = expandParams && i == parameters.Length - 1;
+                    AppendMatcherExpression(members, parameters[i], Escape(parameters[i].Name), isParamsSlot);
+                }
+
+                members.Append(");\n")
+                    .Append("            }\n\n");
             }
 
-            void RenderProperty(IPropertySymbol property, string? cast, AttributeData? obsolete)
+            void EmitPredicateForwarder(
+                IMethodSymbol method,
+                AttributeData? obsolete,
+                string name,
+                string typeParameters,
+                string constraints,
+                string setup,
+                bool expandParams,
+                int predSlot0,
+                int predSlot1,
+                int priority)
             {
-                if (!CanGet(property, out var getterObsolete) || property.ReturnsByRef || property.ReturnsByRefReadonly ||
-                    !IsSupported(property.Type) || reserved.Contains(property.Name) || names.ContainsKey(property.Name))
-                    return;
+                needsPriority = true;
+                var parameters = method.Parameters;
+                var lastPred = predSlot1 >= 0 ? predSlot1 : predSlot0;
 
-                names[property.Name] = MemberKind.Property;
+                AppendMethodDocs(method, obsolete);
+                members.Append("            [").Append(PriorityAttribute).Append('(').Append(priority.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
+                members.Append("            public ").Append(setup).Append(' ').Append(name).Append(typeParameters).Append('(');
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (i > 0)
+                        members.Append(", ");
 
+                    var p = parameters[i];
+                    var escaped = Escape(p.Name);
+                    if (i == predSlot0 || i == predSlot1)
+                    {
+                        members.Append(PredicateType).Append('<').Append(ctx.FormatType(p.Type)).Append("> ").Append(escaped);
+                    }
+                    else
+                    {
+                        var isParamsSlot = expandParams && i == parameters.Length - 1;
+                        AppendSetupParameter(members, p, escaped, withDefault: i > lastPred, isParamsArray: isParamsSlot);
+                    }
+                }
+
+                members.Append(')').Append(constraints).Append('\n');
+                members.Append("                => ").Append(self).Append('.').Append(name).Append(typeParameters).Append('(');
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (i > 0)
+                        members.Append(", ");
+
+                    var p = parameters[i];
+                    var escaped = Escape(p.Name);
+                    if (i == predSlot0 || i == predSlot1)
+                    {
+                        members.Append(ArgType).Append('<').Append(ctx.FormatType(p.Type)).Append(">.Is(").Append(escaped).Append(')');
+                    }
+                    else
+                    {
+                        AppendArgument(members, p, escaped);
+                    }
+                }
+
+                members.Append(");\n\n");
+            }
+
+            bool IsSlotEligibleForPredicate(IMethodSymbol method, int pos, List<MethodPlan> allMethods, List<IndexerPlan> allIndexers)
+            {
+                var p = method.Parameters[pos];
+                if (p.RefKind != RefKind.None || p.IsParams)
+                    return false;
+
+                if (p.Type.SpecialType == SpecialType.System_Object ||
+                    p.Type.TypeKind == TypeKind.Dynamic ||
+                    IsDelegateType(p.Type))
+                    return false;
+
+                if (HasTypeParameterOnlyInSlots(method, pos, -1))
+                    return false;
+
+                if (HasCompetingDelegateAt(method, pos, lastPred: pos, allMethods, allIndexers))
+                    return false;
+
+                return true;
+            }
+
+            static bool HasTypeParameterOnlyInSlots(IMethodSymbol method, int slot0, int slot1)
+            {
+                if (method.TypeParameters.Length == 0)
+                    return false;
+
+                var parameters = method.Parameters;
+                HashSet<ITypeParameterSymbol>? inSlots = null;
+                CollectMethodTypeParameters(parameters[slot0].Type, ref inSlots);
+                if (slot1 >= 0)
+                    CollectMethodTypeParameters(parameters[slot1].Type, ref inSlots);
+
+                if (inSlots == null || inSlots.Count == 0)
+                    return false;
+
+                HashSet<ITypeParameterSymbol>? outside = null;
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (i == slot0 || i == slot1)
+                        continue;
+
+                    CollectMethodTypeParameters(parameters[i].Type, ref outside);
+                }
+
+                foreach (var tp in inSlots)
+                {
+                    if (outside == null || !outside.Contains(tp))
+                        return true;
+                }
+
+                return false;
+            }
+
+            static void CollectMethodTypeParameters(ITypeSymbol type, ref HashSet<ITypeParameterSymbol>? result)
+            {
+                switch (type)
+                {
+                    case ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } tp:
+                        (result ??= new HashSet<ITypeParameterSymbol>(SymbolEqualityComparer.Default)).Add(tp);
+                        break;
+                    case IArrayTypeSymbol array:
+                        CollectMethodTypeParameters(array.ElementType, ref result);
+                        break;
+                    case INamedTypeSymbol named:
+                        var args = named.TypeArguments;
+                        for (var i = 0; i < args.Length; i++)
+                            CollectMethodTypeParameters(args[i], ref result);
+                        if (named.ContainingType != null)
+                            CollectMethodTypeParameters(named.ContainingType, ref result);
+                        break;
+                }
+            }
+
+            bool HasCompetingDelegateAt(
+                IMethodSymbol method,
+                int pos,
+                int lastPred,
+                List<MethodPlan> allMethods,
+                List<IndexerPlan> allIndexers)
+            {
+                var sMin = Math.Max(lastPred + 1, GetRequiredParameterCount(method.Parameters));
+                var sMax = HasParamsArray(method.Parameters) ? int.MaxValue : method.Parameters.Length;
+
+                for (var i = 0; i < allMethods.Count; i++)
+                {
+                    var other = allMethods[i].Method;
+                    if (ReferenceEquals(other, method) ||
+                        !string.Equals(other.Name, method.Name, StringComparison.Ordinal) ||
+                        other.TypeParameters.Length != method.TypeParameters.Length)
+                        continue;
+
+                    if (CompetingParametersAcceptDelegate(other.Parameters, pos, sMin, sMax))
+                        return true;
+                }
+
+                // In C# 14 (non-indexer mode), indexers emit as methods named after their MetadataName (typically "Item").
+                if (!indexers && method.TypeParameters.Length == 0)
+                {
+                    for (var i = 0; i < allIndexers.Count; i++)
+                    {
+                        var prop = allIndexers[i].Property;
+                        if (string.Equals(prop.MetadataName, method.Name, StringComparison.Ordinal) &&
+                            CompetingParametersAcceptDelegate(prop.Parameters, pos, sMin, sMax))
+                            return true;
+                    }
+                }
+
+                return false;
+            }
+
+            bool CompetingParametersAcceptDelegate(ImmutableArray<IParameterSymbol> otherParams, int pos, int sMin, int sMax)
+            {
+                var oMin = GetRequiredParameterCount(otherParams);
+                var oHasParams = HasParamsArray(otherParams);
+                var oMax = oHasParams ? int.MaxValue : otherParams.Length;
+
+                if (sMin > oMax || oMin > sMax)
+                    return false;
+
+                if (pos < otherParams.Length)
+                {
+                    var op = otherParams[pos];
+                    if (op.RefKind is RefKind.Ref or RefKind.Out)
+                        return false;
+
+                    if (IsParamsArray(op, out var elemType))
+                        return AcceptsDelegateValue(elemType) || AcceptsDelegateValue(op.Type);
+
+                    return AcceptsDelegateValue(op.Type);
+                }
+
+                if (oHasParams && IsParamsArray(otherParams[otherParams.Length - 1], out var tailElemType))
+                    return AcceptsDelegateValue(tailElemType);
+
+                return false;
+            }
+
+            bool AcceptsDelegateValue(ITypeSymbol type) => type switch
+            {
+                { TypeKind: TypeKind.Delegate } => true,
+                { SpecialType: SpecialType.System_Delegate or SpecialType.System_MulticastDelegate or SpecialType.System_Object } => true,
+                { TypeKind: TypeKind.Dynamic } => true,
+                INamedTypeSymbol { TypeKind: TypeKind.Interface } iface => ctx.IsDelegateInterface(iface),
+                ITypeParameterSymbol tp => CanTypeParameterAcceptDelegate(tp),
+                _ => false,
+            };
+
+            bool CanTypeParameterAcceptDelegate(ITypeParameterSymbol tp)
+            {
+                if (tp.HasValueTypeConstraint || tp.HasUnmanagedTypeConstraint || tp.HasConstructorConstraint)
+                    return false;
+
+                var constraints = tp.ConstraintTypes;
+                for (var i = 0; i < constraints.Length; i++)
+                {
+                    if (!AcceptsDelegateValue(constraints[i]))
+                        return false;
+                }
+
+                return true;
+            }
+
+            static bool IsDelegateType(ITypeSymbol type)
+                => type.TypeKind == TypeKind.Delegate ||
+                   type.SpecialType is SpecialType.System_Delegate or SpecialType.System_MulticastDelegate;
+
+            static int GetRequiredParameterCount(ImmutableArray<IParameterSymbol> parameters)
+            {
+                var required = 0;
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (!parameters[i].IsOptional && !parameters[i].IsParams)
+                        required++;
+                }
+
+                return required;
+            }
+
+            static bool HasParamsArray(ImmutableArray<IParameterSymbol> parameters)
+                => parameters.Length > 0 && IsParamsArray(parameters[parameters.Length - 1], out _);
+
+            static bool IsParamsArray(IParameterSymbol parameter, out ITypeSymbol elementType)
+            {
+                if (parameter.IsParams && parameter.Type is IArrayTypeSymbol { IsSZArray: true } array)
+                {
+                    elementType = array.ElementType;
+                    return true;
+                }
+
+                elementType = null!;
+                return false;
+            }
+
+            void RenderProperty(PropertyPlan plan)
+            {
+                var property = plan.Property;
                 var value = ctx.FormatType(property.Type);
                 var escapedName = Escape(property.Name);
-                var canSet = CanSet(property, out var setterObsolete);
+                var canSet = CanSet(property, out _);
 
-                AppendDocs(property, "Sets up the <c>", "</c> property.", obsolete ?? getterObsolete ?? (canSet ? setterObsolete : null));
+                AppendDocs(property, "Sets up the <c>", "</c> property.", plan.Obsolete);
                 if (canSet)
                 {
                     members.Append("            public ").Append(PropertySetup)
@@ -548,9 +1074,9 @@ namespace Moq.CodeAnalysis
                         .Append("                => ").Append(Factory).Append(".Property<").Append(typeName)
                         .Append(", global::System.Func<").Append(value).Append(">, global::System.Action<").Append(value).Append(">, ").Append(value).Append(">(")
                         .Append(self).Append(", \"").Append(property.Name).Append("\", static x => _ = ");
-                    AppendCast(members, "x", cast);
+                    AppendCast(members, "x", plan.Cast);
                     members.Append('.').Append(escapedName).Append(", static (x, value) => ");
-                    AppendCast(members, "x", cast);
+                    AppendCast(members, "x", plan.Cast);
                     members.Append('.').Append(escapedName).Append(" = value);\n");
                 }
                 else
@@ -561,52 +1087,20 @@ namespace Moq.CodeAnalysis
                         .Append("                => ").Append(Factory).Append(".Property<").Append(typeName)
                         .Append(", global::System.Func<").Append(value).Append(">, ").Append(value).Append(">(")
                         .Append(self).Append(", \"").Append(property.Name).Append("\", static x => _ = ");
-                    AppendCast(members, "x", cast);
+                    AppendCast(members, "x", plan.Cast);
                     members.Append('.').Append(escapedName).Append(");\n");
                 }
 
                 members.Append('\n');
             }
 
-            void RenderIndexer(IPropertySymbol property, string? cast, AttributeData? obsolete)
+            void RenderIndexer(IndexerPlan plan)
             {
-                var name = property.MetadataName;
+                var property = plan.Property;
                 var parameters = property.Parameters;
-                if (!CanGet(property, out var getterObsolete) || property.ReturnsByRef || property.ReturnsByRefReadonly ||
-                    parameters.Length >= MaxDelegateParameters || !IsSupported(property.Type))
-                    return;
-
-                for (var i = 0; i < parameters.Length; i++)
-                {
-                    if (!IsSupported(parameters[i].Type))
-                        return;
-                }
-
-                if (indexers)
-                {
-                    if (!signatures.Add(BuildIndexerSignatureKey("this[]", parameters)))
-                        return;
-                }
-                else if (reserved.Contains(name) ||
-                    (names.TryGetValue(name, out var kind) && kind != MemberKind.Method) ||
-                    !signatures.Add(BuildIndexerSignatureKey(name + "`0", parameters)))
-                {
-                    return;
-                }
-                else
-                {
-                    names[name] = MemberKind.Method;
-                }
-
-                var parameterNames = new HashSet<string>(StringComparer.Ordinal) { self };
-                for (var i = 0; i < parameters.Length; i++)
-                    parameterNames.Add(parameters[i].Name);
-
-                var x = Escape(Unique("x", parameterNames));
-                var v = Escape(Unique("value", parameterNames));
-
+                var name = property.MetadataName;
                 var value = ctx.FormatType(property.Type);
-                var canSet = CanSet(property, out var setterObsolete);
+                var canSet = CanSet(property, out _);
 
                 scratch.Clear();
                 for (var i = 0; i < parameters.Length; i++)
@@ -620,7 +1114,41 @@ namespace Moq.CodeAnalysis
                 var getter = "global::System.Func<" + keys + ", " + value + ">";
                 var setter = canSet ? "global::System.Action<" + keys + ", " + value + ">" : null;
 
-                AppendDocs(property, "Sets up the <c>", "</c> indexer.", obsolete ?? getterObsolete ?? (canSet ? setterObsolete : null));
+                EmitIndexerMember(plan, name, getter, setter, value, expandParams: plan.HasParamsArray, requireAllParameters: false);
+
+                if (plan.HasParamsArray)
+                {
+                    var wholeArrayKey = indexers
+                        ? BuildEmittedIndexerSignatureKey("this[]", parameters, expandParams: false)
+                        : BuildEmittedSignatureKey(name, 0, parameters, expandParams: false, predSlot0: -1, predSlot1: -1);
+                    if (signatures.Add(wholeArrayKey))
+                        EmitIndexerMember(plan, name, getter, setter, value, expandParams: false, requireAllParameters: true);
+                }
+            }
+
+            void EmitIndexerMember(
+                IndexerPlan plan,
+                string name,
+                string getter,
+                string? setter,
+                string value,
+                bool expandParams,
+                bool requireAllParameters)
+            {
+                var property = plan.Property;
+                var parameters = property.Parameters;
+
+                var used = new HashSet<string>(StringComparer.Ordinal) { self };
+                for (var i = 0; i < parameters.Length; i++)
+                    used.Add(parameters[i].Name);
+
+                var x = Escape(Unique("x", used));
+                var v = Escape(Unique("value", used));
+                var locals = new string[parameters.Length];
+                for (var i = 0; i < parameters.Length; i++)
+                    locals[i] = Unique("__arg" + i.ToString(CultureInfo.InvariantCulture), used, suffix: true);
+
+                AppendDocs(property, "Sets up the <c>", "</c> indexer.", plan.Obsolete);
                 members.Append("            public ").Append(PropertySetup).Append('<').Append(getter);
                 if (setter != null)
                     members.Append(", ").Append(setter);
@@ -633,10 +1161,14 @@ namespace Moq.CodeAnalysis
                     {
                         if (i > 0)
                             members.Append(", ");
-                        AppendParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: true);
+                        var isParamsSlot = expandParams && i == parameters.Length - 1;
+                        AppendSetupParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: !requireAllParameters, isParamsArray: isParamsSlot);
                     }
 
-                    members.Append(']');
+                    members.Append("]\n")
+                        .Append("            {\n")
+                        .Append("                get\n")
+                        .Append("                {\n");
                 }
                 else
                 {
@@ -645,32 +1177,56 @@ namespace Moq.CodeAnalysis
                     {
                         if (i > 0)
                             members.Append(", ");
-                        AppendParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: true);
+                        var isParamsSlot = expandParams && i == parameters.Length - 1;
+                        AppendSetupParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: !requireAllParameters, isParamsArray: isParamsSlot);
                     }
 
-                    members.Append(')');
+                    members.Append(")\n")
+                        .Append("            {\n");
                 }
 
-                members.Append('\n')
-                    .Append("                => ").Append(Factory).Append(".Indexer<").Append(typeName).Append(", ").Append(getter);
+                var indent = indexers ? "                    " : "                ";
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    var isParamsSlot = expandParams && i == parameters.Length - 1;
+                    AppendLocalValueExtraction(members, indent, parameters[i], Escape(parameters[i].Name), locals[i], isParamsSlot);
+                }
+
+                members.Append(indent).Append("return ").Append(Factory).Append(".Indexer<").Append(typeName).Append(", ").Append(getter);
                 if (setter != null)
                     members.Append(", ").Append(setter);
 
                 members.Append(", ").Append(value).Append(">(")
                     .Append(self).Append(", \"").Append(name).Append("\", ").Append(x).Append(" => _ = ");
-                AppendIndexerAccess(members, x, cast, parameters);
+                AppendIndexerAccess(members, x, plan.Cast, parameters, locals);
 
                 if (setter != null)
                 {
                     members.Append(", (").Append(x).Append(", ").Append(v).Append(") => ");
-                    AppendIndexerAccess(members, x, cast, parameters);
+                    AppendIndexerAccess(members, x, plan.Cast, parameters, locals);
                     members.Append(" = ").Append(v);
                 }
 
-                members.Append(");\n\n");
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    members.Append(", ");
+                    var isParamsSlot = expandParams && i == parameters.Length - 1;
+                    AppendMatcherExpression(members, parameters[i], Escape(parameters[i].Name), isParamsSlot);
+                }
+
+                members.Append(");\n");
+                if (indexers)
+                {
+                    members.Append("                }\n")
+                        .Append("            }\n\n");
+                }
+                else
+                {
+                    members.Append("            }\n\n");
+                }
             }
 
-            void AppendIndexerAccess(StringBuilder sb, string x, string? cast, ImmutableArray<IParameterSymbol> parameters)
+            static void AppendIndexerAccess(StringBuilder sb, string x, string? cast, ImmutableArray<IParameterSymbol> parameters, string[] locals)
             {
                 AppendCast(sb, x, cast);
                 sb.Append('[');
@@ -678,7 +1234,7 @@ namespace Moq.CodeAnalysis
                 {
                     if (i > 0)
                         sb.Append(", ");
-                    AppendArgument(sb, parameters[i], Escape(parameters[i].Name));
+                    AppendArgument(sb, parameters[i], locals[i]);
                 }
 
                 sb.Append(']');
@@ -711,7 +1267,7 @@ namespace Moq.CodeAnalysis
                     var escaped = Escape(invokeParams[i].Name);
                     arguments[i] = escaped;
                     scratch.Clear();
-                    AppendParameter(scratch, invokeParams[i], escaped, withDefault: false);
+                    AppendRawParameter(scratch, invokeParams[i], escaped, withDefault: false);
                     parameters[i] = scratch.ToString();
                 }
 
@@ -754,7 +1310,7 @@ namespace Moq.CodeAnalysis
             }
 
             /// <summary>
-            /// Gets the setup type for the method, which is typed by a delegate matching its signature.
+            /// Gets the setup type for the method, which is typed by a delegate matching its original signature.
             /// </summary>
             string SetupType(IMethodSymbol method, string typeParameters, string constraints)
             {
@@ -809,7 +1365,7 @@ namespace Moq.CodeAnalysis
                     {
                         if (i > 0)
                             delegates.Append(", ");
-                        AppendParameter(delegates, parameters[i], Escape(parameters[i].Name), withDefault: false);
+                        AppendRawParameter(delegates, parameters[i], Escape(parameters[i].Name), withDefault: false);
                     }
 
                     delegates.Append(')').Append(constraints).Append(";\n");
@@ -835,6 +1391,83 @@ namespace Moq.CodeAnalysis
 
                 return true;
             }
+
+            HashSet<string> CollectMethodLocalNames(ImmutableArray<IParameterSymbol> parameters, ImmutableArray<ITypeParameterSymbol> typeParameters)
+            {
+                var used = new HashSet<string>(StringComparer.Ordinal) { self };
+                for (var i = 0; i < parameters.Length; i++)
+                    used.Add(parameters[i].Name);
+                for (var i = 0; i < typeParameters.Length; i++)
+                    used.Add(typeParameters[i].Name);
+
+                return used;
+            }
+
+            void AppendLocalValueExtraction(
+                StringBuilder sb,
+                string indent,
+                IParameterSymbol parameter,
+                string paramName,
+                string localName,
+                bool isParamsArray)
+            {
+                if (parameter.RefKind == RefKind.Out)
+                {
+                    sb.Append(indent).Append(ctx.FormatType(parameter.Type)).Append(' ').Append(localName).Append(" = default!;\n");
+                    return;
+                }
+
+                sb.Append(indent);
+                if (parameter.Type.TypeKind == TypeKind.Dynamic && parameter.RefKind == RefKind.None)
+                    sb.Append("object? ");
+                else
+                    sb.Append("var ");
+
+                sb.Append(localName).Append(" = ").Append(Factory);
+                if (isParamsArray)
+                {
+                    sb.Append(".ParamsValue(").Append(paramName).Append(");\n");
+                }
+                else if (HasNonNullExplicitDefault(parameter))
+                {
+                    sb.Append(".Value(").Append(paramName).Append(", ");
+                    AppendDefault(sb, parameter);
+                    sb.Append(");\n");
+                }
+                else
+                {
+                    sb.Append(".Value(").Append(paramName).Append(");\n");
+                }
+            }
+
+            void AppendMatcherExpression(
+                StringBuilder sb,
+                IParameterSymbol parameter,
+                string paramName,
+                bool isParamsArray)
+            {
+                if (parameter.RefKind == RefKind.Out)
+                {
+                    sb.Append(Factory).Append(".Out<").Append(ctx.FormatType(parameter.Type)).Append(">()");
+                }
+                else if (isParamsArray)
+                {
+                    sb.Append(Factory).Append(".ParamsMatcher(").Append(paramName).Append(')');
+                }
+                else if (HasNonNullExplicitDefault(parameter))
+                {
+                    sb.Append(Factory).Append(".Matcher(").Append(paramName).Append(", ");
+                    AppendDefault(sb, parameter);
+                    sb.Append(')');
+                }
+                else
+                {
+                    sb.Append(Factory).Append(".Matcher(").Append(paramName).Append(')');
+                }
+            }
+
+            static bool HasNonNullExplicitDefault(IParameterSymbol parameter)
+                => parameter.HasExplicitDefaultValue && parameter.ExplicitDefaultValue is not null;
 
             void AppendMethodDocs(IMethodSymbol method, AttributeData? obsolete)
                 => AppendDocs(method, "Sets up <c>", "</c>.", obsolete);
@@ -888,7 +1521,13 @@ namespace Moq.CodeAnalysis
                 return false;
             }
 
-            string BuildMethodSignatureKey(string name, int arity, ImmutableArray<IParameterSymbol> parameters)
+            string BuildEmittedSignatureKey(
+                string name,
+                int arity,
+                ImmutableArray<IParameterSymbol> parameters,
+                bool expandParams,
+                int predSlot0,
+                int predSlot1)
             {
                 scratch.Clear();
                 scratch.Append(name).Append('`').Append(arity).Append('(');
@@ -896,14 +1535,19 @@ namespace Moq.CodeAnalysis
                 {
                     if (i > 0)
                         scratch.Append(',');
-                    AppendParameterKey(scratch, parameters[i]);
+                    var isParamsSlot = expandParams && i == parameters.Length - 1;
+                    var isPred = i == predSlot0 || i == predSlot1;
+                    AppendEmittedParameterKey(scratch, parameters[i], isParamsSlot, isPred);
                 }
 
                 scratch.Append(')');
                 return scratch.ToString();
             }
 
-            string BuildIndexerSignatureKey(string prefix, ImmutableArray<IParameterSymbol> parameters)
+            string BuildEmittedIndexerSignatureKey(
+                string prefix,
+                ImmutableArray<IParameterSymbol> parameters,
+                bool expandParams)
             {
                 scratch.Clear();
                 scratch.Append(prefix).Append('(');
@@ -911,18 +1555,41 @@ namespace Moq.CodeAnalysis
                 {
                     if (i > 0)
                         scratch.Append(',');
-                    AppendParameterKey(scratch, parameters[i]);
+                    var isParamsSlot = expandParams && i == parameters.Length - 1;
+                    AppendEmittedParameterKey(scratch, parameters[i], isParamsSlot, isPredicate: false);
                 }
 
                 scratch.Append(')');
                 return scratch.ToString();
             }
 
-            void AppendParameterKey(StringBuilder sb, IParameterSymbol parameter)
+            void AppendEmittedParameterKey(StringBuilder sb, IParameterSymbol parameter, bool isParamsArray, bool isPredicate)
             {
                 if (parameter.RefKind != RefKind.None)
                     sb.Append('&');
-                AppendTypeKey(sb, parameter.Type);
+
+                if (parameter.RefKind == RefKind.Out)
+                {
+                    AppendTypeKey(sb, parameter.Type);
+                }
+                else if (isPredicate)
+                {
+                    sb.Append("global::System.Predicate<");
+                    AppendTypeKey(sb, parameter.Type);
+                    sb.Append('>');
+                }
+                else if (isParamsArray && parameter.Type is IArrayTypeSymbol { IsSZArray: true } array)
+                {
+                    sb.Append("global::Moq.Arg<");
+                    AppendTypeKey(sb, array.ElementType);
+                    sb.Append(">[]");
+                }
+                else
+                {
+                    sb.Append("global::Moq.Arg<");
+                    AppendTypeKey(sb, parameter.Type);
+                    sb.Append('>');
+                }
             }
 
             void AppendTypeKey(StringBuilder sb, ITypeSymbol symbol)
@@ -1015,7 +1682,50 @@ namespace Moq.CodeAnalysis
                 return sb.Length == 0 ? "" : sb.ToString();
             }
 
-            void AppendParameter(StringBuilder sb, IParameterSymbol parameter, string name, bool withDefault)
+            void AppendSetupParameter(StringBuilder sb, IParameterSymbol parameter, string name, bool withDefault, bool isParamsArray)
+            {
+                if (isParamsArray && parameter.Type is IArrayTypeSymbol { IsSZArray: true } array)
+                {
+                    sb.Append("params ").Append(ArgType).Append('<').Append(ctx.FormatType(array.ElementType)).Append(">[]");
+                    if (parameter.Type.NullableAnnotation == NullableAnnotation.Annotated)
+                        sb.Append('?');
+                    sb.Append(' ').Append(name);
+                    return;
+                }
+
+                if (parameter.ScopedKind == ScopedKind.ScopedValue ||
+                    (parameter.ScopedKind == ScopedKind.ScopedRef && parameter.RefKind != RefKind.Out))
+                    sb.Append("scoped ");
+
+                switch (parameter.RefKind)
+                {
+                    case RefKind.Ref:
+                        sb.Append("ref ");
+                        break;
+                    case RefKind.Out:
+                        sb.Append("out ");
+                        break;
+                    case RefKind.In:
+                        sb.Append("in ");
+                        break;
+                    case RefKind.RefReadOnlyParameter:
+                        sb.Append("ref readonly ");
+                        break;
+                }
+
+                if (parameter.RefKind == RefKind.Out)
+                {
+                    sb.Append(ctx.FormatType(parameter.Type)).Append(' ').Append(name);
+                    return;
+                }
+
+                sb.Append(ArgType).Append('<').Append(ctx.FormatType(parameter.Type)).Append("> ").Append(name);
+
+                if (withDefault && parameter.HasExplicitDefaultValue)
+                    sb.Append(" = default");
+            }
+
+            void AppendRawParameter(StringBuilder sb, IParameterSymbol parameter, string name, bool withDefault)
             {
                 if (parameter.IsParams)
                     sb.Append("params ");
@@ -1125,7 +1835,7 @@ namespace Moq.CodeAnalysis
 
         static HashSet<string> GetReserved(Compilation compilation, INamedTypeSymbol mockType)
         {
-            // Members of IMock<T>, Mock<T> (including user-provided partial members) and object 
+            // Members of IMock<T>, Mock<T> (including user-provided partial members) and object
             // would shadow or conflict with the extensions.
             var reserved = new HashSet<string>(StringComparer.Ordinal) { "Sdk" };
 
@@ -1192,7 +1902,7 @@ namespace Moq.CodeAnalysis
                 return result;
             }
 
-            // Base members overridden further down the hierarchy (i.e. by a sealed override) 
+            // Base members overridden further down the hierarchy (i.e. by a sealed override)
             // dispatch to the override, so they can only be intercepted via the override itself.
             var members = new List<ISymbol>();
             var overridden = new HashSet<ISymbol>(SymbolEqualityComparer.Default);

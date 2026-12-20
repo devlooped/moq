@@ -45,7 +45,7 @@ namespace Moq.Tests
         {
             var func = new Mock<Func<int, string>>(MockBehavior.Loose);
 
-            func.Invoke(Any<int>()).Returns("hello");
+            func.Invoke(Arg<int>.Any).Returns("hello");
 
             var result = UseAndGetReturn(func.Object, 96);
 
@@ -64,7 +64,7 @@ namespace Moq.Tests
 
             // That should have caused one event to have been fired.
             Verify.Called(listener)
-                .Invoke(notifyingObject, Any<PropertyChangedEventArgs>(e => e?.PropertyName == "Value"))
+                .Invoke(notifyingObject, e => e?.PropertyName == "Value")
                 .Once();
         }
 
@@ -98,7 +98,7 @@ namespace Moq.Tests
         [Fact]
         public void CanHandleRefParameterOfActionAsSameAsVoidMethod()
         {
-            var ref1 = 42;
+            Arg<int> ref1 = 42;
             var methMock = new Mock<TypeRefAction<int>>(MockBehavior.Strict);
             methMock.Invoke(ref ref1).Once();
             var dlgtMock = new Mock<DelegateRefAction<int>>(MockBehavior.Strict);
@@ -133,7 +133,7 @@ namespace Moq.Tests
         [Fact]
         public void CanHandleRefParameterOfFuncAsSameAsReturnableMethod()
         {
-            var ref1 = 42;
+            Arg<int> ref1 = 42;
             var methMock = new Mock<TypeRefFunc<int, int>>(MockBehavior.Strict);
             methMock.Invoke(ref ref1).Returns(114514).Once();
             var dlgtMock = new Mock<DelegateRefFunc<int, int>>(MockBehavior.Strict);

@@ -110,8 +110,8 @@ namespace Moq.Tests
             calculator.Add(2, 2).Returns(4);
             calculator.Add(2, 3).Returns(5);
 
-            calculator.Add(10, Any<int>()).Returns(10);
-            calculator.Add(Any<int>(i => i > 20), Any<int>()).Returns(20);
+            calculator.Add(10, Arg<int>.Any).Returns(10);
+            calculator.Add(i => i > 20, Arg<int>.Any).Returns(20);
 
             Assert.Equal(5, calculator.Object.Add(2, 3));
             Assert.Equal(4, calculator.Object.Add(2, 2));
@@ -242,7 +242,7 @@ namespace Moq.Tests
         {
             var calculator = new Mock<ICalculator>();
 
-            calculator.Add(Any<int>(), Any<int>()).Returns((x, y) => x + y);
+            calculator.Add(Arg<int>.Any, Arg<int>.Any).Returns((x, y) => x + y);
 
             Assert.Equal(4, calculator.Object.Add(2, 2));
             Assert.Equal(5, calculator.Object.Add(2, 3));
@@ -265,7 +265,7 @@ namespace Moq.Tests
             var calculator = new Mock<ICalculator>();
             var called = false;
 
-            calculator.Add(Any<int>(), Any<int>())
+            calculator.Add(Arg<int>.Any, Arg<int>.Any)
                 .Callback(() => called = true)
                 .Returns((x, y) => x + y);
 
@@ -280,7 +280,7 @@ namespace Moq.Tests
             var called1 = 0;
             var called2 = 0;
 
-            calculator.Add(Any<int>(), Any<int>())
+            calculator.Add(Arg<int>.Any, Arg<int>.Any)
                 .Callback((x, y) => called1 = x)
                 .Callback((x, y) => called2 = y)
                 .Returns((x, y) => x + y);
@@ -297,7 +297,7 @@ namespace Moq.Tests
             var calculator = new Mock<ICalculator>();
             var called = false;
 
-            calculator.Add(Any<int>(), Any<int>())
+            calculator.Add(Arg<int>.Any, Arg<int>.Any)
                 .Returns((x, y) => x + y)
                 .Callback(() => called = true);
 
@@ -363,7 +363,7 @@ namespace Moq.Tests
         {
             var calculator = new Mock<ICalculator>();
 
-            calculator.Add(Any<int>(), Any<int>()).Returns((x, y) => x + y);
+            calculator.Add(Arg<int>.Any, Arg<int>.Any).Returns((x, y) => x + y);
 
             Assert.Equal(4, calculator.Object.Add(2, 2));
             Assert.Single(MockRuntime.Get(calculator.Object).Invocations);

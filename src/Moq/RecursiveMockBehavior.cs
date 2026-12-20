@@ -16,11 +16,10 @@ namespace Moq
     public class RecursiveMockBehavior : IStuntBehavior
     {
         /// <summary>
-        /// Only applies if there is an active setup, other than a typed setup capturing its
-        /// member: that member is the one being set up, so no mock is needed to go on from it.
+        /// Only applies if there is an active setup scope.
         /// </summary>
         public bool AppliesTo(IMethodInvocation invocation)
-            => SetupScope.IsActive && SetupFactory.Mode != CaptureMode.Member;
+            => SetupScope.IsActive;
 
         /// <summary>
         /// Ensures that a recursive mock invocation during a setup returns a 
@@ -68,14 +67,22 @@ namespace Moq
                     if (!info.ReturnType.IsInterface)
                         recursiveMock.CallBase = currentMock.CallBase;
 
-                    // Clone the current mock's behaviors, except for the setups and the 
-                    // context and recording behaviors which are added already by default.
-                    foreach (var behavior in currentMock.Behaviors.Where(x =>
-                        !(x is IMockBehaviorPipeline) &&
-                        !(x is MockContextBehavior) &&
-                        !(x is MockRecordingBehavior)))
+                    // Clone the current mock's behaviors in order, except for its setups, so that
+                    // SetupScopeBehavior stays first in the pipeline for isolated typed captures.
+                    var behaviors = recursiveMock.Behaviors;
+                    (behaviors as ISupportInitialize)?.BeginInit();
+                    try
                     {
-                        recursiveMock.Behaviors.Add(behavior);
+                        behaviors.Clear();
+                        foreach (var behavior in currentMock.Behaviors)
+                        {
+                            if (behavior is not IMockBehaviorPipeline)
+                                behaviors.Add(behavior);
+                        }
+                    }
+                    finally
+                    {
+                        (behaviors as ISupportInitialize)?.EndInit();
                     }
 
                     // Set up the current invocation to return the created value. A verification
