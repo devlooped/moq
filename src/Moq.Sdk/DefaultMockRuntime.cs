@@ -43,7 +43,7 @@ namespace Moq.Sdk
         public IList<IStuntBehavior> Behaviors => stunt.Behaviors;
 
         /// <inheritdoc />
-        public ICollection<IMethodInvocation> Invocations { get; } = new List<IMethodInvocation>();
+        public ICollection<IMethodInvocation> Invocations { get; } = new MockRecordingBehavior.History();
 
         /// <inheritdoc />
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]

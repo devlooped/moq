@@ -15,7 +15,7 @@ namespace Moq.CodeFixes
     public class HiddenMemberAnalyzer : DiagnosticAnalyzer
     {
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
-            => ImmutableArray.Create(MockDiagnostics.HiddenMember);
+            => ImmutableArray.Create(MockDiagnostics.HiddenMember, MockDiagnostics.HiddenRecursiveMember);
 
         public override void Initialize(AnalysisContext context)
         {
@@ -51,15 +51,25 @@ namespace Moq.CodeFixes
 
             var receiverType = context.SemanticModel.GetTypeInfo(access.Expression, context.CancellationToken).Type;
             if (receiverType == null ||
-                mockedTypeCache.GetOrAdd(receiverType, static t => MockSyntax.GetMockedType(t)) is not { } mocked ||
+                mockedTypeCache.GetOrAdd(receiverType, static t => t is INamedTypeSymbol { Arity: 1 } named && MockSyntax.IsVerification(named)
+                    ? named.TypeArguments[0] : MockSyntax.GetMockedType(t)) is not { } mocked ||
                 MockSyntax.FindMember(mocked, name) is not { } member)
                 return;
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                MockDiagnostics.HiddenMember,
-                access.Name.GetLocation(),
-                name,
-                member.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
+            var isRecursive = MockSyntax.IsVerification(receiverType) || receiverType.Name is "IRecursiveSetup" or "IRecursivePropertySetup";
+            var memberDisplay = member.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+            context.ReportDiagnostic(isRecursive
+                ? Diagnostic.Create(
+                    MockDiagnostics.HiddenRecursiveMember,
+                    access.Name.GetLocation(),
+                    name,
+                    memberDisplay,
+                    member.ContainingType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
+                : Diagnostic.Create(
+                    MockDiagnostics.HiddenMember,
+                    access.Name.GetLocation(),
+                    name,
+                    memberDisplay));
         }
     }
 }

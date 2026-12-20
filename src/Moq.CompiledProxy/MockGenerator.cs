@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Moq.Discovery;
 using Moq.Processors;
 using Moq.Sdk;
 using Stunts;
@@ -1200,7 +1201,21 @@ namespace Moq
                     }
                 }
 
-                // 2. Recursive mocks: members accessed through a local or field mock variable.
+                // 2. Shared typed setup chain discovery (runs even when a file has only parameter/property/helper mock roots).
+                var chainIndex = ChainCompilationIndex.Get(compilation);
+                var chainDiscovery = MockChainDiscovery.Discover(
+                    scan.Root,
+                    () => semantic ??= GetModel(scan.Tree),
+                    chainIndex,
+                    cancellation);
+                for (var i = 0; i < chainDiscovery.ProxyCandidates.Length; i++)
+                {
+                    var (source, proxyType) = chainDiscovery.ProxyCandidates[i];
+                    if (proxyType.TypeKind != TypeKind.Error && !HasPointerParameter(proxyType))
+                        (results ??= new List<(SyntaxNode, ImmutableArray<INamedTypeSymbol>)>()).Add((source, ImmutableArray.Create(proxyType)));
+                }
+
+                // 3. Legacy recursive mocks: members accessed through a local or field mock variable (direct Mock.Of<T> and .Object chains).
                 HashSet<VariableDeclaratorSyntax>? localMocks = null;
                 Dictionary<SyntaxNode, ScopeMocks>? scopes = null;
 

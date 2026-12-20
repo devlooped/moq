@@ -3,14 +3,12 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Reflection;
-using System.Reflection.Metadata;
 using System.Runtime.CompilerServices;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Moq.Discovery;
 
 namespace Moq.CodeAnalysis
 {
@@ -86,6 +84,17 @@ namespace Moq.CodeAnalysis
             isEnabledByDefault: true);
 
         /// <summary>
+        /// Reported when a navigated member or alias in a typed mock setup chain cannot be resolved unambiguously.
+        /// </summary>
+        public static DiagnosticDescriptor AmbiguousSetupChain { get; } = new(
+            "MOQ012",
+            "Ambiguous mock setup chain member",
+            "Cannot resolve member '{0}.{1}' in mock chain because multiple overloads match ({2}). Disambiguate argument types, for example: {3}.",
+            "Moq",
+            DiagnosticSeverity.Warning,
+            isEnabledByDefault: true);
+
+        /// <summary>
         /// Names of the tracked incremental steps.
         /// </summary>
         public static class TrackingNames
@@ -96,19 +105,51 @@ namespace Moq.CodeAnalysis
             public const string DistinctTypes = nameof(DistinctTypes);
             /// <summary>Rendered setup extensions for each distinct mocked type.</summary>
             public const string Setups = nameof(Setups);
+            /// <summary>Ambiguous setup chain diagnostics found during discovery.</summary>
+            public const string AmbiguousChains = nameof(AmbiguousChains);
+        }
+
+        readonly struct FileDiscoveryResult : IEquatable<FileDiscoveryResult>
+        {
+            public static readonly FileDiscoveryResult Empty = new(EquatableArray<MockedType>.Empty, EquatableArray<AmbiguousPathInfo>.Empty);
+
+            public FileDiscoveryResult(EquatableArray<MockedType> types, EquatableArray<AmbiguousPathInfo> ambiguousPaths)
+            {
+                Types = types;
+                AmbiguousPaths = ambiguousPaths;
+            }
+
+            public EquatableArray<MockedType> Types { get; }
+
+            public EquatableArray<AmbiguousPathInfo> AmbiguousPaths { get; }
+
+            public bool Equals(FileDiscoveryResult other)
+                => Types.Equals(other.Types) && AmbiguousPaths.Equals(other.AmbiguousPaths);
+
+            public override bool Equals(object? obj) => obj is FileDiscoveryResult other && Equals(other);
+
+            public override int GetHashCode()
+                => unchecked((Types.GetHashCode() * 397) ^ AmbiguousPaths.GetHashCode());
         }
 
         /// <inheritdoc />
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
-            var types = context.SyntaxProvider
+            var discovered = context.SyntaxProvider
                 .CreateSyntaxProvider(
                     static (node, _) => node is CompilationUnitSyntax,
-                    static (context, cancellation) => GetFileMockedTypes(context, cancellation))
-                .SelectMany(static (ids, _) => ids.AsImmutableArray())
+                    static (context, cancellation) => GetFileDiscovery(context, cancellation));
+
+            var types = discovered
+                .SelectMany(static (file, _) => file.Types.AsImmutableArray())
                 .WithTrackingName(TrackingNames.MockedTypes)
                 .Collect()
                 .Select(static (ids, _) => DistinctSorted(ids));
+
+            var ambiguous = discovered
+                .SelectMany(static (file, _) => file.AmbiguousPaths.AsImmutableArray())
+                .Collect()
+                .Select(static (items, _) => DistinctSortedAmbiguous(items));
 
             var language = context.ParseOptionsProvider
                 .Select(static (options, _) => options is CSharpParseOptions csharp ? (int)csharp.LanguageVersion : 0);
@@ -138,6 +179,23 @@ namespace Moq.CodeAnalysis
             {
                 if (emit)
                     context.AddSource(OverloadResolutionPriorityHintName, OverloadResolutionPrioritySource);
+            });
+
+            var supportedAmbiguous = ambiguous
+                .Combine(language)
+                .SelectMany(static (pair, _) => pair.Right >= ExtensionMembersVersion ? pair.Left.AsImmutableArray() : ImmutableArray<AmbiguousPathInfo>.Empty)
+                .WithTrackingName(TrackingNames.AmbiguousChains);
+
+            context.RegisterSourceOutput(supportedAmbiguous, static (context, item) =>
+            {
+                var location = Location.Create(item.FilePath, item.Span, item.LineSpan);
+                context.ReportDiagnostic(Diagnostic.Create(
+                    AmbiguousSetupChain,
+                    location,
+                    item.ReceiverTypeName,
+                    item.MemberName,
+                    item.CandidateTypes,
+                    item.DisambiguationExample));
             });
 
             context.RegisterSourceOutput(
@@ -247,16 +305,38 @@ namespace Moq.CodeAnalysis
             return new EquatableArray<MockedType>(ImmutableArray.Create(sorted));
         }
 
-        static EquatableArray<MockedType> GetFileMockedTypes(GeneratorSyntaxContext context, CancellationToken cancellation)
+        static EquatableArray<AmbiguousPathInfo> DistinctSortedAmbiguous(ImmutableArray<AmbiguousPathInfo> items)
+        {
+            if (items.IsEmpty)
+                return EquatableArray<AmbiguousPathInfo>.Empty;
+
+            var unique = new HashSet<AmbiguousPathInfo>();
+            for (var i = 0; i < items.Length; i++)
+                unique.Add(items[i]);
+
+            var sorted = unique.ToArray();
+            Array.Sort(sorted, static (left, right) =>
+            {
+                var cmp = StringComparer.Ordinal.Compare(left.FilePath, right.FilePath);
+                if (cmp != 0)
+                    return cmp;
+                cmp = left.Span.Start.CompareTo(right.Span.Start);
+                return cmp != 0 ? cmp : left.Span.Length.CompareTo(right.Span.Length);
+            });
+
+            return new EquatableArray<AmbiguousPathInfo>(ImmutableArray.Create(sorted));
+        }
+
+        static FileDiscoveryResult GetFileDiscovery(GeneratorSyntaxContext context, CancellationToken cancellation)
         {
             if (context.Node is not CompilationUnitSyntax unit)
-                return EquatableArray<MockedType>.Empty;
+                return FileDiscoveryResult.Empty;
 
             var info = compilationInfos.GetValue(
                 context.SemanticModel.Compilation,
                 static c => new Lazy<SetupCompilationInfo>(() => new SetupCompilationInfo(c), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
             if (!info.HasMoq)
-                return EquatableArray<MockedType>.Empty;
+                return FileDiscoveryResult.Empty;
 
             HashSet<string>? localAliases = null;
             foreach (var directive in unit.Usings)
@@ -281,7 +361,11 @@ namespace Moq.CodeAnalysis
                         (localAliases ??= new HashSet<string>(StringComparer.Ordinal)).Add(alias);
                         break;
 
-                    case GenericNameSyntax { Identifier.ValueText: "IMock" or "Mock" } generic:
+                    case GenericNameSyntax
+                    {
+                        Identifier.ValueText: "IMock" or "Mock" or "IRecursiveSetup" or "IRecursivePropertySetup" or
+                            "Verification" or "VerificationProperty" or "WritableVerificationProperty"
+                    } generic:
                         ProcessMockGenericName(generic, semantic, ref typeCache, ref found, cancellation);
                         break;
 
@@ -301,14 +385,31 @@ namespace Moq.CodeAnalysis
                 }
             }
 
-            if (found == null || found.Count == 0)
-                return EquatableArray<MockedType>.Empty;
+            var chains = MockChainDiscovery.Discover(unit, semantic, info.ChainIndex, cancellation);
+            for (var i = 0; i < chains.SetupTypes.Length; i++)
+            {
+                var chainType = chains.SetupTypes[i];
+                if (CanMock(chainType))
+                    (found ??= new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default)).Add(chainType);
+            }
 
-            var builder = ImmutableArray.CreateBuilder<MockedType>(found.Count);
-            foreach (var type in found)
-                builder.Add(new MockedType(DocumentationCommentId.CreateReferenceId(type), info.GetAssemblyDisplayName(type.ContainingAssembly)));
+            var mockedTypes = EquatableArray<MockedType>.Empty;
+            if (found != null && found.Count > 0)
+            {
+                var builder = ImmutableArray.CreateBuilder<MockedType>(found.Count);
+                foreach (var type in found)
+                    builder.Add(new MockedType(DocumentationCommentId.CreateReferenceId(type), info.GetAssemblyDisplayName(type.ContainingAssembly)));
+                mockedTypes = new EquatableArray<MockedType>(builder.MoveToImmutable());
+            }
 
-            return new EquatableArray<MockedType>(builder.MoveToImmutable());
+            var ambiguousPaths = chains.AmbiguousPaths.IsEmpty
+                ? EquatableArray<AmbiguousPathInfo>.Empty
+                : new EquatableArray<AmbiguousPathInfo>(chains.AmbiguousPaths);
+
+            if (mockedTypes.Length == 0 && ambiguousPaths.Length == 0)
+                return FileDiscoveryResult.Empty;
+
+            return new FileDiscoveryResult(mockedTypes, ambiguousPaths);
         }
 
         static void ProcessMockGenericName(
@@ -345,8 +446,8 @@ namespace Moq.CodeAnalysis
                 if (ma.Parent is InvocationExpressionSyntax maInv && ReferenceEquals(maInv.Expression, ma))
                     return;
 
-                if (semantic.GetSymbolInfo(generic, cancellation).Symbol is INamedTypeSymbol fallbackType && IsMockType(fallbackType))
-                    AddTypes(fallbackType.TypeArguments, ref found);
+                if (semantic.GetSymbolInfo(generic, cancellation).Symbol is INamedTypeSymbol fallbackType)
+                    AddWrapperMockTypes(fallbackType, ref found);
                 return;
             }
             else
@@ -359,8 +460,16 @@ namespace Moq.CodeAnalysis
                 ? ResolveSpeculativeType(semantic, scopePos, typeSyntax, ref typeCache)
                 : semantic.GetSymbolInfo(generic, cancellation).Symbol as ITypeSymbol;
 
-            if (resolved is INamedTypeSymbol mockType && IsMockType(mockType))
-                AddTypes(mockType.TypeArguments, ref found);
+            if (resolved is INamedTypeSymbol mockType)
+                AddWrapperMockTypes(mockType, ref found);
+        }
+
+        static void AddWrapperMockTypes(INamedTypeSymbol type, ref HashSet<INamedTypeSymbol>? found)
+        {
+            if (IsMockType(type))
+                AddTypes(type.TypeArguments, ref found);
+            else if (ChainCompilationIndex.TryUnwrapMockOrVerifyType(type, out var target, out _) && target != null && CanMock(target))
+                (found ??= new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default)).Add(target);
         }
 
         static void ProcessInvocation(
@@ -705,8 +814,8 @@ namespace Moq.CodeAnalysis
 
         static bool MayBeMockInvocation(InvocationExpressionSyntax invocation, SetupCompilationInfo info) => invocation.Expression switch
         {
-            GenericNameSyntax generic => info.GeneratorMethodNames.Contains(generic.Identifier.ValueText),
-            MemberAccessExpressionSyntax { Name: GenericNameSyntax generic } => info.GeneratorMethodNames.Contains(generic.Identifier.ValueText),
+            GenericNameSyntax generic => info.GeneratorMethodNames.Contains(generic.Identifier.ValueText) || info.MockReturningMemberNames.Contains(generic.Identifier.ValueText),
+            MemberAccessExpressionSyntax { Name: GenericNameSyntax generic } => info.GeneratorMethodNames.Contains(generic.Identifier.ValueText) || info.MockReturningMemberNames.Contains(generic.Identifier.ValueText),
             IdentifierNameSyntax { Identifier.ValueText: "Get" } => true,
             MemberAccessExpressionSyntax { Name: IdentifierNameSyntax { Identifier.ValueText: "Get" } } => true,
             _ => false,
@@ -833,154 +942,34 @@ namespace Moq.CodeAnalysis
 
         sealed class SetupCompilationInfo
         {
-            static readonly ConcurrentDictionary<(Guid Mvid, bool IncludeInternals), PeScanResult> peCache = new();
-
-            readonly ConcurrentDictionary<IMethodSymbol, bool> generatorMethodCache = new(SymbolEqualityComparer.Default);
-            readonly ConcurrentDictionary<INamedTypeSymbol, bool> generatorTypeCache = new(SymbolEqualityComparer.Default);
             readonly ConcurrentDictionary<INamedTypeSymbol, CtorSummary> ctorSummaryCache = new(SymbolEqualityComparer.Default);
             readonly ConcurrentDictionary<(INamedTypeSymbol Type, string Name, int Arity), StaticMethodKind> staticMethodCache = new(StaticMethodKeyComparer.Instance);
             readonly ConcurrentDictionary<IAssemblySymbol, string> assemblyDisplayNames = new(SymbolEqualityComparer.Default);
 
             public SetupCompilationInfo(Compilation compilation)
             {
-                var mockType = compilation.GetTypeByMetadataName("Moq.IMock`1");
-                var setupFactory = compilation.GetTypeByMetadataName("Moq.Sdk.SetupFactory");
-                HasMoq = mockType != null && setupFactory != null;
-
-                GlobalAliases = new HashSet<string>(StringComparer.Ordinal);
-                GeneratorMethodNames = new HashSet<string>(StringComparer.Ordinal) { "Get" };
-                GeneratorTypeNames = new HashSet<string>(StringComparer.Ordinal) { "Mock" };
-
-                if (!HasMoq)
-                    return;
-
-                var attrType = compilation.GetTypeByMetadataName("Moq.MockGeneratorAttribute");
-                var attrAssembly = attrType?.ContainingAssembly.Name;
-                var moqAssembly = mockType!.ContainingAssembly.Name;
-
-                var derivedEdges = new List<(string Derived, string Base)>();
-
-                // Scan referenced assemblies via MVID-cached PE MetadataReader.
-                foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
-                {
-                    var includeInternals = assembly.GivesAccessTo(compilation.Assembly);
-                    switch (compilation.GetMetadataReference(assembly))
-                    {
-                        case PortableExecutableReference pe:
-                            if (!TryScanPe(pe, attrAssembly, moqAssembly, includeInternals, assembly, derivedEdges))
-                                ScanAssemblySymbols(assembly, includeInternals, derivedEdges);
-                            break;
-                        case CompilationReference source:
-                            if (source.Compilation.AssemblyName == attrAssembly ||
-                                source.Compilation.AssemblyName == moqAssembly ||
-                                source.Compilation.ReferencedAssemblyNames.Any(id => id.Name == attrAssembly || id.Name == moqAssembly))
-                            {
-                                ScanAssemblySymbols(assembly, includeInternals, derivedEdges);
-                            }
-
-                            break;
-                        default:
-                            ScanAssemblySymbols(assembly, includeInternals, derivedEdges);
-                            break;
-                    }
-                }
-
-                // Fast syntax-only scan across source trees for global aliases, [MockGenerator]
-                // methods/types, generic methods returning IMock/Mock, and derived generic factories.
-                var trees = compilation.SyntaxTrees.ToImmutableArray();
-                var scans = new SourceTreeScan?[trees.Length];
-                if (trees.Length >= 8)
-                {
-                    Parallel.For(0, trees.Length, i => scans[i] = ScanSourceTree(trees[i]));
-                }
-                else
-                {
-                    for (var i = 0; i < trees.Length; i++)
-                        scans[i] = ScanSourceTree(trees[i]);
-                }
-
-                for (var i = 0; i < scans.Length; i++)
-                {
-                    var globals = scans[i]?.GlobalAliases;
-                    if (globals == null)
-                        continue;
-                    for (var j = 0; j < globals.Count; j++)
-                        GlobalAliases.Add(globals[j]);
-                }
-
-                for (var i = 0; i < scans.Length; i++)
-                {
-                    var scan = scans[i];
-                    if (scan == null)
-                        continue;
-
-                    if (scan.AttributedMethods != null)
-                    {
-                        for (var j = 0; j < scan.AttributedMethods.Count; j++)
-                        {
-                            var (name, attrs) = scan.AttributedMethods[j];
-                            if (HasMatchingGeneratorAttribute(attrs, scan.LocalAliases, GlobalAliases))
-                                GeneratorMethodNames.Add(name);
-                        }
-                    }
-
-                    if (scan.MockReturnCandidates != null)
-                    {
-                        for (var j = 0; j < scan.MockReturnCandidates.Count; j++)
-                        {
-                            var (name, returnType) = scan.MockReturnCandidates[j];
-                            if (ReturnTypeMentionsMock(returnType, scan.LocalAliases, GlobalAliases))
-                                GeneratorMethodNames.Add(name);
-                        }
-                    }
-
-                    if (scan.AttributedTypes != null)
-                    {
-                        for (var j = 0; j < scan.AttributedTypes.Count; j++)
-                        {
-                            var (name, attrs) = scan.AttributedTypes[j];
-                            if (HasMatchingGeneratorAttribute(attrs, scan.LocalAliases, GlobalAliases))
-                                GeneratorTypeNames.Add(name);
-                        }
-                    }
-
-                    if (scan.DerivedEdges != null)
-                        derivedEdges.AddRange(scan.DerivedEdges);
-                }
-
-                // Propagate inherited [MockGenerator] through generic type hierarchies (e.g. DerivedFactory<T> : Factory<T>).
-                var changed = true;
-                while (changed)
-                {
-                    changed = false;
-                    for (var i = 0; i < derivedEdges.Count; i++)
-                    {
-                        var (derived, baseName) = derivedEdges[i];
-                        if ((GeneratorTypeNames.Contains(baseName) || GlobalAliases.Contains(baseName)) &&
-                            GeneratorTypeNames.Add(derived))
-                        {
-                            changed = true;
-                        }
-                    }
-                }
+                ChainIndex = ChainCompilationIndex.Get(compilation);
+                HasMoq = ChainIndex.HasMoq && compilation.GetTypeByMetadataName("Moq.Sdk.SetupFactory") != null;
             }
+
+            public ChainCompilationIndex ChainIndex { get; }
 
             public bool HasMoq { get; }
 
-            public HashSet<string> GlobalAliases { get; }
+            public HashSet<string> GlobalAliases => ChainIndex.GlobalAliases;
 
-            public HashSet<string> GeneratorMethodNames { get; }
+            public HashSet<string> GeneratorMethodNames => ChainIndex.GeneratorMethodNames;
 
-            public HashSet<string> GeneratorTypeNames { get; }
+            public HashSet<string> GeneratorTypeNames => ChainIndex.GeneratorTypeNames;
+
+            public HashSet<string> MockReturningMemberNames => ChainIndex.MockReturningMemberNames;
 
             public string GetAssemblyDisplayName(IAssemblySymbol assembly)
                 => assemblyDisplayNames.GetOrAdd(assembly, static a => a.Identity.GetDisplayName());
 
-            public bool IsMockGeneratorMethod(IMethodSymbol method)
-                => generatorMethodCache.GetOrAdd(method.OriginalDefinition, static def => HasMockGeneratorAttribute(def));
+            public bool IsMockGeneratorMethod(IMethodSymbol method) => ChainIndex.IsMockGeneratorMethod(method);
 
-            public bool IsMockGeneratorConstructor(IMethodSymbol ctor)
-                => IsMockGeneratorMethod(ctor) || HasMockGeneratorOnTypeHierarchy(ctor.ContainingType);
+            public bool IsMockGeneratorConstructor(IMethodSymbol ctor) => ChainIndex.IsMockGeneratorConstructor(ctor);
 
             public CtorMatch ClassifyConstructor(INamedTypeSymbol originalType, int argCount)
             {
@@ -1096,491 +1085,17 @@ namespace Moq.CodeAnalysis
 
             bool HasMockGeneratorOnTypeHierarchy(INamedTypeSymbol type)
             {
-                return generatorTypeCache.GetOrAdd(type.OriginalDefinition, def =>
+                for (var cur = type.OriginalDefinition; cur != null; cur = cur.BaseType?.OriginalDefinition)
                 {
-                    for (var cur = def; cur != null; cur = cur.BaseType?.OriginalDefinition)
+                    var attrs = cur.GetAttributes();
+                    for (var i = 0; i < attrs.Length; i++)
                     {
-                        if (HasMockGeneratorAttribute(cur))
+                        if (IsMockGenerator(attrs[i]))
                             return true;
-                    }
-
-                    return false;
-                });
-            }
-
-            static bool HasMockGeneratorAttribute(ISymbol symbol)
-            {
-                var attrs = symbol.GetAttributes();
-                for (var i = 0; i < attrs.Length; i++)
-                {
-                    if (IsMockGenerator(attrs[i]))
-                        return true;
-                }
-
-                return false;
-            }
-
-            bool TryScanPe(
-                PortableExecutableReference pe,
-                string? attrAssembly,
-                string moqAssembly,
-                bool includeInternals,
-                IAssemblySymbol assemblySymbol,
-                List<(string Derived, string Base)> derivedEdges)
-            {
-                if (pe.GetMetadata() is not AssemblyMetadata metadata)
-                    return false;
-
-                var needsSymbolScanForMockReturn = false;
-                foreach (var module in metadata.GetModules())
-                {
-                    var reader = module.GetMetadataReader();
-                    var mvid = reader.GetGuid(reader.GetModuleDefinition().Mvid);
-                    var cached = peCache.GetOrAdd(
-                        (mvid, includeInternals),
-                        _ => ScanPeModule(reader, attrAssembly, moqAssembly, includeInternals));
-
-                    for (var i = 0; i < cached.MethodNames.Length; i++)
-                        GeneratorMethodNames.Add(cached.MethodNames[i]);
-                    for (var i = 0; i < cached.TypeNames.Length; i++)
-                        GeneratorTypeNames.Add(cached.TypeNames[i]);
-                    for (var i = 0; i < cached.DerivedEdges.Length; i++)
-                        derivedEdges.Add(cached.DerivedEdges[i]);
-                    if (cached.ReferencesMockTypes)
-                        needsSymbolScanForMockReturn = true;
-                }
-
-                if (needsSymbolScanForMockReturn)
-                    ScanMockReturningMethods(assemblySymbol, includeInternals);
-
-                return true;
-            }
-
-            static PeScanResult ScanPeModule(
-                MetadataReader reader,
-                string? attrAssembly,
-                string moqAssembly,
-                bool includeInternals)
-            {
-                var refsAttr = attrAssembly != null && reader.IsAssembly &&
-                    reader.StringComparer.Equals(reader.GetAssemblyDefinition().Name, attrAssembly);
-                var refsMoq = reader.IsAssembly &&
-                    reader.StringComparer.Equals(reader.GetAssemblyDefinition().Name, moqAssembly);
-
-                foreach (var handle in reader.AssemblyReferences)
-                {
-                    var name = reader.GetAssemblyReference(handle).Name;
-                    if (!refsAttr && attrAssembly != null && reader.StringComparer.Equals(name, attrAssembly))
-                        refsAttr = true;
-                    if (!refsMoq && reader.StringComparer.Equals(name, moqAssembly))
-                        refsMoq = true;
-                }
-
-                if (!refsAttr && !refsMoq)
-                    return PeScanResult.Empty;
-
-                var referencesMockTypes = false;
-                HashSet<EntityHandle>? attributeTypes = null;
-                foreach (var handle in reader.TypeReferences)
-                {
-                    var typeRef = reader.GetTypeReference(handle);
-                    if (typeRef.ResolutionScope.Kind != HandleKind.TypeReference &&
-                        reader.StringComparer.Equals(typeRef.Namespace, "Moq"))
-                    {
-                        if (reader.StringComparer.Equals(typeRef.Name, "MockGeneratorAttribute"))
-                            (attributeTypes ??= new HashSet<EntityHandle>()).Add(handle);
-                        else if (reader.StringComparer.Equals(typeRef.Name, "IMock`1") ||
-                                 reader.GetString(typeRef.Name).StartsWith("Mock`", StringComparison.Ordinal))
-                            referencesMockTypes = true;
-                    }
-                }
-
-                HashSet<EntityHandle>? ctorHandles = null;
-                List<(string Derived, string Base)>? edges = null;
-
-                foreach (var handle in reader.TypeDefinitions)
-                {
-                    var typeDef = reader.GetTypeDefinition(handle);
-                    if (!typeDef.IsNested &&
-                        reader.StringComparer.Equals(typeDef.Namespace, "Moq"))
-                    {
-                        if (reader.StringComparer.Equals(typeDef.Name, "MockGeneratorAttribute"))
-                        {
-                            (attributeTypes ??= new HashSet<EntityHandle>()).Add(handle);
-                            foreach (var methodHandle in typeDef.GetMethods())
-                            {
-                                var method = reader.GetMethodDefinition(methodHandle);
-                                if (reader.StringComparer.Equals(method.Name, ".ctor"))
-                                    (ctorHandles ??= new HashSet<EntityHandle>()).Add(methodHandle);
-                            }
-                        }
-                        else if (reader.StringComparer.Equals(typeDef.Name, "IMock`1") ||
-                                 reader.GetString(typeDef.Name).StartsWith("Mock`", StringComparison.Ordinal))
-                        {
-                            referencesMockTypes = true;
-                        }
-                    }
-
-                    if (typeDef.GetGenericParameters().Count > 0 && !typeDef.BaseType.IsNil &&
-                        IsAccessibleType(reader, handle, includeInternals))
-                    {
-                        var baseName = GetBaseTypeSimpleName(reader, typeDef.BaseType);
-                        if (baseName != null && baseName is not ("Object" or "ValueType" or "Enum" or "MulticastDelegate" or "Delegate"))
-                            (edges ??= new List<(string, string)>()).Add((StripArity(reader.GetString(typeDef.Name)), baseName));
-                    }
-                }
-
-                HashSet<string>? methods = null;
-                HashSet<string>? types = null;
-
-                if (attributeTypes != null)
-                {
-                    foreach (var handle in reader.MemberReferences)
-                    {
-                        var memberRef = reader.GetMemberReference(handle);
-                        if (attributeTypes.Contains(memberRef.Parent) &&
-                            reader.StringComparer.Equals(memberRef.Name, ".ctor"))
-                        {
-                            (ctorHandles ??= new HashSet<EntityHandle>()).Add(handle);
-                        }
-                    }
-
-                    if (ctorHandles != null)
-                    {
-                        foreach (var caHandle in reader.CustomAttributes)
-                        {
-                            var ca = reader.GetCustomAttribute(caHandle);
-                            if (!ctorHandles.Contains(ca.Constructor))
-                                continue;
-
-                            if (ca.Parent.Kind == HandleKind.MethodDefinition)
-                            {
-                                var method = reader.GetMethodDefinition((MethodDefinitionHandle)ca.Parent);
-                                if (!IsAccessibleMethod(reader, method, includeInternals))
-                                    continue;
-
-                                if (reader.StringComparer.Equals(method.Name, ".ctor"))
-                                {
-                                    var declaring = reader.GetTypeDefinition(method.GetDeclaringType());
-                                    if (declaring.GetGenericParameters().Count > 0)
-                                        (types ??= new HashSet<string>(StringComparer.Ordinal)).Add(StripArity(reader.GetString(declaring.Name)));
-                                }
-                                else if (method.GetGenericParameters().Count > 0)
-                                {
-                                    (methods ??= new HashSet<string>(StringComparer.Ordinal)).Add(reader.GetString(method.Name));
-                                }
-                            }
-                            else if (ca.Parent.Kind == HandleKind.TypeDefinition)
-                            {
-                                var typeHandle = (TypeDefinitionHandle)ca.Parent;
-                                var typeDef = reader.GetTypeDefinition(typeHandle);
-                                if (typeDef.GetGenericParameters().Count > 0 && IsAccessibleType(reader, typeHandle, includeInternals))
-                                    (types ??= new HashSet<string>(StringComparer.Ordinal)).Add(StripArity(reader.GetString(typeDef.Name)));
-                            }
-                        }
-                    }
-                }
-
-                return new PeScanResult(
-                    methods == null ? ImmutableArray<string>.Empty : methods.ToImmutableArray(),
-                    types == null ? ImmutableArray<string>.Empty : types.ToImmutableArray(),
-                    edges == null ? ImmutableArray<(string, string)>.Empty : edges.ToImmutableArray(),
-                    referencesMockTypes);
-            }
-
-            static string? GetBaseTypeSimpleName(MetadataReader reader, EntityHandle baseHandle)
-            {
-                switch (baseHandle.Kind)
-                {
-                    case HandleKind.TypeReference:
-                        return StripArity(reader.GetString(reader.GetTypeReference((TypeReferenceHandle)baseHandle).Name));
-                    case HandleKind.TypeDefinition:
-                        return StripArity(reader.GetString(reader.GetTypeDefinition((TypeDefinitionHandle)baseHandle).Name));
-                    case HandleKind.TypeSpecification:
-                        // Generic base class (e.g. Factory<T>) encodes its type definition/reference inside the signature blob.
-                        var spec = reader.GetTypeSpecification((TypeSpecificationHandle)baseHandle);
-                        var blob = reader.GetBlobReader(spec.Signature);
-                        if (blob.RemainingBytes > 2 && blob.ReadByte() == (byte)SignatureTypeCode.GenericTypeInstance)
-                        {
-                            blob.ReadByte(); // class or valuetype
-                            var typeHandle = blob.ReadTypeHandle();
-                            if (!typeHandle.IsNil && typeHandle.Kind is HandleKind.TypeReference or HandleKind.TypeDefinition)
-                                return GetBaseTypeSimpleName(reader, typeHandle);
-                        }
-
-                        return null;
-                    default:
-                        return null;
-                }
-            }
-
-            void ScanMockReturningMethods(IAssemblySymbol assembly, bool includeInternals)
-            {
-                var stack = new Stack<INamespaceOrTypeSymbol>();
-                stack.Push(assembly.GlobalNamespace);
-                while (stack.Count > 0)
-                {
-                    foreach (var member in stack.Pop().GetMembers())
-                    {
-                        switch (member)
-                        {
-                            case INamespaceSymbol space:
-                                stack.Push(space);
-                                break;
-                            case INamedTypeSymbol type:
-                                if (!IsAccessibleSymbol(type, includeInternals))
-                                    break;
-                                stack.Push(type);
-                                foreach (var typeMember in type.GetMembers())
-                                {
-                                    if (typeMember is IMethodSymbol { Arity: > 0, ReturnType: INamedTypeSymbol returned } method &&
-                                        IsAccessibleSymbol(method, includeInternals) &&
-                                        IsMockType(returned))
-                                    {
-                                        GeneratorMethodNames.Add(method.Name);
-                                    }
-                                }
-
-                                break;
-                        }
-                    }
-                }
-            }
-
-            void ScanAssemblySymbols(IAssemblySymbol assembly, bool includeInternals, List<(string Derived, string Base)> derivedEdges)
-            {
-                var stack = new Stack<INamespaceOrTypeSymbol>();
-                stack.Push(assembly.GlobalNamespace);
-                while (stack.Count > 0)
-                {
-                    foreach (var member in stack.Pop().GetMembers())
-                    {
-                        switch (member)
-                        {
-                            case INamespaceSymbol space:
-                                stack.Push(space);
-                                break;
-                            case INamedTypeSymbol type:
-                                if (!IsAccessibleSymbol(type, includeInternals))
-                                    break;
-                                stack.Push(type);
-                                if (type.IsGenericType)
-                                {
-                                    if (HasMockGeneratorAttribute(type))
-                                        GeneratorTypeNames.Add(type.Name);
-                                    if (type.BaseType != null && type.BaseType.SpecialType != SpecialType.System_Object)
-                                        derivedEdges.Add((type.Name, type.BaseType.Name));
-                                }
-
-                                foreach (var typeMember in type.GetMembers())
-                                {
-                                    if (typeMember is not IMethodSymbol method || !IsAccessibleSymbol(method, includeInternals))
-                                        continue;
-
-                                    if (method.MethodKind == MethodKind.Constructor)
-                                    {
-                                        if (type.IsGenericType && HasMockGeneratorAttribute(method))
-                                            GeneratorTypeNames.Add(type.Name);
-                                    }
-                                    else if (method.Arity > 0)
-                                    {
-                                        if (HasMockGeneratorAttribute(method) ||
-                                            (method.ReturnType is INamedTypeSymbol returned && IsMockType(returned)))
-                                            GeneratorMethodNames.Add(method.Name);
-                                    }
-                                }
-
-                                break;
-                        }
-                    }
-                }
-            }
-
-            static bool ReturnTypeMentionsMock(TypeSyntax type, HashSet<string>? localAliases, HashSet<string> globalAliases) => type switch
-            {
-                GenericNameSyntax generic => generic.Identifier.ValueText is "IMock" or "Mock",
-                QualifiedNameSyntax { Right: GenericNameSyntax generic } => generic.Identifier.ValueText is "IMock" or "Mock",
-                AliasQualifiedNameSyntax { Name: GenericNameSyntax generic } => generic.Identifier.ValueText is "IMock" or "Mock",
-                NullableTypeSyntax nullable => ReturnTypeMentionsMock(nullable.ElementType, localAliases, globalAliases),
-                IdentifierNameSyntax id => (localAliases != null && localAliases.Contains(id.Identifier.ValueText)) ||
-                    globalAliases.Contains(id.Identifier.ValueText),
-                _ => false,
-            };
-
-            static string? ExtractBaseTypeName(TypeSyntax type) => type switch
-            {
-                SimpleNameSyntax simple => simple.Identifier.ValueText,
-                QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
-                AliasQualifiedNameSyntax alias => alias.Name.Identifier.ValueText,
-                _ => null,
-            };
-
-            static bool HasMatchingGeneratorAttribute(
-                SyntaxList<AttributeListSyntax> lists,
-                HashSet<string>? localAliases,
-                HashSet<string> globalAliases)
-            {
-                for (var i = 0; i < lists.Count; i++)
-                {
-                    var attrs = lists[i].Attributes;
-                    for (var j = 0; j < attrs.Count; j++)
-                    {
-                        var name = ExtractBaseTypeName(attrs[j].Name);
-                        if (name == null ||
-                            name is "MockGenerator" or "MockGeneratorAttribute" ||
-                            (localAliases != null && localAliases.Contains(name)) ||
-                            globalAliases.Contains(name))
-                        {
-                            return true;
-                        }
                     }
                 }
 
                 return false;
-            }
-
-            static bool IsAccessibleMethod(MetadataReader reader, MethodDefinition method, bool includeInternals)
-            {
-                var access = method.Attributes & MethodAttributes.MemberAccessMask;
-                if (access is not (MethodAttributes.Public or MethodAttributes.Family or MethodAttributes.FamORAssem))
-                {
-                    if (!includeInternals || access is not (MethodAttributes.Assembly or MethodAttributes.FamANDAssem))
-                        return false;
-                }
-
-                return IsAccessibleType(reader, method.GetDeclaringType(), includeInternals);
-            }
-
-            static bool IsAccessibleType(MetadataReader reader, TypeDefinitionHandle typeHandle, bool includeInternals)
-            {
-                while (!typeHandle.IsNil)
-                {
-                    var typeDef = reader.GetTypeDefinition(typeHandle);
-                    var vis = typeDef.Attributes & TypeAttributes.VisibilityMask;
-                    if (typeDef.IsNested)
-                    {
-                        if (vis is not (TypeAttributes.NestedPublic or TypeAttributes.NestedFamily or TypeAttributes.NestedFamORAssem))
-                        {
-                            if (!includeInternals || vis is not (TypeAttributes.NestedAssembly or TypeAttributes.NestedFamANDAssem))
-                                return false;
-                        }
-
-                        typeHandle = typeDef.GetDeclaringType();
-                    }
-                    else
-                    {
-                        if (vis != TypeAttributes.Public && (!includeInternals || vis != TypeAttributes.NotPublic))
-                            return false;
-                        break;
-                    }
-                }
-
-                return true;
-            }
-
-            static bool IsAccessibleSymbol(ISymbol symbol, bool includeInternals) => symbol.DeclaredAccessibility switch
-            {
-                Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
-                Accessibility.Internal or Accessibility.ProtectedAndInternal => includeInternals,
-                _ => false,
-            };
-
-            static string StripArity(string metadataName)
-            {
-                var tick = metadataName.IndexOf('`');
-                return tick < 0 ? metadataName : metadataName.Substring(0, tick);
-            }
-
-            static SourceTreeScan? ScanSourceTree(SyntaxTree tree)
-            {
-                if (tree.GetRoot() is not CompilationUnitSyntax root)
-                    return null;
-
-                var scan = new SourceTreeScan();
-                foreach (var directive in root.Usings)
-                {
-                    if (directive.Alias?.Name.Identifier.ValueText is { } alias)
-                    {
-                        (scan.LocalAliases ??= new HashSet<string>(StringComparer.Ordinal)).Add(alias);
-                        if (directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword))
-                            (scan.GlobalAliases ??= new List<string>(2)).Add(alias);
-                    }
-                }
-
-                foreach (var descendant in root.DescendantNodes(static n => n is not ExpressionSyntax or AnonymousFunctionExpressionSyntax))
-                {
-                    switch (descendant)
-                    {
-                        case UsingDirectiveSyntax { Alias.Name.Identifier.ValueText: var alias } when descendant.Parent is not CompilationUnitSyntax:
-                            (scan.LocalAliases ??= new HashSet<string>(StringComparer.Ordinal)).Add(alias);
-                            break;
-                        case MethodDeclarationSyntax method when method.TypeParameterList != null:
-                            if (method.AttributeLists.Count > 0)
-                                (scan.AttributedMethods ??= new List<(string, SyntaxList<AttributeListSyntax>)>(2)).Add((method.Identifier.ValueText, method.AttributeLists));
-                            (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(2)).Add((method.Identifier.ValueText, method.ReturnType));
-                            break;
-                        case LocalFunctionStatementSyntax local when local.TypeParameterList != null:
-                            if (local.AttributeLists.Count > 0)
-                                (scan.AttributedMethods ??= new List<(string, SyntaxList<AttributeListSyntax>)>(2)).Add((local.Identifier.ValueText, local.AttributeLists));
-                            (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(2)).Add((local.Identifier.ValueText, local.ReturnType));
-                            break;
-                        case TypeDeclarationSyntax type when type.TypeParameterList != null:
-                            if (type.AttributeLists.Count > 0)
-                                (scan.AttributedTypes ??= new List<(string, SyntaxList<AttributeListSyntax>)>(2)).Add((type.Identifier.ValueText, type.AttributeLists));
-                            if (type.BaseList != null)
-                            {
-                                foreach (var baseType in type.BaseList.Types)
-                                {
-                                    if (ExtractBaseTypeName(baseType.Type) is { } baseName)
-                                        (scan.DerivedEdges ??= new List<(string, string)>(2)).Add((type.Identifier.ValueText, baseName));
-                                }
-                            }
-
-                            break;
-                        case ConstructorDeclarationSyntax ctor when ctor.AttributeLists.Count > 0 &&
-                            ctor.Parent is TypeDeclarationSyntax { TypeParameterList: not null } parentType:
-                            (scan.AttributedTypes ??= new List<(string, SyntaxList<AttributeListSyntax>)>(2)).Add((parentType.Identifier.ValueText, ctor.AttributeLists));
-                            break;
-                    }
-                }
-
-                return scan;
-            }
-
-            sealed class SourceTreeScan
-            {
-                public List<string>? GlobalAliases;
-                public HashSet<string>? LocalAliases;
-                public List<(string Name, SyntaxList<AttributeListSyntax> Attrs)>? AttributedMethods;
-                public List<(string Name, TypeSyntax ReturnType)>? MockReturnCandidates;
-                public List<(string Name, SyntaxList<AttributeListSyntax> Attrs)>? AttributedTypes;
-                public List<(string Derived, string Base)>? DerivedEdges;
-            }
-
-            readonly struct PeScanResult
-            {
-                public static readonly PeScanResult Empty = new(
-                    ImmutableArray<string>.Empty,
-                    ImmutableArray<string>.Empty,
-                    ImmutableArray<(string, string)>.Empty,
-                    referencesMockTypes: false);
-
-                public PeScanResult(
-                    ImmutableArray<string> methodNames,
-                    ImmutableArray<string> typeNames,
-                    ImmutableArray<(string Derived, string Base)> derivedEdges,
-                    bool referencesMockTypes)
-                {
-                    MethodNames = methodNames;
-                    TypeNames = typeNames;
-                    DerivedEdges = derivedEdges;
-                    ReferencesMockTypes = referencesMockTypes;
-                }
-
-                public ImmutableArray<string> MethodNames { get; }
-                public ImmutableArray<string> TypeNames { get; }
-                public ImmutableArray<(string Derived, string Base)> DerivedEdges { get; }
-                public bool ReferencesMockTypes { get; }
             }
         }
     }

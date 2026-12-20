@@ -57,6 +57,14 @@ for (var i = 1; i <= 16; i++)
             return setup;
         }
 
+        /// <summary>Preserves the delegate's nullable result while configuring a recursive setup.</summary>
+        public static IRecursiveSetup<Func<{{TypeArgs(i)}}, TReturn>, TResult> Callback<{{TypeArgs(i)}}, TReturn, TResult>(this IRecursiveSetup<Func<{{TypeArgs(i)}}, TReturn>, TResult> setup, Action<{{TypeArgs(i)}}> callback)
+            where TResult : class
+        {
+            setup.AddCallback(args => callback({{Args(i)}}));
+            return setup;
+        }
+
 
 """);
 }

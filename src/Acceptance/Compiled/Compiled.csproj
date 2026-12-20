@@ -10,9 +10,11 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Moq" />
+    <ProjectReference Include="..\Compiled.Fixture\Compiled.Fixture.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\Moq.Tests\RecursiveSurfaceTests.cs" Link="RecursiveSurfaceTests.cs" />
     <Compile Include="..\..\Sample\*.cs" Link="Sample\%(Filename)%(Extension)" />
   </ItemGroup>
 

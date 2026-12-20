@@ -22,3 +22,9 @@ _Avoid_: generated setup, untyped setup
 **Syntax setup**:
 A setup addressed by `Syntax.Setup`. Its handlers receive the invocation's argument collection. The lambda may walk through mocks returned from other members.
 _Avoid_: untyped setup, recursive setup
+
+**Recursive mock**:
+A child mock returned by a member of another mock. Navigating a typed setup creates or reuses the child for that member and its argument matchers.
+
+**Verification path**:
+A sequence of member selections from a root mock. An occurrence assertion follows recorded return values and counts matching calls on the reachable mocks.

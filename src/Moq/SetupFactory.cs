@@ -30,7 +30,7 @@ namespace Moq.Sdk
     /// extensions. Not intended to be used directly.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static class SetupFactory
+    public static partial class SetupFactory
     {
         // Language defaults (0, null, default(T)), never the mock's DefaultValueProvider.
         static readonly DefaultValueProvider languageDefaults = new(false);
@@ -208,6 +208,18 @@ namespace Moq.Sdk
                 throw new ArgumentNullException(nameof(invoke));
 
             var runtime = mock.Sdk;
+            var setup = Identify(runtime, defaultResult, invoke, matchers);
+            if (Moq.Verify.IsVerifying(runtime))
+                Moq.Verify.VerifyTyped(runtime, setup);
+            else
+                lock (runtime)
+                    runtime.GetPipeline(setup);
+
+            return setup;
+        }
+
+        internal static MockSetup Identify(IMockRuntime runtime, object? defaultResult, Action invoke, IArgumentMatcher[] matchers)
+        {
             if (runtime.Behaviors.Count == 0 || runtime.Behaviors[0] is not SetupScopeBehavior)
                 throw new InvalidOperationException(ThisAssembly.Strings.SetupScopeBehaviorRequired);
 
@@ -233,13 +245,7 @@ namespace Moq.Sdk
                     nameof(matchers));
             }
 
-            var setup = new MockSetup(invocation, matchers);
-            if (Verify.IsVerifying(runtime))
-                Verify.VerifyTyped(runtime, setup);
-            else
-                runtime.GetPipeline(setup);
-
-            return setup;
+            return new MockSetup(invocation, matchers);
         }
 
         /// <summary>
@@ -299,7 +305,7 @@ namespace Moq.Sdk
             return setup;
         }
 
-        static IArgumentMatcher[] Snapshot(IArgumentMatcher[]? matchers)
+        internal static IArgumentMatcher[] Snapshot(IArgumentMatcher[]? matchers)
         {
             if (matchers == null || matchers.Length == 0)
                 return Array.Empty<IArgumentMatcher>();

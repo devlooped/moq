@@ -22,6 +22,7 @@ namespace Moq.CodeFixes.UnitTests
         [InlineData("Setup(() => mock.Object[Any<string>()]).Returns(3);", "mock.Item(Arg<string>.Any).Returns(3);")]
         [InlineData("Setup(() => mock.Object[Any<string>(s => s.Length > 0)]).Returns(3);", "mock.Item(Arg<string>.Is(s => s.Length > 0)).Returns(3);")]
         [InlineData("Setup(() => mock.Object.Total(Any<int[]>())).Returns(1);", "mock.Total(Arg<int[]>.Any).Returns(1);")]
+        [InlineData("Setup(() => mock.Object.Parser.TryParse(\"\", out _)).Returns(true);", "mock.Parser.TryParse(\"\", out _).Returns(true);")]
         public async Task SimplifiesToTypedSetup(string setup, string simplified)
         {
             var document = await CodeFixTester.CreateDocumentAsync(Test(setup));
@@ -36,8 +37,6 @@ namespace Moq.CodeFixes.UnitTests
         }
 
         [Theory]
-        // Recursive mocks
-        [InlineData("Setup(() => mock.Object.Parser.TryParse(\"\", out _)).Returns(true);")]
         // Handlers receiving the argument collection
         [InlineData("Setup(() => mock.Object.Add(1, 2)).Returns(args => 3);")]
         // Members hidden by the mock
