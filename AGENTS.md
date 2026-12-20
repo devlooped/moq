@@ -155,24 +155,25 @@ without it because the mock generator needs the Stunts generator). Installing th
 
 ## Recursive mocks
 
-`RecursiveMockBehavior` runs while a setup is active. When a member that returns a type that can be
-mocked has no value, it creates a mock of that type and makes it the value the setup returns, so
-`Setup(() => mock.Object.Child.Value)` sets up `Value` on the mock that `Child` returns.
+`RecursiveMockBehavior` runs while a `SetupScope` is active. When a member that returns a type that
+can be mocked has no value, it creates a mock of that type and makes it the value the setup returns,
+so `Setup(() => mock.Object.Child.Value)` sets up `Value` on the mock that `Child` returns.
 
-Whether a member gets that mock, and when, depends on the `CaptureMode` of the `SetupFactory.Begin`
-scope it is invoked in:
+Generated typed setups do not enter `SetupScope` (see "Typed setups and isolated capture" below),
+so `RecursiveMockBehavior` never runs for them: after `calc.Memory.Get();` alone,
+`calc.Object.Memory` is `null` on a loose mock. Compiled mocks depend on that: `repo.Find(1)` does
+not bind in the compilation the mock generator sees, because the setup extensions come from another
+generator, so the mock of the type `Find` returns is not generated, and creating it throws
+`NotSupportedException`.
 
-- `CaptureMode.Member`: the member of a generated typed setup is the one being set up, never a step
-  towards it, so `RecursiveMockBehavior` does not apply. After `calc.Memory.Get();` alone,
-  `calc.Object.Memory` is `null` on a loose mock. Compiled mocks depend on that: `repo.Find(1)` does
-  not bind in the compilation the mock generator sees, because the setup extensions come from
-  another generator, so the mock of the type `Find` returns is not generated, and creating it throws
-  `NotSupportedException`.
+For `SetupScope` paths, whether a member gets a recursive mock and when depends on the `CaptureMode`
+of the `SetupFactory.Begin` scope it is invoked in:
+
 - `CaptureMode.Chain`: a syntax setup (`Setup(() => ...)`, `SetupRef`). Its last member is the one
   set up, and the lambda only tells which one that is when it returns, so `SetupFactory` defers the
   mock and keeps it when a member is invoked on it: only then was it a step.
-- `CaptureMode.None`: `using (Setup())` and the verifications. Every member gets a mock, the last one
-  included.
+- `CaptureMode.None`: `using (Setup())` and lambda verifications. Every member gets a mock, the last
+  one included.
 
 So no setup replaces the value or the handler given to `Returns` for its member with a mock. A
 verification (`Verify` with a lambda, `MockRuntime.InvocationsFor`, any `SetupScope(verifying: true)`)
@@ -186,7 +187,8 @@ created, it gets:
 - `DefaultValue`, the same provider: a value registered on it applies to both mocks.
 - `CallBase`, unless it is a mock of an interface, which has no base members. `CallBaseBehavior`
   throws `NotImplementedException` for a member without one, instead of returning its default value.
-- The behaviors of the mock, the same instances, except its setups.
+- The behaviors of the mock in their original order (keeping `SetupScopeBehavior` first), the same
+  instances, except its setups.
 
 Because mocks share behavior instances, setting `DefaultValue` replaces the `DefaultValueBehavior`
 of the mock with one for the new provider. Changing the behavior in place would change the provider
@@ -195,12 +197,49 @@ of every mock that has it.
 `src/Acceptance/Compiled` covers typed setups of members that return a class, an interface and
 `object`. It reads them in a method that takes the mocked interface: an access through the mock in
 the test makes the generator compile the mock of the returned type, and the test passes without
-the capture mode.
+isolated capture.
 
-## Argument matchers
+## Typed setups and isolated capture
 
-`Arg.Any<T>()` and the other matchers push an `IArgumentMatcher` on a queue of the call context and
-return `default(T)`, so the mock receives a default value where the matcher was written.
+`MockSetupGenerator` (`src/Moq.CodeAnalysis`) generates C# 14 extension members on `IMock<T>` that
+take explicit `Arg<T>` descriptors (`src/Moq/Arg.cs`, a `readonly struct` with implicit conversion
+from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)`).
+
+- Ordinary methods emit one main method with `Arg<T>` inputs (preserving `ref`, `in`, and
+  `ref readonly`, keeping `out T` unconditional, using `= default` for optional parameters so
+  omission and bare `default` resolve to the declared default while explicit values like `0` or
+  `Arg<int>.Equal(default)` match zero, and snapshotting `params Arg<E>[]` into `ParamsMatcher<E>`
+  plus a whole-array `Arg<E[]>` overload with preceding parameters required).
+- Eligible ordinary by-value method inputs also get `Predicate<T>` convenience forwarders at
+  `[OverloadResolutionPriority(-1)]` (and the pair at `-2` when a method has exactly two eligible
+  inputs), skipping `params`, by-reference, `object`, `dynamic`, delegate slots, method type
+  parameters inferred only from the predicate slot(s), and slots where a competing member accepts a
+  delegate value. When needed and no accessible non-embedded definition exists in the compilation,
+  `MockSetupGenerator` emits one internal `OverloadResolutionPriorityAttribute`. `Moq`'s own
+  `OverloadResolutionPriorityAttribute` is marked `[Microsoft.CodeAnalysis.Embedded]` so it does not
+  collide with `System.Runtime` in friend assemblies.
+- Lazy property and indexer accessors (`Item(...)` in C# 14, `this[...]` in newer C#) retain their
+  key descriptors directly and `IPropertySetup.Set(Arg<TValue>)` appends the value matcher without
+  using the ambient matcher queue.
+- `SetupFactory.Capture` captures the proxy's `IMethodInvocation` through a synchronous
+  `[ThreadStatic]` frame intercepted by `SetupScopeBehavior` (which must be first in the mock
+  pipeline). It checks target identity against `runtime.Object`, consumes the frame once, returns
+  the language default immediately (with language-default `out` slots), restores the previous frame
+  in `finally`, builds `new MockSetup(invocation, matchers)` locally, and either registers it via
+  `GetPipeline` (for ordinary mocks, including bare setups on strict mocks) or runs the shared
+  `Verify.VerifyCalled`/`Verify.VerifyNotCalled` check (for verifier clones, without registering a
+  verifier setup). `SetupScope`, `MockContext`, the matcher queue, `Freeze`, `DefaultValueProvider`,
+  callbacks, recording, `CallBase`, and `RecursiveMockBehavior` do not run on this path.
+- `TypedSetupUsageAnalyzer` (`src/Moq.CodeFixes`) reports `MOQ004` (direct queue-producing matchers
+  in typed calls), `MOQ005` (boxed `Arg<T>` descriptors), and `MOQ006` (null literals bound to
+  `Predicate<T>` slots). `SimplifySetupAnalyzer` translates safe queue matchers and rebinds the
+  whole fluent chain (or skips the suggestion).
+
+## Queue-based argument matchers (lambda setups)
+
+For lambda setups (`Setup(() => ...)`, `SetupRef`, `using (Setup())`, and lambda `Verify.*`),
+`Arg.Any<T>()`, `Syntax.Any<T>()`, and `Not(...)` push an `IArgumentMatcher` on a queue of the call
+context and return `default(T)`, so the mock receives a default value where the matcher was written.
 `MockSetup.Freeze` runs on every invocation of a mock and turns the invocation and that queue into
 the setup: the queued matchers go, in order, to the arguments that can be them, and every other
 argument becomes a `ValueMatcher`.
@@ -238,15 +277,14 @@ invocation of the same setup: after `int x = Any<int>()`,
 it: `MockSetup.ThrowIfUnusedMatchers` throws `UnusedMatcherException`, which names the member and
 the matchers, and clears the queue.
 
-`SetupFactory.Current()` calls it. Every setup and verification gets its setup from there, in a
-scope of `SetupFactory.Begin()` that also clears the queue when the setup fails for another reason:
-typed setups, `Syntax.Setup`, `SetupRef`, property and indexer setups, and `Verify.Called`,
-`Verify.NotCalled` and `Verify.Calls` with a lambda. The behaviors of a verifier mock
-(`Verify.Called(mock)`, `Verify.NotCalled(mock)`) call it before they verify, because they would
-verify another call than the one written: `Called` would fail as a call that was not made, and
-`NotCalled` would pass. `MockRuntime.InvocationsFor` calls `ThrowIfUnusedMatchers` itself.
-A block the test opens with `using (Setup())` is not checked.
+`SetupFactory.Current()` calls it. Every lambda setup and lambda verification gets its setup from
+there, in a scope of `SetupFactory.Begin()` that also clears the queue when the setup fails for
+another reason: `Syntax.Setup`, `SetupRef`, and `Verify.Called`, `Verify.NotCalled` and
+`Verify.Calls` with a lambda. The behaviors of a verifier mock (`Verify.Called(mock).Object...`,
+`Verify.NotCalled(mock).Object...`) call it before they verify, because they would verify another
+call than the one written: `Called` would fail as a call that was not made, and `NotCalled` would
+pass. `MockRuntime.InvocationsFor` calls `ThrowIfUnusedMatchers` itself. A block the test opens
+with `using (Setup())` is not checked.
 
-Typed setups with `ref` or `out` parameters and `SetupRef` invoke the member through a delegate.
-`InvokeUnwrapped` (`SetupExtensions`) rethrows what the member throws, so the exception does not
-arrive inside a `TargetInvocationException`.
+`SetupRef` invokes the member through a delegate. `InvokeUnwrapped` (`SetupExtensions`) rethrows
+what the member throws, so the exception does not arrive inside a `TargetInvocationException`.

@@ -65,8 +65,8 @@ namespace Moq
     public interface IPropertySetup<TGetter, TSetter, TValue> : IPropertySetup<TGetter, TValue>
     {
         /// <summary>
-        /// Sets up the property setter for the given value, which can be an argument matcher.
+        /// Sets up the property setter for the given value or argument matcher.
         /// </summary>
-        ISetup<TSetter> Set(TValue value);
+        ISetup<TSetter> Set(Arg<TValue> value);
     }
 }

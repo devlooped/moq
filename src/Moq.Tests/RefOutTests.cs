@@ -12,11 +12,13 @@ namespace Moq.Tests.RefOut
         public void CanUseRefOut()
         {
             var mock = new Mock<ICalculator>();
+            Arg<int> setupX = 10;
+            Arg<int> setupY = 20;
+
+            mock.TryAdd(ref setupX, ref setupY, out _).Returns(true);
+
             int x = 10;
             int y = 20;
-
-            mock.TryAdd(ref x, ref y, out _).Returns(true);
-
             Assert.True(mock.Object.TryAdd(ref x, ref y, out _));
         }
 
@@ -24,10 +26,10 @@ namespace Moq.Tests.RefOut
         public void CanSetRefOutReturns()
         {
             var mock = new Mock<ICalculator>();
-            int x = 10;
-            int y = 20;
+            Arg<int> setupX = 10;
+            Arg<int> setupY = 20;
 
-            mock.TryAdd(ref x, ref y, out _)
+            mock.TryAdd(ref setupX, ref setupY, out _)
                 .Returns((ref int a, ref int b, out int? c) =>
                 {
                     c = a + b;
@@ -36,6 +38,8 @@ namespace Moq.Tests.RefOut
                     return true;
                 });
 
+            int x = 10;
+            int y = 20;
             Assert.True(mock.Object.TryAdd(ref x, ref y, out var z));
             Assert.Equal(15, x);
             Assert.Equal(25, y);

@@ -30,5 +30,32 @@ namespace Moq.CodeFixes
             DiagnosticSeverity.Error,
             true,
             "Proxying ref structs and pointers generates unsafe code. EnableCompileTimeStunts and AllowUnsafeBlocks must both be true, or that code does not compile.");
+
+        public static DiagnosticDescriptor QueueMatcherInTypedSetup { get; } = new DiagnosticDescriptor(
+            "MOQ004",
+            "Queue-based argument matcher in typed setup",
+            "'{0}' queues an argument matcher that is ignored by typed setups; use Arg<T> or a predicate instead",
+            "Usage",
+            DiagnosticSeverity.Warning,
+            true,
+            "Typed setups bind matchers explicitly through Arg<T> and Predicate<T> parameters instead of reading the call queue.");
+
+        public static DiagnosticDescriptor BoxedArgDescriptor { get; } = new DiagnosticDescriptor(
+            "MOQ005",
+            "Arg<T> descriptor is boxed as a literal value",
+            "'{0}' is boxed to '{1}' and matched as a literal descriptor rather than matching values",
+            "Usage",
+            DiagnosticSeverity.Warning,
+            true,
+            "Passing an Arg<T> descriptor to an object, dynamic, or ValueType slot boxes the descriptor instead of matching values. Use Arg<object>.Any, Arg<object>.Is(...), or Arg<object>.From(...) instead.");
+
+        public static DiagnosticDescriptor NullPredicateInTypedSetup { get; } = new DiagnosticDescriptor(
+            "MOQ006",
+            "Null literal bound to predicate parameter",
+            "Null literal binds to a Predicate<T> parameter on '{0}' and will throw ArgumentNullException at run time",
+            "Usage",
+            DiagnosticSeverity.Warning,
+            true,
+            "A null literal bound to a Predicate<T> shorthand overload is rejected before capture. Pass an explicit Arg<T> value or default instead.");
     }
 }

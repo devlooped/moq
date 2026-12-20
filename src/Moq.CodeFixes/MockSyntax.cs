@@ -50,6 +50,95 @@ namespace Moq.CodeFixes
         }
 
         /// <summary>
+        /// Whether the given symbol is <c>IPropertySetup&lt;TGetter, TSetter, TValue&gt;.Set</c>.
+        /// </summary>
+        public static bool IsPropertySetupSet(ISymbol? symbol)
+            => symbol is IMethodSymbol
+            {
+                Name: "Set",
+                ContainingType: { Name: "IPropertySetup", Arity: 3 } type
+            } && IsMoqNamespace(type.ContainingNamespace);
+
+        /// <summary>
+        /// Whether the given symbol is a generated typed setup method or indexer (excluding event raisers)
+        /// or <c>IPropertySetup.Set</c>.
+        /// </summary>
+        public static bool IsTypedSetupCall(ISymbol? symbol)
+        {
+            if (IsPropertySetupSet(symbol))
+                return true;
+
+            if (!IsGeneratedSetup(symbol))
+                return false;
+
+            return symbol switch
+            {
+                IMethodSymbol method => !method.ReturnsVoid && ImplementsISetup(method.ReturnType),
+                IPropertySymbol property => ImplementsISetup(property.Type),
+                _ => false,
+            };
+        }
+
+        /// <summary>
+        /// Whether the given type is <c>Moq.Arg&lt;T&gt;</c>.
+        /// </summary>
+        public static bool IsArgType(ITypeSymbol? type)
+            => type is INamedTypeSymbol { Name: "Arg", Arity: 1 } named &&
+               IsMoqNamespace(named.ContainingNamespace);
+
+        /// <summary>
+        /// Whether the given type is <c>System.Predicate&lt;T&gt;</c>.
+        /// </summary>
+        public static bool IsPredicateType(ITypeSymbol? type)
+            => type is INamedTypeSymbol
+            {
+                Name: "Predicate",
+                Arity: 1,
+                ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }
+            };
+
+        /// <summary>
+        /// Whether the given method pushes a matcher onto the ambient <c>MockSetup</c> queue.
+        /// </summary>
+        public static bool IsQueueMatcher(IMethodSymbol? method)
+        {
+            if (method?.ContainingType is not { } type)
+                return false;
+
+            if (IsMoqNamespace(type.ContainingNamespace))
+            {
+                return (type.Name == "Arg" && type.Arity == 0 && method.Name is "Any" or "Not") ||
+                       (type.Name == "Syntax" && type.Arity == 0 && method.Name is "Any" or "Not");
+            }
+
+            return type.Name == "MockSetup" &&
+                   method.Name == "Push" &&
+                   type.ContainingNamespace is
+                   {
+                       Name: "Sdk",
+                       ContainingNamespace: { Name: "Moq", ContainingNamespace.IsGlobalNamespace: true }
+                   };
+        }
+
+        static bool ImplementsISetup(ITypeSymbol type)
+        {
+            if (type is not INamedTypeSymbol named)
+                return false;
+
+            if (named.Name == "ISetup" && IsMoqNamespace(named.ContainingNamespace))
+                return true;
+
+            var interfaces = named.AllInterfaces;
+            for (var i = 0; i < interfaces.Length; i++)
+            {
+                if (interfaces[i].Name == "ISetup" && IsMoqNamespace(interfaces[i].ContainingNamespace))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// Whether the expression is the <c>Object</c> of an <c>IMock&lt;T&gt;</c>, returning the mock expression.
         /// </summary>
         public static bool IsMockObject(ExpressionSyntax expression, SemanticModel semantic, CancellationToken cancellation, out ExpressionSyntax mock)

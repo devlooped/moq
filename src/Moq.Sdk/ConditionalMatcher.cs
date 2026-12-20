@@ -66,13 +66,13 @@ namespace Moq.Sdk
         /// <summary>
         /// Checks whether <paramref name="other"/> has the same condition and friendly name.
         /// </summary>
-        public bool Equals(ConditionalMatcher<T> other)
-            => ReferenceEquals(condition, other.condition) && name.Equals(other.name);
+        public bool Equals(ConditionalMatcher<T>? other)
+            => other != null && Equals(condition, other.condition) && name.Equals(other.name);
 
         /// <summary>
         /// Checks whether <paramref name="other"/> has the same condition and friendly name.
         /// </summary>
-        public override bool Equals(object other) => other is ConditionalMatcher<T> matcher && Equals(matcher);
+        public override bool Equals(object? other) => other is ConditionalMatcher<T> matcher && Equals(matcher);
 
         /// <inheritdoc />
         public override int GetHashCode() => HashCode.Combine(condition, name);

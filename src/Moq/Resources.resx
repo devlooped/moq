@@ -117,8 +117,17 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
+  <data name="IncompatibleMatcher" xml:space="preserve">
+    <value>The argument matcher of type '{0}' is not assignable to parameter type '{1}'.</value>
+  </data>
+  <data name="MatcherCountMismatch" xml:space="preserve">
+    <value>Expected {0} argument matchers for '{1}', but received {2}.</value>
+  </data>
   <data name="SetupNotFound" xml:space="preserve">
     <value>No mock member was invoked for the setup. Only virtual, abstract and interface members of mocks can be set up.</value>
+  </data>
+  <data name="SetupScopeBehaviorRequired" xml:space="preserve">
+    <value>The mock pipeline must start with SetupScopeBehavior to capture typed setups.</value>
   </data>
   <data name="TargetNotLooseOrStrict" xml:space="preserve">
     <value>The target does not have either {0} or {1} behaviors.</value>

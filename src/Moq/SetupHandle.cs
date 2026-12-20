@@ -48,15 +48,13 @@ namespace Moq
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         IMockSetup? setup;
 
-        public PropertySetupHandle(IMock<T> mock, string member, System.Action<T> getter, System.Action<T, TValue>? setter, bool indexer)
+        public PropertySetupHandle(IMock<T> mock, string member, System.Action<T> getter, System.Action<T, TValue>? setter, IArgumentMatcher[] matchers)
         {
             this.mock = mock;
             this.member = member;
             this.getter = getter;
             this.setter = setter;
-            // Indexer argument matchers are evaluated before the indexer is accessed, 
-            // so we need to replay them whenever we actually invoke the getter or setter.
-            matchers = indexer ? MockSetup.TakeMatchers() : System.Array.Empty<IArgumentMatcher>();
+            this.matchers = matchers;
         }
 
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
@@ -70,35 +68,22 @@ namespace Moq
             return this;
         }
 
-        public ISetup<TSetter> Set(TValue value)
+        public ISetup<TSetter> Set(Arg<TValue> value)
         {
             if (setter == null)
                 throw new System.NotSupportedException();
 
-            // The value matchers (if any) were pushed before our key matchers are replayed.
-            var values = MockSetup.TakeMatchers();
-            using (SetupFactory.Begin(CaptureMode.Member))
-            {
-                foreach (var matcher in matchers)
-                    MockSetup.Push(matcher);
-                foreach (var matcher in values)
-                    MockSetup.Push(matcher);
+            var setterMatchers = new IArgumentMatcher[matchers.Length + 1];
+            if (matchers.Length > 0)
+                System.Array.Copy(matchers, setterMatchers, matchers.Length);
+            setterMatchers[matchers.Length] = value.ToMatcher();
 
-                setter(mock.Object, value);
-                return new SetupHandle<TSetter>(SetupFactory.Current());
-            }
+            var rawValue = value.GetValue();
+            var captured = SetupFactory.CaptureSetup(mock, null, () => setter(mock.Object, rawValue), setterMatchers);
+            return new SetupHandle<TSetter>(captured);
         }
 
         IMockSetup SetupGetter()
-        {
-            using (SetupFactory.Begin(CaptureMode.Member))
-            {
-                foreach (var matcher in matchers)
-                    MockSetup.Push(matcher);
-
-                getter(mock.Object);
-                return SetupFactory.Current();
-            }
-        }
+            => SetupFactory.CaptureSetup(mock, default(TValue), () => getter(mock.Object), matchers);
     }
 }
