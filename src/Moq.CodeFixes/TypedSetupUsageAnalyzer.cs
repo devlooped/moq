@@ -9,12 +9,15 @@ namespace Moq.CodeFixes
     /// <summary>
     /// Reports misuse of explicit <c>Arg&lt;T&gt;</c> and <c>Predicate&lt;T&gt;</c> typed setup calls:
     /// direct queue-producing matchers (<c>MOQ004</c>), boxed <c>Arg&lt;T&gt;</c> descriptors (<c>MOQ005</c>),
-    /// and <see langword="null"/> literals bound to predicate slots (<c>MOQ006</c>).
+    /// null predicate arguments (<c>MOQ006</c>), discarded verifications (<c>MOQ007</c>)
+    /// and live property assignments (<c>MOQ008</c>).
     /// </summary>
     [DiagnosticAnalyzer(LanguageNames.CSharp)]
     public class TypedSetupUsageAnalyzer : DiagnosticAnalyzer
     {
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
+            MockDiagnostics.DiscardedVerification,
+            MockDiagnostics.LiveSetupAssignment,
             MockDiagnostics.QueueMatcherInTypedSetup,
             MockDiagnostics.BoxedArgDescriptor,
             MockDiagnostics.NullPredicateInTypedSetup);
@@ -30,15 +33,39 @@ namespace Moq.CodeFixes
 
                 start.RegisterOperationAction(AnalyzeInvocation, OperationKind.Invocation);
                 start.RegisterOperationAction(AnalyzePropertyReference, OperationKind.PropertyReference);
+                start.RegisterOperationAction(AnalyzeAssignment, OperationKind.SimpleAssignment);
                 start.RegisterOperationAction(AnalyzeConversion, OperationKind.Conversion);
             });
+        }
+
+        static void AnalyzeAssignment(OperationAnalysisContext context)
+        {
+            var assignment = (ISimpleAssignmentOperation)context.Operation;
+            if (assignment.Target is IPropertyReferenceOperation target &&
+                target.Type is INamedTypeSymbol { Name: "PropertyValue" } &&
+                MockSyntax.IsGeneratedSetup(target.Property) &&
+                UnwrapParens(assignment.Value) is IPropertyReferenceOperation source &&
+                MockSyntax.IsGeneratedSetup(source.Property) &&
+                SymbolEqualityComparer.Default.Equals(target.Type, source.Type))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(MockDiagnostics.LiveSetupAssignment,
+                    assignment.Syntax.GetLocation(), target.Property.Name));
+            }
         }
 
         static void AnalyzeInvocation(OperationAnalysisContext context)
         {
             var invocation = (IInvocationOperation)context.Operation;
             var method = invocation.TargetMethod;
-            if (!MockSyntax.IsTypedSetupCall(method))
+            var verification = MockSyntax.IsVerification(method.ReturnType);
+            if (verification && (invocation.Parent is IExpressionStatementOperation ||
+                invocation.Parent is ISimpleAssignmentOperation { Target: IDiscardOperation }))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(MockDiagnostics.DiscardedVerification,
+                    invocation.Syntax.GetLocation(), method.Name));
+            }
+
+            if (!verification && !MockSyntax.IsTypedSetupCall(method))
                 return;
 
             var isGenerated = MockSyntax.IsGeneratedSetup(method);
@@ -49,7 +76,12 @@ namespace Moq.CodeFixes
         {
             var propertyRef = (IPropertyReferenceOperation)context.Operation;
             var property = propertyRef.Property;
-            if (!property.IsIndexer || !MockSyntax.IsTypedSetupCall(property))
+            var verification = MockSyntax.IsVerification(property.Type);
+            if (verification && propertyRef.Parent is ISimpleAssignmentOperation { Target: IDiscardOperation })
+                context.ReportDiagnostic(Diagnostic.Create(MockDiagnostics.DiscardedVerification,
+                    propertyRef.Syntax.GetLocation(), property.Name));
+
+            if (!property.IsIndexer || (!verification && !MockSyntax.IsTypedSetupCall(property)))
                 return;
 
             AnalyzeArguments(context, property, propertyRef.Arguments, checkNullPredicate: false);

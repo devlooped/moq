@@ -229,8 +229,8 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Equal("Moq.ISetup<System.Action<string, int>>", TypeOf("Store"));
             Assert.Equal("Moq.ISetup<System.Func<string, int?>, int?>", TypeOf("Recall"));
             Assert.Equal("Moq.ISetup<Moq.MockSetupExtensions.Sample_ICalculator.TryAdd, bool>", TypeOf("TryAdd"));
-            Assert.Equal("Moq.IPropertySetup<System.Func<bool>, bool>", TypeOf("IsOn"));
-            Assert.Equal("Moq.IPropertySetup<System.Func<Sample.CalculatorMode>, System.Action<Sample.CalculatorMode>, Sample.CalculatorMode>", TypeOf("Mode"));
+            Assert.Equal("Moq.PropertyValue<System.Func<bool>, bool>", TypeOf("IsOn"));
+            Assert.Equal("Moq.PropertyValue<System.Func<Sample.CalculatorMode>, System.Action<Sample.CalculatorMode>, Sample.CalculatorMode>", TypeOf("Mode"));
             Assert.Equal("Moq.IPropertySetup<System.Func<string, int?>, System.Action<string, int?>, int?>", TypeOf("Item"));
         }
 
@@ -267,7 +267,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 """.Replace("\r\n", "\n"),
                 source);
 
-            Assert.Contains("static x => _ = x.Mode, static (x, value) => x.Mode = value);", source);
+            Assert.Contains("static x => _ = x.Mode, static (x, value) => x.Mode = value));", source);
             Assert.Contains("x => _ = x[__arg0], (x, value) => x[__arg0] = value, global::Moq.Sdk.SetupFactory.Matcher(name));", source);
             Assert.Contains("() => mock.Object.TryAdd(ref __arg0, ref __arg1, out __arg2), global::Moq.Sdk.SetupFactory.Matcher(x), global::Moq.Sdk.SetupFactory.Matcher(y), global::Moq.Sdk.SetupFactory.Out<int?>());", source);
             Assert.Contains("public delegate bool TryAdd(ref int x, ref int y, out int? z);", source);
@@ -763,7 +763,7 @@ namespace Moq.CodeAnalysis.UnitTests
                     "Moq.ISetup<Moq.MockSetupExtensions.IMath.Sum, int>",
                     "Moq.ISetup<Moq.MockSetupExtensions.IMath.Sum2, int>",
                 },
-                block.GetMembers().OfType<IMethodSymbol>().Select(x => x.ReturnType.ToDisplayString()).Distinct().OrderBy(x => x, StringComparer.Ordinal));
+                block.GetMembers().OfType<IMethodSymbol>().Where(x => x.MethodKind == MethodKind.Ordinary).Select(x => x.ReturnType.ToDisplayString()).Distinct().OrderBy(x => x, StringComparer.Ordinal));
             Assert.Empty(GeneratedDiagnostics(output));
         }
 
@@ -783,7 +783,7 @@ namespace Moq.CodeAnalysis.UnitTests
             var source = GetSource(result, "IC");
             Assert.Contains("((global::IA)mock.Object).Run())", source);
             Assert.Contains("((global::IB)mock.Object).Stop())", source);
-            Assert.Contains("static x => _ = x.Value, static (x, value) => x.Value = value);", source);
+            Assert.Contains("static x => _ = x.Value, static (x, value) => x.Value = value));", source);
         }
 
         [Fact]
@@ -987,7 +987,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 new[] { "Abstract()", "RaiseChanged()", "RaiseChanged(System.EventArgs)", "RaiseChanged(object?, System.EventArgs)", "Value", "Virtual()" },
                 Members(output, "Derived"));
             Assert.Equal(
-                "Moq.IPropertySetup<System.Func<int>, int>",
+                "Moq.PropertyValue<System.Func<int>, int>",
                 Assert.Single(Blocks(output, "Derived")).GetMembers("Value").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
             Assert.Empty(GeneratedDiagnostics(output));
         }
@@ -1279,15 +1279,20 @@ namespace Moq.CodeAnalysis.UnitTests
             .Single(tree => System.IO.Path.GetFileName(tree.FilePath) == $"MockSetupExtensions.{typeName}.g.cs")
             .ToString();
 
+        /// <summary>
+        /// Gets the extensions of the mocks of the type, without the ones that verify it.
+        /// </summary>
         static INamedTypeSymbol[] Blocks(Compilation output, string mockedType) =>
             output.GetTypeByMetadataName("Moq.MockSetupExtensions")?.GetTypeMembers()
                 .Where(block => block.IsExtension &&
-                    block.ExtensionParameter?.Type is INamedTypeSymbol { TypeArguments.Length: 1 } mock &&
+                    block.ExtensionParameter?.Type is INamedTypeSymbol { Name: "IMock", TypeArguments.Length: 1 } mock &&
                     mock.TypeArguments[0].ToDisplayString() == mockedType)
                 .ToArray() ?? [];
 
         static string[] Members(Compilation output, string mockedType) => Blocks(output, mockedType)
             .SelectMany(block => block.GetMembers())
+            // Every mock has it.
+            .Where(member => member.Name != "Verify")
             .Select(member => member switch
             {
                 IMethodSymbol { MethodKind: MethodKind.Ordinary } method => FormatSignature(method),

@@ -1,4 +1,4 @@
-﻿using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis;
 
 namespace Moq.CodeFixes
 {
@@ -30,6 +30,30 @@ namespace Moq.CodeFixes
             DiagnosticSeverity.Error,
             true,
             "Proxying ref structs and pointers generates unsafe code. EnableCompileTimeStunts and AllowUnsafeBlocks must both be true, or that code does not compile.");
+
+        public static DiagnosticDescriptor HiddenRecursiveMember { get; } = new DiagnosticDescriptor(
+            "MOQ009",
+            "A fluent operation hides a child member",
+            "'{0}' binds to a Moq operation. Call '{2}.{0}(...)' to select '{1}' explicitly",
+            "Usage",
+            DiagnosticSeverity.Warning,
+            true);
+
+        public static DiagnosticDescriptor LiveSetupAssignment { get; } = new DiagnosticDescriptor(
+            "MOQ008",
+            "Cannot assign a property setup to another setup",
+            "Assign a constant value to '{0}' or configure the getter with Get().Returns(...)",
+            "Usage",
+            DiagnosticSeverity.Error,
+            true);
+
+        public static DiagnosticDescriptor DiscardedVerification { get; } = new DiagnosticDescriptor(
+            "MOQ007",
+            "Verification requires an assertion",
+            "Finish the verification of '{0}' with Once(), Never(), Exactly(count) or AtLeastOnce()",
+            "Usage",
+            DiagnosticSeverity.Error,
+            true);
 
         public static DiagnosticDescriptor QueueMatcherInTypedSetup { get; } = new DiagnosticDescriptor(
             "MOQ004",

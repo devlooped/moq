@@ -28,13 +28,12 @@ var calc = new Mock<ICalculator>();       // or Mock.Get(Mock.Of<ICalculator>())
 calc.Add(2, 3).Returns(5);
 calc.Add(0, x => x > 0).Returns(42);
 calc.Add(Arg<int>.Any, Arg<int>.Any).Returns((x, y) => x + y);
-calc.Mode.Returns(CalculatorMode.Scientific);
+calc.Mode = CalculatorMode.Scientific;
 calc.TurnOn().Throws(new InvalidOperationException());
 calc.RaiseTurnedOn();
 
-// Any language version, and members that collide with the mock's own (i.e. Object, CallBase), 
-// or recursive setups: invoke the mocked object within a setup lambda.
-Setup(() => calc.Object.Memory.Recall()).Returns(42);
+// Navigate directly through an intermediate mock.
+calc.Memory.Recall().Returns(42);
 
 // ref/out parameters: typed setups receive them in the handler...
 Arg<int> x = Arg<int>.Any, y = Arg<int>.Any;
@@ -43,13 +42,32 @@ calc.TryAdd(ref x, ref y, out _).Returns((ref a, ref b, out sum) => { sum = a + 
 SetupRef<TryParse>(parser.Object.TryParse).Returns((string input, out DateTimeOffset date) => DateTimeOffset.TryParse(input, out date));
 
 // Verification
-Verify.Called(calc).Add(0, x => x > 0).Once();
-Verify.NotCalled(calc).TurnOn();
+calc.Verify.Add(0, x => x > 0).Once();
+calc.Verify.TurnOn().Never();
 Verify.Called(() => calc.Object.Add(2, 3), times: 1);
 
 // Additional interfaces
 var disposable = new Mock<ICalculator, IDisposable>().As<IDisposable>();
 ```
+
+For C# 14 and later, follow a member on the mock to configure the child it returns.
+A terminal setup such as `calc.Memory.Get().Returns(memory)` keeps the supplied value.
+Assigning a constant to a supported setup property configures its getter, even when
+the contract only exposes a getter. Use `.Get().Returns(value)` for other conversions.
+Use `.Set(value)` to configure a setter. Assigning through `.Object` invokes it.
+
+For a member hidden by a fluent operation, call it as a static extension on its
+declaring type. For example, `IChild.Once(parent.Child).Returns(1)` configures the
+method `Once()` on `IChild`, and `IChild.Once(parent.Verify.Child).Once()` verifies
+it. These static extensions are generated only for colliding members. A lambda, a
+collection expression or a value requiring another user-defined conversion can be
+passed to `Get().Returns(...)`. Use an explicitly typed constructor for a constant.
+Target-typed `new()` would construct the setup wrapper.
+
+Start verification at the root and finish with `.Once()`, `.Never()`, `.Exactly(n)` or
+`.AtLeastOnce()`. A path follows the children returned by recorded calls. A shared child
+counts once per step, and a missing path has zero calls. See [setup migration coverage](docs/setup-migration.md)
+for earlier language versions and scenarios that still use syntax setups.
 
 `Mock<T>` and `Mock.Of<T>` are compiled into your test project as source, so you can customize 
 how every mock is created with a partial class:

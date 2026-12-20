@@ -22,6 +22,14 @@ namespace Moq
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         Exception? exception;
 
+        internal bool IsChild { get; set; }
+
+        void EnsureReplaceable()
+        {
+            if (IsChild)
+                throw new InvalidOperationException("Cannot replace a recursive mock after navigating its setup.");
+        }
+
         public ReturnsBehavior(Func<IArgumentCollection, object?> valueGetter) => getter = valueGetter;
 
         public ReturnsBehavior(object? value)
@@ -42,6 +50,7 @@ namespace Moq
             get => value;
             set
             {
+                EnsureReplaceable();
                 this.value = value;
                 exception = null;
                 getter = _ => this.value;
@@ -55,6 +64,7 @@ namespace Moq
             set
             {
                 // Clear previous constant value or exception, if any.
+                EnsureReplaceable();
                 this.value = null;
                 exception = null;
                 getter = value;
@@ -67,6 +77,7 @@ namespace Moq
             get => exception;
             set
             {
+                EnsureReplaceable();
                 this.value = null;
                 exception = value;
             }

@@ -76,9 +76,13 @@ file) avoids binding method bodies and expressions that cannot reach a mock:
   shadowed names, and complex receivers fall back to `SemanticModel` and `AnalyzeDataFlow` (computed
   once per enclosing lambda).
 
-`MockSetupGenerator` (`src/Moq.CodeAnalysis`) uses the same per-compilation PE metadata scan and
-type-scope speculative binding per `CompilationUnitSyntax`, and renders extension members in parallel
-via `MockSetupRenderer.RenderBatch` with shared symbol-formatting caches and pooled `StringBuilder`s.
+`MockSetupGenerator` (`src/Moq.CodeAnalysis`) and `MockCandidatesProvider` (`src/Moq.CompiledProxy`)
+share `MockChainDiscovery` (`src/Moq.CodeAnalysis/MockChainDiscovery.cs`) to walk observed typed
+setup and verification chains from the input compilation without binding another generator's output.
+`MockSetupGenerator` renders extension members in parallel via `MockSetupRenderer.RenderBatch` with
+shared symbol-formatting caches and pooled `StringBuilder`s, and emits `MOQ012` when an observed
+chain member is ambiguous. `MockCandidatesProvider` registers child proxies only for setup
+navigation paths, never for verification-only paths.
 
 A member returning an array or a type parameter is not a candidate. Stunts fails the whole
 generation on a null candidate type; `Scenarios/RecursiveUnmockableReturns.cs` covers it.
@@ -159,12 +163,11 @@ without it because the mock generator needs the Stunts generator). Installing th
 can be mocked has no value, it creates a mock of that type and makes it the value the setup returns,
 so `Setup(() => mock.Object.Child.Value)` sets up `Value` on the mock that `Child` returns.
 
-Generated typed setups do not enter `SetupScope` (see "Typed setups and isolated capture" below),
-so `RecursiveMockBehavior` never runs for them: after `calc.Memory.Get();` alone,
-`calc.Object.Memory` is `null` on a loose mock. Compiled mocks depend on that: `repo.Find(1)` does
-not bind in the compilation the mock generator sees, because the setup extensions come from another
-generator, so the mock of the type `Find` returns is not generated, and creating it throws
-`NotSupportedException`.
+Typed setups use isolated capture. A terminal setup such as `calc.Memory.Get()` does not
+create a child. Navigating to `calc.Memory.Recall()` resolves the child for the getter setup.
+Both generators work from the input compilation, where generated extensions do not yet bind.
+Keep discovery bounded to observed paths. A verification-only path needs the typed members
+but never creates a child proxy.
 
 For `SetupScope` paths, whether a member gets a recursive mock and when depends on the `CaptureMode`
 of the `SetupFactory.Begin` scope it is invoked in:
@@ -220,20 +223,29 @@ from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)
   collide with `System.Runtime` in friend assemblies.
 - Lazy property and indexer accessors (`Item(...)` in C# 14, `this[...]` in newer C#) retain their
   key descriptors directly and `IPropertySetup.Set(Arg<TValue>)` appends the value matcher without
-  using the ambient matcher queue.
-- `SetupFactory.Capture` captures the proxy's `IMethodInvocation` through a synchronous
+  using the ambient matcher queue. Eligible recursive members return `IRecursiveSetup` /
+  `IRecursivePropertySetup` (combining the setup handle with `IMock<TResult>`), non-recursive
+  assignable properties return `PropertyValue` (implicit conversion from `TValue` configures a
+  constant getter via `SetupFactory.Assign`, while `new()` is blocked by `CS0619`), root `Verify`
+  exposes `Verification<T>` following recorded return identities in `MockRecordingBehavior`, and
+  colliding contract members are exposed as static extension members on their declaring type (`IChild.Once(parent.Child)`).
+- `SetupFactory.Identify` captures the proxy's `IMethodInvocation` through a synchronous
   `[ThreadStatic]` frame intercepted by `SetupScopeBehavior` (which must be first in the mock
   pipeline). It checks target identity against `runtime.Object`, consumes the frame once, returns
   the language default immediately (with language-default `out` slots), restores the previous frame
-  in `finally`, builds `new MockSetup(invocation, matchers)` locally, and either registers it via
-  `GetPipeline` (for ordinary mocks, including bare setups on strict mocks) or runs the shared
-  `Verify.VerifyCalled`/`Verify.VerifyNotCalled` check (for verifier clones, without registering a
-  verifier setup). `SetupScope`, `MockContext`, the matcher queue, `Freeze`, `DefaultValueProvider`,
-  callbacks, recording, `CallBase`, and `RecursiveMockBehavior` do not run on this path.
+  in `finally`, and builds `new MockSetup(invocation, matchers)` locally. `SetupFactory.CaptureSetup`
+  registers it via `GetPipeline` (for ordinary mocks, including bare setups on strict mocks) or runs
+  the shared `Verify.VerifyCalled`/`Verify.VerifyNotCalled` check (for verifier clones), while
+  `Verification` evaluates captured segments against recorded history without registering setups.
+  `SetupScope`, `MockContext`, the matcher queue, `Freeze`, `DefaultValueProvider`, callbacks,
+  recording, `CallBase`, and `RecursiveMockBehavior` do not run on this path.
 - `TypedSetupUsageAnalyzer` (`src/Moq.CodeFixes`) reports `MOQ004` (direct queue-producing matchers
-  in typed calls), `MOQ005` (boxed `Arg<T>` descriptors), and `MOQ006` (null literals bound to
-  `Predicate<T>` slots). `SimplifySetupAnalyzer` translates safe queue matchers and rebinds the
-  whole fluent chain (or skips the suggestion).
+  in typed calls), `MOQ005` (boxed `Arg<T>` descriptors), `MOQ006` (null literals bound to
+  `Predicate<T>` slots), `MOQ007` (discarded verification calls), and `MOQ008` (direct assignment of
+  a live property setup). `HiddenMemberAnalyzer` reports `MOQ009` when a fluent operation hides a
+  child member. `MockSetupGenerator` reports `MOQ012` for ambiguous chain members.
+  `SimplifySetupAnalyzer` translates safe queue matchers and rebinds the whole fluent chain
+  (including recursive chains) or skips the suggestion.
 
 ## Queue-based argument matchers (lambda setups)
 

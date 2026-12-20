@@ -7,6 +7,22 @@ namespace Moq.CodeFixes.UnitTests
 {
     public class HiddenMemberTests
     {
+        [Theory]
+        [InlineData("mock.Parser.Get();")]
+        [InlineData("mock.Parser.Once();")]
+        [InlineData("mock.Verify.Parser.Once();")]
+        public async Task ReportsFluentOperationHidingAChildMember(string code)
+        {
+            var source = Test("var parser = new Mock<IParser>(); " + code)
+                .Replace("public interface IParser", "public interface IParser : IOperations") +
+                "public interface IOperations { int Once(); int Get(); }";
+            var document = await CodeFixTester.CreateDocumentAsync(source);
+            Assert.Empty(await document.GetErrorsAsync());
+            var diagnostic = Assert.Single(await document.GetDiagnosticsAsync(new HiddenMemberAnalyzer()));
+            Assert.Equal(MockDiagnostics.HiddenRecursiveMember.Id, diagnostic.Id);
+            Assert.Contains("Call 'IOperations.", diagnostic.GetMessage());
+        }
+
         [Fact]
         public async Task ReportsMockMemberHidingMockedMember()
         {

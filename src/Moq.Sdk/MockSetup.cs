@@ -134,7 +134,8 @@ namespace Moq.Sdk
 
         /// <inheritdoc />
         public bool Equals(IMockSetup? other)
-            => other != null && Invocation.Equals(other.Invocation) && Matchers.SequenceEqual(other.Matchers);
+            => other != null && ReferenceEquals(Invocation.Target, other.Invocation.Target) &&
+                Invocation.MethodBase == other.Invocation.MethodBase && Matchers.SequenceEqual(other.Matchers);
 
         /// <inheritdoc />
         public bool Equals(MockSetup other)
@@ -148,7 +149,8 @@ namespace Moq.Sdk
         public override int GetHashCode()
         {
             var hash = new HashCode();
-            hash.Add(Invocation);
+            hash.Add(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Invocation.Target));
+            hash.Add(Invocation.MethodBase);
             foreach (var matcher in Matchers)
             {
                 hash.Add(matcher);

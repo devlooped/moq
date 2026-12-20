@@ -17,6 +17,10 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Dynamic", "Dynamic\Dynamic.
 EndProject
 Project("{778DAE3C-4631-46EA-AA77-85C1314464D9}") = "Dynamic.Basic", "Dynamic.Basic\Dynamic.Basic.vbproj", "{8CB8DB45-925F-4A9F-94A4-70F416E719B6}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Dynamic.Typed", "Dynamic.Typed\Dynamic.Typed.csproj", "{BD2C2C1F-9E20-4439-8005-0CC5D80372E4}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Compiled.Fixture", "Compiled.Fixture\Compiled.Fixture.csproj", "{7E62FC29-0FEC-440F-8800-4C05EDCA8E32}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -39,6 +43,14 @@ Global
 		{8CB8DB45-925F-4A9F-94A4-70F416E719B6}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{8CB8DB45-925F-4A9F-94A4-70F416E719B6}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{8CB8DB45-925F-4A9F-94A4-70F416E719B6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BD2C2C1F-9E20-4439-8005-0CC5D80372E4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BD2C2C1F-9E20-4439-8005-0CC5D80372E4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BD2C2C1F-9E20-4439-8005-0CC5D80372E4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BD2C2C1F-9E20-4439-8005-0CC5D80372E4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7E62FC29-0FEC-440F-8800-4C05EDCA8E32}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7E62FC29-0FEC-440F-8800-4C05EDCA8E32}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7E62FC29-0FEC-440F-8800-4C05EDCA8E32}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7E62FC29-0FEC-440F-8800-4C05EDCA8E32}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

@@ -37,7 +37,11 @@ namespace Moq.CodeAnalysis
         const string ClassName = "MockSetupExtensions";
         const string Factory = "global::Moq.Sdk.SetupFactory";
         const string Setup = "global::Moq.ISetup";
+        const string RecursiveSetup = "global::Moq.IRecursiveSetup";
         const string PropertySetup = "global::Moq.IPropertySetup";
+        const string RecursivePropertySetup = "global::Moq.IRecursivePropertySetup";
+        const string PropertyValue = "global::Moq.PropertyValue";
+        const string Verification = "global::Moq.Verification";
         const string ArgType = "global::Moq.Arg";
         const string PredicateType = "global::System.Predicate";
         const string PriorityAttribute = "global::System.Runtime.CompilerServices.OverloadResolutionPriority";
@@ -54,12 +58,24 @@ namespace Moq.CodeAnalysis
 
         static readonly SymbolDisplayFormat docFormat = SymbolDisplayFormat.CSharpShortErrorMessageFormat;
 
+        /// <summary>
+        /// Members of setups and verifications, instance or extension. A setup that is also a mock has
+        /// them too, so <c>mock.Child.Once()</c> is a call to them and never to a <c>Once</c> of the child.
+        /// </summary>
+        static readonly HashSet<string> fluentNames = new(StringComparer.Ordinal)
+        {
+            "Get", "Set", "Returns", "Callback", "Throws",
+            "Once", "Never", "AtLeastOnce", "Exactly", "Verifiable",
+        };
+
         [ThreadStatic]
         static BuilderPool? threadBuilders;
 
         sealed class BuilderPool
         {
-            public readonly StringBuilder Members = new(2048);
+            public readonly StringBuilder Setups = new(2048);
+            public readonly StringBuilder Verifications = new(2048);
+            public readonly StringBuilder Qualified = new(256);
             public readonly StringBuilder Delegates = new(256);
             public readonly StringBuilder Source = new(2048);
             public readonly StringBuilder Scratch = new(256);
@@ -68,7 +84,9 @@ namespace Moq.CodeAnalysis
         static BuilderPool AcquireBuilders()
         {
             var pool = threadBuilders ??= new BuilderPool();
-            ResetBuilder(pool.Members, 2048);
+            ResetBuilder(pool.Setups, 2048);
+            ResetBuilder(pool.Verifications, 2048);
+            ResetBuilder(pool.Qualified, 256);
             ResetBuilder(pool.Delegates, 256);
             ResetBuilder(pool.Source, 2048);
             ResetBuilder(pool.Scratch, 256);
@@ -114,6 +132,21 @@ namespace Moq.CodeAnalysis
 
             public ConcurrentDictionary<IAssemblySymbol, string> AssemblyNames { get; } = new(SymbolEqualityComparer.Default);
 
+            public ConcurrentDictionary<ITypeSymbol, bool> RecursiveTypes { get; } = new(SymbolEqualityComparer.Default);
+
+            /// <summary>
+            /// Whether the setup of a member that returns <paramref name="type"/> is also a mock of it.
+            /// </summary>
+            public bool IsRecursive(ITypeSymbol type)
+                => type is INamedTypeSymbol && RecursiveTypes.GetOrAdd(type, t => RecursiveResult.IsRecursive(t, Compilation));
+
+            /// <summary>
+            /// Formats the type a member returns as the result of its setup. A setup that is also a mock needs a
+            /// type that isn't nullable, so it loses that annotation, which the delegate of the setup keeps.
+            /// </summary>
+            public string FormatResult(ITypeSymbol type)
+                => FormatType(IsRecursive(type) ? type.WithNullableAnnotation(NullableAnnotation.NotAnnotated) : type);
+
             public bool IsDelegateInterface(INamedTypeSymbol iface) => delegateInterfaces.Contains(iface);
 
             public string FormatType(ITypeSymbol type)
@@ -153,7 +186,7 @@ namespace Moq.CodeAnalysis
 
             if (compilation.GetTypeByMetadataName("Moq.IMock`1") is not { } mockType ||
                 compilation.GetTypeByMetadataName("Moq.Sdk.SetupFactory") is null ||
-                compilation.GetTypeByMetadataName("Moq.Arg`1") is null)
+                compilation.GetTypeByMetadataName("Moq.Verification`1") is null)
                 return MockSetupBatch.Empty;
 
             var ctx = new RenderContext(compilation, mockType, languageVersion > MockSetupGenerator.ExtensionMembersVersion);
@@ -323,6 +356,24 @@ namespace Moq.CodeAnalysis
             public AttributeData? Obsolete { get; }
         }
 
+        /// <summary>
+        /// The members of a declaring type to render as qualified members.
+        /// </summary>
+        sealed class MemberGroup
+        {
+            public MemberGroup(string receiverType, string className)
+            {
+                ReceiverType = receiverType;
+                ClassName = className;
+            }
+
+            public string ReceiverType { get; }
+            public string ClassName { get; }
+            public List<MethodPlan> Methods { get; } = new(1);
+            public List<PropertyPlan> Properties { get; } = new(1);
+            public List<IndexerPlan> Indexers { get; } = new(0);
+        }
+
         readonly struct RenderItem
         {
             public RenderItem(RenderItemKind kind, int index)
@@ -345,15 +396,23 @@ namespace Moq.CodeAnalysis
             readonly HashSet<string> reserved;
             readonly bool indexers;
             readonly CancellationToken cancellation;
-            readonly HashSet<string> signatures;
             readonly Dictionary<string, MemberKind> names;
             readonly HashSet<string> delegateNames;
-            readonly StringBuilder members;
+            readonly Dictionary<IMethodSymbol, string> setupArguments;
+            readonly StringBuilder setups;
+            readonly StringBuilder verifications;
+            readonly StringBuilder qualifiedMembers;
             readonly StringBuilder delegates;
             readonly StringBuilder source;
             readonly StringBuilder scratch;
             string self;
             bool needsPriority;
+
+            // What is being rendered and where. Qualified members are static and take the mock as a parameter.
+            StringBuilder members;
+            HashSet<string> signatures;
+            bool verify;
+            bool qualified;
 
             public TypeRenderer(RenderContext ctx, INamedTypeSymbol type, string safeName, CancellationToken cancellation)
             {
@@ -369,12 +428,17 @@ namespace Moq.CodeAnalysis
                 names = new Dictionary<string, MemberKind>(StringComparer.Ordinal);
                 delegateNames = new HashSet<string>(StringComparer.Ordinal);
                 var pool = AcquireBuilders();
-                members = pool.Members;
+                setupArguments = new Dictionary<IMethodSymbol, string>(SymbolEqualityComparer.Default);
+                members = setups = pool.Setups;
+                verifications = pool.Verifications;
+                qualifiedMembers = pool.Qualified;
                 delegates = pool.Delegates;
                 source = pool.Source;
                 scratch = pool.Scratch;
                 self = "mock";
                 needsPriority = false;
+                verify = false;
+                qualified = false;
             }
 
             public string? Render(out bool usesPriority)
@@ -417,6 +481,8 @@ namespace Moq.CodeAnalysis
                 var indexersList = new List<IndexerPlan>();
                 var items = new List<RenderItem>(candidates.Count);
                 List<(IEventSymbol Event, AttributeData? Obsolete)>? events = null;
+                // Members that an extension can't reach, always or on a mock that is also a setup, by declaring type.
+                SortedDictionary<string, MemberGroup>? unreachable = null;
 
                 for (var i = 0; i < candidates.Count; i++)
                 {
@@ -436,27 +502,40 @@ namespace Moq.CodeAnalysis
 
                     switch (member)
                     {
-                        case IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.DelegateInvoke } method:
-                            if (TryAcceptMethod(method, cast, obsolete, out var methodPlan))
+                        case IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.DelegateInvoke } method when IsSupportedMethod(method):
+                            var methodPlan = new MethodPlan(method, cast, obsolete, HasParamsArray(method.Parameters));
+                            var methodReserved = TryReserve(methodPlan);
+                            if (methodReserved)
                             {
                                 items.Add(new RenderItem(RenderItemKind.Method, methods.Count));
                                 methods.Add(methodPlan);
                             }
 
+                            if (!methodReserved || fluentNames.Contains(method.Name))
+                                GetGroup(ref unreachable, method).Methods.Add(methodPlan);
                             break;
-                        case IPropertySymbol { IsIndexer: false } property:
-                            if (TryAcceptProperty(property, cast, obsolete, out var propertyPlan))
+                        case IPropertySymbol { IsIndexer: false } property when IsSupportedProperty(property, ref obsolete):
+                            var propertyPlan = new PropertyPlan(property, cast, obsolete);
+                            var propertyReserved = TryReserve(propertyPlan);
+                            if (propertyReserved)
                             {
                                 items.Add(new RenderItem(RenderItemKind.Property, properties.Count));
                                 properties.Add(propertyPlan);
                             }
 
+                            if (!propertyReserved || fluentNames.Contains(property.Name))
+                                GetGroup(ref unreachable, property).Properties.Add(propertyPlan);
                             break;
-                        case IPropertySymbol { IsIndexer: true } property:
-                            if (TryAcceptIndexer(property, cast, obsolete, out var indexerPlan))
+                        case IPropertySymbol { IsIndexer: true } property when IsSupportedProperty(property, ref obsolete):
+                            var indexerPlan = new IndexerPlan(property, cast, obsolete, HasParamsArray(property.Parameters));
+                            if (TryReserve(indexerPlan))
                             {
                                 items.Add(new RenderItem(RenderItemKind.Indexer, indexersList.Count));
                                 indexersList.Add(indexerPlan);
+                            }
+                            else
+                            {
+                                GetGroup(ref unreachable, property).Indexers.Add(indexerPlan);
                             }
 
                             break;
@@ -464,24 +543,37 @@ namespace Moq.CodeAnalysis
                 }
 
                 // Pass 2: emit main methods, whole-array params overloads, predicate forwarders,
-                // properties and indexers.
-                for (var i = 0; i < items.Count; i++)
+                // properties and indexers, for setups and then for verifications.
+                var reservedSignatures = signatures;
+                for (var pass = 0; pass < 2; pass++)
                 {
-                    cancellation.ThrowIfCancellationRequested();
-                    var item = items[i];
-                    switch (item.Kind)
+                    verify = pass == 1;
+                    members = verify ? verifications : setups;
+                    signatures = new HashSet<string>(reservedSignatures, StringComparer.Ordinal);
+                    for (var i = 0; i < items.Count; i++)
                     {
-                        case RenderItemKind.Method:
-                            RenderMethod(methods[item.Index], methods, indexersList);
-                            break;
-                        case RenderItemKind.Property:
-                            RenderProperty(properties[item.Index]);
-                            break;
-                        case RenderItemKind.Indexer:
-                            RenderIndexer(indexersList[item.Index]);
-                            break;
+                        cancellation.ThrowIfCancellationRequested();
+                        var item = items[i];
+                        switch (item.Kind)
+                        {
+                            case RenderItemKind.Method:
+                                RenderMethod(methods[item.Index], methods, indexersList);
+                                break;
+                            case RenderItemKind.Property:
+                                RenderProperty(properties[item.Index]);
+                                break;
+                            case RenderItemKind.Indexer:
+                                RenderIndexer(indexersList[item.Index]);
+                                break;
+                        }
                     }
                 }
+
+                if (unreachable != null)
+                    RenderQualified(unreachable);
+
+                verify = false;
+                members = setups;
 
                 // Events are rendered last since their raise methods are skipped if they collide with other members.
                 if (events != null)
@@ -490,14 +582,17 @@ namespace Moq.CodeAnalysis
                         RenderRaise(events[i].Event, events[i].Obsolete);
                 }
 
-                if (members.Length == 0)
+                if (setups.Length == 0 && qualifiedMembers.Length == 0)
                 {
                     usesPriority = false;
                     return null;
                 }
 
-                while (members.Length > 0 && members[members.Length - 1] == '\n')
-                    members.Length--;
+                members.Append("            /// <summary>\n")
+                    .Append("            /// Verifies the calls made to the mock and to the mocks its members returned.\n")
+                    .Append("            /// </summary>\n")
+                    .Append("            public ").Append(Verification).Append('<').Append(typeName).Append("> Verify\n")
+                    .Append("                => ").Append(Factory).Append(".Verify<").Append(typeName).Append(">(").Append(self).Append(");\n\n");
 
                 source
                     .Append("// <auto-generated/>\n")
@@ -507,11 +602,14 @@ namespace Moq.CodeAnalysis
                     .Append("namespace Moq\n")
                     .Append("{\n")
                     .Append("    static partial class ").Append(ClassName).Append('\n')
-                    .Append("    {\n")
-                    .Append("        extension(global::Moq.IMock<").Append(typeName).Append("> ").Append(self).Append(")\n")
-                    .Append("        {\n")
-                    .Append(members).Append('\n')
-                    .Append("        }\n");
+                    .Append("    {\n");
+
+                AppendExtension("global::Moq.IMock", setups);
+                if (verifications.Length > 0)
+                {
+                    source.Append('\n');
+                    AppendExtension(Verification, verifications);
+                }
 
                 if (delegates.Length > 0)
                 {
@@ -529,20 +627,89 @@ namespace Moq.CodeAnalysis
                         .Append("        }\n");
                 }
 
+                source.Append("    }\n");
+
+                if (qualifiedMembers.Length > 0)
+                {
+                    source.Append('\n')
+                        .Append(qualifiedMembers);
+                }
+
                 usesPriority = needsPriority;
                 return source
-                    .Append("    }\n")
                     .Append("}\n")
                     .ToString();
             }
 
-            bool TryAcceptMethod(IMethodSymbol method, string? cast, AttributeData? obsolete, out MethodPlan plan)
+            void AppendExtension(string receiver, StringBuilder block)
             {
-                plan = default;
+                TrimBlankLines(block);
+                source
+                    .Append("        extension(").Append(receiver).Append('<').Append(typeName).Append("> ").Append(self).Append(")\n")
+                    .Append("        {\n")
+                    .Append(block).Append('\n')
+                    .Append("        }\n");
+            }
 
-                if (reserved.Contains(method.Name) ||
-                    (names.TryGetValue(method.Name, out var kind) && kind != MemberKind.Method) ||
-                    method.ReturnsByRef || method.ReturnsByRefReadonly)
+            static void TrimBlankLines(StringBuilder sb)
+            {
+                while (sb.Length > 0 && sb[sb.Length - 1] == '\n')
+                    sb.Length--;
+            }
+
+            MemberGroup GetGroup(ref SortedDictionary<string, MemberGroup>? groups, ISymbol member)
+            {
+                var receiverType = ctx.FormatType(member.ContainingType);
+                if (!(groups ??= new SortedDictionary<string, MemberGroup>(StringComparer.Ordinal)).TryGetValue(receiverType, out var group))
+                {
+                    var key = member.ContainingType.ToDisplayString(keyFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
+                    var className = ClassName + "_" + GetSafeName(key).Replace('.', '_').Replace('-', '_');
+                    groups.Add(receiverType, group = new MemberGroup(receiverType, className));
+                }
+
+                return group;
+            }
+
+            void RenderQualified(SortedDictionary<string, MemberGroup> groups)
+            {
+                qualified = true;
+                members = qualifiedMembers;
+                foreach (var pair in groups)
+                {
+                    var group = pair.Value;
+                    if (members.Length > 0)
+                        members.Append('\n');
+                    members.Append("    [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]\n")
+                        .Append("    static partial class ").Append(group.ClassName).Append('\n')
+                        .Append("    {\n")
+                        .Append("        extension(").Append(group.ReceiverType).Append(")\n")
+                        .Append("        {\n");
+
+                    for (var pass = 0; pass < 2; pass++)
+                    {
+                        verify = pass == 1;
+                        signatures = new HashSet<string>(StringComparer.Ordinal);
+                        for (var i = 0; i < group.Methods.Count; i++)
+                            signatures.Add(BuildEmittedSignatureKey(group.Methods[i].Method));
+                        for (var i = 0; i < group.Methods.Count; i++)
+                            RenderMethod(group.Methods[i], group.Methods, group.Indexers);
+                        for (var i = 0; i < group.Properties.Count; i++)
+                            RenderProperty(group.Properties[i]);
+                        for (var i = 0; i < group.Indexers.Count; i++)
+                            RenderIndexer(group.Indexers[i]);
+                    }
+
+                    TrimBlankLines(members);
+                    members.Append("\n        }\n")
+                        .Append("    }\n");
+                }
+
+                qualified = false;
+            }
+
+            static bool IsSupportedMethod(IMethodSymbol method)
+            {
+                if (method.ReturnsByRef || method.ReturnsByRefReadonly || !IsSupported(method.ReturnType))
                     return false;
 
                 var typeParams = method.TypeParameters;
@@ -552,76 +719,86 @@ namespace Moq.CodeAnalysis
                         return false;
                 }
 
-                if (!IsSupported(method.ReturnType))
+                return AreSupported(method.Parameters);
+            }
+
+            bool IsSupportedProperty(IPropertySymbol property, ref AttributeData? obsolete)
+            {
+                if (!CanGet(property, out var getterObsolete) || property.ReturnsByRef || property.ReturnsByRefReadonly ||
+                    property.Parameters.Length >= MaxDelegateParameters || !IsSupported(property.Type) || !AreSupported(property.Parameters))
                     return false;
 
-                var parameters = method.Parameters;
+                obsolete ??= getterObsolete ?? (CanSet(property, out var setterObsolete) ? setterObsolete : null);
+                return true;
+            }
+
+            static bool AreSupported(ImmutableArray<IParameterSymbol> parameters)
+            {
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (!IsSupported(parameters[i].Type))
                         return false;
                 }
 
-                var hasParamsArray = parameters.Length > 0 && IsParamsArray(parameters[parameters.Length - 1], out _);
-                var sigKey = BuildEmittedSignatureKey(method.Name, typeParams.Length, parameters, expandParams: hasParamsArray, predSlot0: -1, predSlot1: -1);
-                if (!signatures.Add(sigKey))
+                return true;
+            }
+
+            bool TryReserve(MethodPlan plan)
+            {
+                var method = plan.Method;
+                if (reserved.Contains(method.Name) ||
+                    (names.TryGetValue(method.Name, out var kind) && kind != MemberKind.Method) ||
+                    !signatures.Add(BuildEmittedSignatureKey(method)))
                     return false;
 
                 names[method.Name] = MemberKind.Method;
-                plan = new MethodPlan(method, cast, obsolete, hasParamsArray);
                 return true;
             }
 
-            bool TryAcceptProperty(IPropertySymbol property, string? cast, AttributeData? obsolete, out PropertyPlan plan)
+            bool TryReserve(PropertyPlan plan)
             {
-                plan = default;
-
-                if (!CanGet(property, out var getterObsolete) || property.ReturnsByRef || property.ReturnsByRefReadonly ||
-                    !IsSupported(property.Type) || reserved.Contains(property.Name) || names.ContainsKey(property.Name))
+                var name = plan.Property.Name;
+                if (reserved.Contains(name) || names.ContainsKey(name))
                     return false;
 
-                var canSet = CanSet(property, out var setterObsolete);
-                names[property.Name] = MemberKind.Property;
-                plan = new PropertyPlan(property, cast, obsolete ?? getterObsolete ?? (canSet ? setterObsolete : null));
+                names[name] = MemberKind.Property;
                 return true;
             }
 
-            bool TryAcceptIndexer(IPropertySymbol property, string? cast, AttributeData? obsolete, out IndexerPlan plan)
+            bool TryReserve(IndexerPlan plan)
             {
-                plan = default;
-
-                var name = property.MetadataName;
-                var parameters = property.Parameters;
-                if (!CanGet(property, out var getterObsolete) || property.ReturnsByRef || property.ReturnsByRefReadonly ||
-                    parameters.Length >= MaxDelegateParameters || !IsSupported(property.Type))
-                    return false;
-
-                for (var i = 0; i < parameters.Length; i++)
-                {
-                    if (!IsSupported(parameters[i].Type))
-                        return false;
-                }
-
-                var hasParamsArray = parameters.Length > 0 && IsParamsArray(parameters[parameters.Length - 1], out _);
+                var parameters = plan.Property.Parameters;
                 if (indexers)
-                {
-                    if (!signatures.Add(BuildEmittedIndexerSignatureKey("this[]", parameters, expandParams: hasParamsArray)))
-                        return false;
-                }
-                else if (reserved.Contains(name) ||
-                    (names.TryGetValue(name, out var kind) && kind != MemberKind.Method) ||
-                    !signatures.Add(BuildEmittedSignatureKey(name, 0, parameters, expandParams: hasParamsArray, predSlot0: -1, predSlot1: -1)))
-                {
-                    return false;
-                }
-                else
-                {
-                    names[name] = MemberKind.Method;
-                }
+                    return signatures.Add(BuildEmittedIndexerSignatureKey("this[]", parameters, expandParams: plan.HasParamsArray));
 
-                var canSet = CanSet(property, out var setterObsolete);
-                plan = new IndexerPlan(property, cast, obsolete ?? getterObsolete ?? (canSet ? setterObsolete : null), hasParamsArray);
+                var name = plan.Property.MetadataName;
+                if (reserved.Contains(name) ||
+                    (names.TryGetValue(name, out var kind) && kind != MemberKind.Method) ||
+                    !signatures.Add(BuildEmittedSignatureKey(name, 0, parameters, expandParams: plan.HasParamsArray, predSlot0: -1, predSlot1: -1)))
+                    return false;
+
+                names[name] = MemberKind.Method;
                 return true;
+            }
+
+            string BuildEmittedSignatureKey(IMethodSymbol method)
+                => BuildEmittedSignatureKey(method.Name, method.TypeParameters.Length, method.Parameters, expandParams: HasParamsArray(method.Parameters), predSlot0: -1, predSlot1: -1);
+
+            /// <summary>
+            /// Whether indexers are rendered as such, instead of as a method.
+            /// </summary>
+            bool RendersIndexers => indexers && !qualified;
+
+            void AppendModifiers() => members.Append(qualified ? "            public static " : "            public ");
+
+            void AppendReceiverParameter(bool hasParameters)
+            {
+                if (!qualified)
+                    return;
+
+                members.Append(verify ? Verification : "global::Moq.IMock").Append('<').Append(typeName).Append("> ").Append(self);
+                if (hasParameters)
+                    members.Append(", ");
             }
 
             void RenderMethod(MethodPlan plan, List<MethodPlan> allMethods, List<IndexerPlan> allIndexers)
@@ -632,9 +809,7 @@ namespace Moq.CodeAnalysis
                 var name = Escape(method.Name);
                 var typeParameters = typeParams.Length == 0 ? "" : FormatTypeParameters(typeParams);
                 var constraints = typeParams.Length == 0 ? "" : RenderConstraints(typeParams);
-                var setup = SetupType(method, typeParameters, constraints);
-                var typeArgumentsStart = Setup.Length + 1;
-                var typeArgumentsLength = setup.Length - typeArgumentsStart;
+                var setup = GetReturnType(method, typeParameters, constraints, out var capture);
 
                 // 1. Main method taking Arg<T> inputs (and params Arg<E>[] when applicable).
                 EmitCapturedMethod(
@@ -645,8 +820,7 @@ namespace Moq.CodeAnalysis
                     typeParameters,
                     constraints,
                     setup,
-                    typeArgumentsStart,
-                    typeArgumentsLength,
+                    capture,
                     expandParams: plan.HasParamsArray,
                     requireAllParameters: false);
 
@@ -664,8 +838,7 @@ namespace Moq.CodeAnalysis
                             typeParameters,
                             constraints,
                             setup,
-                            typeArgumentsStart,
-                            typeArgumentsLength,
+                            capture,
                             expandParams: false,
                             requireAllParameters: true);
                     }
@@ -737,14 +910,15 @@ namespace Moq.CodeAnalysis
                 string typeParameters,
                 string constraints,
                 string setup,
-                int typeArgumentsStart,
-                int typeArgumentsLength,
+                string capture,
                 bool expandParams,
                 bool requireAllParameters)
             {
                 var parameters = method.Parameters;
                 AppendMethodDocs(method, obsolete);
-                members.Append("            public ").Append(setup).Append(' ').Append(name).Append(typeParameters).Append('(');
+                AppendModifiers();
+                members.Append(setup).Append(' ').Append(name).Append(typeParameters).Append('(');
+                AppendReceiverParameter(hasParameters: parameters.Length > 0);
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (i > 0)
@@ -757,9 +931,8 @@ namespace Moq.CodeAnalysis
 
                 if (parameters.Length == 0)
                 {
-                    members.Append("                => ").Append(Factory).Append(".Capture<")
-                        .Append(setup, typeArgumentsStart, typeArgumentsLength).Append('(').Append(self).Append(", () => ");
-                    AppendTarget(members, self, cast);
+                    members.Append("                => ").Append(capture).Append(verify ? "static " : "");
+                    AppendInvocationTarget("x", cast);
                     members.Append('.').Append(name).Append(typeParameters).Append("());\n\n");
                     return;
                 }
@@ -784,9 +957,8 @@ namespace Moq.CodeAnalysis
                     AppendLocalValueExtraction(members, "                ", p, escaped, locals[i], isParamsSlot);
                 }
 
-                members.Append("                return ").Append(Factory).Append(".Capture<")
-                    .Append(setup, typeArgumentsStart, typeArgumentsLength).Append('(').Append(self).Append(", () => ");
-                AppendTarget(members, self, cast);
+                members.Append("                return ").Append(capture);
+                AppendInvocationTarget(Escape(Unique("x", used)), cast);
                 members.Append('.').Append(name).Append(typeParameters).Append('(');
                 for (var i = 0; i < parameters.Length; i++)
                 {
@@ -807,6 +979,42 @@ namespace Moq.CodeAnalysis
                     .Append("            }\n\n");
             }
 
+            /// <summary>
+            /// Gets the type of the setup or verification of a method, and the start of the call that creates it.
+            /// </summary>
+            string GetReturnType(IMethodSymbol method, string typeParameters, string constraints, out string capture)
+            {
+                if (verify)
+                {
+                    var result = method.ReturnsVoid ? null : ctx.FormatResult(method.ReturnType);
+                    capture = Factory + ".Verify<" + typeName + (result == null ? "" : ", " + result) + ">(" + self + ", \"" + method.Name + "\", ";
+                    return result == null ? Verification : Verification + "<" + result + ">";
+                }
+
+                var recursive = !method.ReturnsVoid && ctx.IsRecursive(method.ReturnType);
+                var arguments = "<" + SetupArguments(method, typeParameters, constraints) + ">";
+                capture = Factory + (recursive ? ".RecursiveCapture" : ".Capture") + arguments + "(" + self + ", ";
+                return (recursive ? RecursiveSetup : Setup) + arguments;
+            }
+
+            /// <summary>
+            /// Appends the start of the lambda that invokes a method. A verification invokes it
+            /// on each of the mocks its path reached, so it takes the target.
+            /// </summary>
+            void AppendInvocationTarget(string x, string? cast)
+            {
+                if (verify)
+                {
+                    members.Append(x).Append(" => ");
+                    AppendCast(members, x, cast);
+                }
+                else
+                {
+                    members.Append("() => ");
+                    AppendTarget(members, self, cast);
+                }
+            }
+
             void EmitPredicateForwarder(
                 IMethodSymbol method,
                 AttributeData? obsolete,
@@ -825,7 +1033,9 @@ namespace Moq.CodeAnalysis
 
                 AppendMethodDocs(method, obsolete);
                 members.Append("            [").Append(PriorityAttribute).Append('(').Append(priority.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
-                members.Append("            public ").Append(setup).Append(' ').Append(name).Append(typeParameters).Append('(');
+                AppendModifiers();
+                members.Append(setup).Append(' ').Append(name).Append(typeParameters).Append('(');
+                AppendReceiverParameter(hasParameters: true);
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (i > 0)
@@ -845,7 +1055,11 @@ namespace Moq.CodeAnalysis
                 }
 
                 members.Append(')').Append(constraints).Append('\n');
-                members.Append("                => ").Append(self).Append('.').Append(name).Append(typeParameters).Append('(');
+                members.Append("                => ");
+                if (qualified)
+                    members.Append(name).Append(typeParameters).Append('(').Append(self).Append(", ");
+                else
+                    members.Append(self).Append('.').Append(name).Append(typeParameters).Append('(');
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (i > 0)
@@ -961,7 +1175,7 @@ namespace Moq.CodeAnalysis
                 }
 
                 // In C# 14 (non-indexer mode), indexers emit as methods named after their MetadataName (typically "Item").
-                if (!indexers && method.TypeParameters.Length == 0)
+                if (!RendersIndexers && method.TypeParameters.Length == 0)
                 {
                     for (var i = 0; i < allIndexers.Count; i++)
                     {
@@ -1063,35 +1277,74 @@ namespace Moq.CodeAnalysis
                 var property = plan.Property;
                 var value = ctx.FormatType(property.Type);
                 var escapedName = Escape(property.Name);
-                var canSet = CanSet(property, out _);
+                var getter = "global::System.Func<" + value + ">";
+                var setter = CanSet(property, out _) ? "global::System.Action<" + value + ">" : null;
+                var assignable = IsAssignable(property);
 
-                AppendDocs(property, "Sets up the <c>", "</c> property.", plan.Obsolete);
-                if (canSet)
+                AppendDocs(property, verify ? "Verifies calls to the <c>" : "Sets up the <c>", "</c> property.", plan.Obsolete);
+                AppendModifiers();
+                members.Append(GetPropertyType(property, getter, setter, assignable, out var open))
+                    .Append(' ').Append(escapedName);
+                if (qualified)
                 {
-                    members.Append("            public ").Append(PropertySetup)
-                        .Append("<global::System.Func<").Append(value).Append(">, global::System.Action<").Append(value).Append(">, ").Append(value).Append("> ")
-                        .Append(escapedName).Append('\n')
-                        .Append("                => ").Append(Factory).Append(".Property<").Append(typeName)
-                        .Append(", global::System.Func<").Append(value).Append(">, global::System.Action<").Append(value).Append(">, ").Append(value).Append(">(")
-                        .Append(self).Append(", \"").Append(property.Name).Append("\", static x => _ = ");
-                    AppendCast(members, "x", plan.Cast);
-                    members.Append('.').Append(escapedName).Append(", static (x, value) => ");
-                    AppendCast(members, "x", plan.Cast);
-                    members.Append('.').Append(escapedName).Append(" = value);\n");
+                    members.Append('(');
+                    AppendReceiverParameter(hasParameters: false);
+                    members.Append(')');
                 }
-                else
+
+                members.Append('\n')
+                    .Append(assignable ? "            {\n                get => " : "                => ")
+                    .Append(open).Append("static x => _ = ");
+                AppendCast(members, "x", plan.Cast);
+                members.Append('.').Append(escapedName);
+                if (setter != null)
                 {
-                    members.Append("            public ").Append(PropertySetup)
-                        .Append("<global::System.Func<").Append(value).Append(">, ").Append(value).Append("> ")
-                        .Append(escapedName).Append('\n')
-                        .Append("                => ").Append(Factory).Append(".Property<").Append(typeName)
-                        .Append(", global::System.Func<").Append(value).Append(">, ").Append(value).Append(">(")
-                        .Append(self).Append(", \"").Append(property.Name).Append("\", static x => _ = ");
+                    members.Append(", static (x, value) => ");
                     AppendCast(members, "x", plan.Cast);
-                    members.Append('.').Append(escapedName).Append(");\n");
+                    members.Append('.').Append(escapedName).Append(" = value");
+                }
+
+                members.Append(assignable ? "));\n" : ");\n");
+                if (assignable)
+                {
+                    members.Append("                set => ");
+                    AppendAssign(getter, value);
+                    members.Append('.').Append(escapedName).Append(", value.Value);\n")
+                        .Append("            }\n");
                 }
 
                 members.Append('\n');
+            }
+
+            /// <summary>
+            /// Whether the setup of the property can be assigned the value its getter returns. A property that
+            /// returns a mock is navigated into instead, and an interface has no conversion to the wrapper.
+            /// </summary>
+            bool IsAssignable(IPropertySymbol property)
+                => !verify && !qualified && property.Type.TypeKind != TypeKind.Interface && !ctx.IsRecursive(property.Type);
+
+            void AppendAssign(string getter, string value)
+                => members.Append(Factory).Append(".Assign<").Append(getter).Append(", ").Append(value).Append(">(").Append(self);
+
+            /// <summary>
+            /// Gets the type of the setup or verification of a property or indexer, and the start of the call that creates it.
+            /// </summary>
+            string GetPropertyType(IPropertySymbol property, string getter, string? setter, bool assignable, out string open)
+            {
+                var value = ctx.FormatResult(property.Type);
+                var target = ">(" + self + ", \"" + property.MetadataName + "\", ";
+                if (verify)
+                {
+                    open = Factory + ".VerifyProperty<" + typeName + ", " + value + target;
+                    return (setter == null ? "global::Moq.VerificationProperty<" : "global::Moq.WritableVerificationProperty<") + value + ">";
+                }
+
+                var recursive = ctx.IsRecursive(property.Type);
+                var arguments = getter + ", " + (setter == null ? "" : setter + ", ") + value;
+                var type = (assignable ? PropertyValue : recursive ? RecursivePropertySetup : PropertySetup) + "<" + arguments + ">";
+                open = (assignable ? "new " + type + "(" : "") + Factory +
+                    (recursive ? ".Recursive" : ".") + (property.IsIndexer ? "Indexer<" : "Property<") + typeName + ", " + arguments + target;
+                return type;
             }
 
             void RenderIndexer(IndexerPlan plan)
@@ -1100,7 +1353,6 @@ namespace Moq.CodeAnalysis
                 var parameters = property.Parameters;
                 var name = property.MetadataName;
                 var value = ctx.FormatType(property.Type);
-                var canSet = CanSet(property, out _);
 
                 scratch.Clear();
                 for (var i = 0; i < parameters.Length; i++)
@@ -1112,13 +1364,13 @@ namespace Moq.CodeAnalysis
 
                 var keys = scratch.ToString();
                 var getter = "global::System.Func<" + keys + ", " + value + ">";
-                var setter = canSet ? "global::System.Action<" + keys + ", " + value + ">" : null;
+                var setter = CanSet(property, out _) ? "global::System.Action<" + keys + ", " + value + ">" : null;
 
                 EmitIndexerMember(plan, name, getter, setter, value, expandParams: plan.HasParamsArray, requireAllParameters: false);
 
                 if (plan.HasParamsArray)
                 {
-                    var wholeArrayKey = indexers
+                    var wholeArrayKey = RendersIndexers
                         ? BuildEmittedIndexerSignatureKey("this[]", parameters, expandParams: false)
                         : BuildEmittedSignatureKey(name, 0, parameters, expandParams: false, predSlot0: -1, predSlot1: -1);
                     if (signatures.Add(wholeArrayKey))
@@ -1142,62 +1394,47 @@ namespace Moq.CodeAnalysis
                 for (var i = 0; i < parameters.Length; i++)
                     used.Add(parameters[i].Name);
 
+                // The result of a method can't be assigned, and a key named value would clash with the one of the set accessor.
+                var assignable = RendersIndexers && !used.Contains("value") && IsAssignable(property);
                 var x = Escape(Unique("x", used));
                 var v = Escape(Unique("value", used));
                 var locals = new string[parameters.Length];
                 for (var i = 0; i < parameters.Length; i++)
                     locals[i] = Unique("__arg" + i.ToString(CultureInfo.InvariantCulture), used, suffix: true);
 
-                AppendDocs(property, "Sets up the <c>", "</c> indexer.", plan.Obsolete);
-                members.Append("            public ").Append(PropertySetup).Append('<').Append(getter);
-                if (setter != null)
-                    members.Append(", ").Append(setter);
-                members.Append(", ").Append(value).Append("> ");
-
-                if (indexers)
+                AppendDocs(property, verify ? "Verifies calls to the <c>" : "Sets up the <c>", "</c> indexer.", plan.Obsolete);
+                AppendModifiers();
+                members.Append(GetPropertyType(property, getter, setter, assignable, out var open)).Append(' ');
+                if (RendersIndexers)
                 {
                     members.Append("this[");
-                    for (var i = 0; i < parameters.Length; i++)
-                    {
-                        if (i > 0)
-                            members.Append(", ");
-                        var isParamsSlot = expandParams && i == parameters.Length - 1;
-                        AppendSetupParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: !requireAllParameters, isParamsArray: isParamsSlot);
-                    }
-
-                    members.Append("]\n")
-                        .Append("            {\n")
-                        .Append("                get\n")
-                        .Append("                {\n");
                 }
                 else
                 {
                     members.Append(Escape(name)).Append('(');
-                    for (var i = 0; i < parameters.Length; i++)
-                    {
-                        if (i > 0)
-                            members.Append(", ");
-                        var isParamsSlot = expandParams && i == parameters.Length - 1;
-                        AppendSetupParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: !requireAllParameters, isParamsArray: isParamsSlot);
-                    }
-
-                    members.Append(")\n")
-                        .Append("            {\n");
+                    AppendReceiverParameter(hasParameters: true);
                 }
 
-                var indent = indexers ? "                    " : "                ";
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (i > 0)
+                        members.Append(", ");
+                    var isParamsSlot = expandParams && i == parameters.Length - 1;
+                    AppendSetupParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: !requireAllParameters, isParamsArray: isParamsSlot);
+                }
+
+                members.Append(RendersIndexers
+                    ? "]\n            {\n                get\n                {\n"
+                    : ")\n            {\n");
+
+                var indent = RendersIndexers ? "                    " : "                ";
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     var isParamsSlot = expandParams && i == parameters.Length - 1;
                     AppendLocalValueExtraction(members, indent, parameters[i], Escape(parameters[i].Name), locals[i], isParamsSlot);
                 }
 
-                members.Append(indent).Append("return ").Append(Factory).Append(".Indexer<").Append(typeName).Append(", ").Append(getter);
-                if (setter != null)
-                    members.Append(", ").Append(setter);
-
-                members.Append(", ").Append(value).Append(">(")
-                    .Append(self).Append(", \"").Append(name).Append("\", ").Append(x).Append(" => _ = ");
+                members.Append(indent).Append("return ").Append(open).Append(x).Append(" => _ = ");
                 AppendIndexerAccess(members, x, plan.Cast, parameters, locals);
 
                 if (setter != null)
@@ -1214,16 +1451,26 @@ namespace Moq.CodeAnalysis
                     AppendMatcherExpression(members, parameters[i], Escape(parameters[i].Name), isParamsSlot);
                 }
 
-                members.Append(");\n");
-                if (indexers)
+                members.Append(assignable ? "));\n" : ");\n");
+                if (RendersIndexers)
+                    members.Append("                }\n");
+
+                if (assignable)
                 {
-                    members.Append("                }\n")
-                        .Append("            }\n\n");
+                    members.Append("                set => ");
+                    AppendAssign(getter, value);
+                    members.Append('[');
+                    for (var i = 0; i < parameters.Length; i++)
+                    {
+                        if (i > 0)
+                            members.Append(", ");
+                        AppendArgument(members, parameters[i], Escape(parameters[i].Name));
+                    }
+
+                    members.Append("], value.Value);\n");
                 }
-                else
-                {
-                    members.Append("            }\n\n");
-                }
+
+                members.Append("            }\n\n");
             }
 
             static void AppendIndexerAccess(StringBuilder sb, string x, string? cast, ImmutableArray<IParameterSymbol> parameters, string[] locals)
@@ -1310,10 +1557,14 @@ namespace Moq.CodeAnalysis
             }
 
             /// <summary>
-            /// Gets the setup type for the method, which is typed by a delegate matching its original signature.
+            /// Gets the type arguments for the setup of the method: a delegate matching its original signature,
+            /// and the type it returns, if any.
             /// </summary>
-            string SetupType(IMethodSymbol method, string typeParameters, string constraints)
+            string SetupArguments(IMethodSymbol method, string typeParameters, string constraints)
             {
+                if (setupArguments.TryGetValue(method, out var arguments))
+                    return arguments;
+
                 var result = method.ReturnsVoid ? null : ctx.FormatType(method.ReturnType);
                 var parameters = method.Parameters;
                 string signature;
@@ -1359,7 +1610,7 @@ namespace Moq.CodeAnalysis
                     AppendEscapedXml(delegates, ctx.FormatDoc(method));
                     delegates.Append("</c>.\n")
                         .Append("            /// </summary>\n")
-                        .Append("            public delegate ").Append(result ?? "void").Append(' ').Append(escaped).Append(typeParameters)
+                        .Append("            public delegate ").Append(ctx.FormatType(method.ReturnType)).Append(' ').Append(escaped).Append(typeParameters)
                         .Append('(');
                     for (var i = 0; i < parameters.Length; i++)
                     {
@@ -1373,9 +1624,9 @@ namespace Moq.CodeAnalysis
                     signature = "global::Moq." + ClassName + "." + delegatesClass + "." + escaped + typeParameters;
                 }
 
-                return result == null
-                    ? Setup + "<" + signature + ">"
-                    : Setup + "<" + signature + ", " + result + ">";
+                arguments = result == null ? signature : signature + ", " + ctx.FormatResult(method.ReturnType);
+                setupArguments.Add(method, arguments);
+                return arguments;
             }
 
             static bool CanUseStandardDelegate(ImmutableArray<IParameterSymbol> parameters)
@@ -1470,7 +1721,7 @@ namespace Moq.CodeAnalysis
                 => parameter.HasExplicitDefaultValue && parameter.ExplicitDefaultValue is not null;
 
             void AppendMethodDocs(IMethodSymbol method, AttributeData? obsolete)
-                => AppendDocs(method, "Sets up <c>", "</c>.", obsolete);
+                => AppendDocs(method, verify ? "Verifies calls to <c>" : "Sets up <c>", "</c>.", obsolete);
 
             void AppendDocs(ISymbol member, string prefix, string suffix, AttributeData? obsolete)
             {
@@ -1836,8 +2087,8 @@ namespace Moq.CodeAnalysis
         static HashSet<string> GetReserved(Compilation compilation, INamedTypeSymbol mockType)
         {
             // Members of IMock<T>, Mock<T> (including user-provided partial members) and object
-            // would shadow or conflict with the extensions.
-            var reserved = new HashSet<string>(StringComparer.Ordinal) { "Sdk" };
+            // would shadow or conflict with the extensions, as the ones every mock has do.
+            var reserved = new HashSet<string>(StringComparer.Ordinal) { "Sdk", "Verify" };
 
             foreach (var name in mockType.MemberNames)
                 reserved.Add(name);

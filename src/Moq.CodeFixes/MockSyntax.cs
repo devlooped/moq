@@ -42,7 +42,7 @@ namespace Moq.CodeFixes
         {
             for (var type = symbol?.ContainingType; type != null; type = type.ContainingType)
             {
-                if (type.Name == "MockSetupExtensions" && IsMoqNamespace(type.ContainingNamespace))
+                if ((type.Name == "MockSetupExtensions" || type.Name.StartsWith("MockSetupExtensions_", System.StringComparison.Ordinal)) && IsMoqNamespace(type.ContainingNamespace))
                     return true;
             }
 
@@ -56,7 +56,7 @@ namespace Moq.CodeFixes
             => symbol is IMethodSymbol
             {
                 Name: "Set",
-                ContainingType: { Name: "IPropertySetup", Arity: 3 } type
+                ContainingType: { Name: "IPropertySetup" or "PropertyValue" or "WritableVerificationProperty" } type
             } && IsMoqNamespace(type.ContainingNamespace);
 
         /// <summary>
@@ -119,6 +119,10 @@ namespace Moq.CodeFixes
                        ContainingNamespace: { Name: "Moq", ContainingNamespace.IsGlobalNamespace: true }
                    };
         }
+
+        public static bool IsVerification(ITypeSymbol type)
+            => type.Name is "Verification" or "VerificationProperty" or "WritableVerificationProperty" &&
+               IsMoqNamespace(type.ContainingNamespace);
 
         static bool ImplementsISetup(ITypeSymbol type)
         {

@@ -8,6 +8,38 @@ namespace Moq.CodeFixes.UnitTests
     public class TypedSetupUsageTests
     {
         [Theory]
+        [InlineData("PropertyValue<System.Func<int>, int>")]
+        [InlineData("PropertyValue<System.Func<int>, System.Action<int>, int>")]
+        public async Task TargetTypedNewCannotSilentlyAssignTheDefaultValue(string wrapper)
+        {
+            var document = await CodeFixTester.CreateDocumentAsync(Test(
+                $"{wrapper} value = default; value = 42; value = new();"));
+            var error = Assert.Single(await document.GetErrorsAsync());
+            Assert.Equal("CS0619", error.Id);
+            Assert.Equal("new()", error.Location.SourceTree!.GetText().ToString(error.Location.SourceSpan));
+        }
+
+        [Fact]
+        public async Task DiscardedVerificationIsDetectedThroughStoredPath()
+        {
+            var document = await CodeFixTester.CreateDocumentAsync(Test(
+                "var path = Moq.Sdk.SetupFactory.Verify(mock); Moq.Sdk.SetupFactory.Verify(path, \"Store\", x => x.Store(\"a\", 1));"));
+            Assert.Empty(await document.GetErrorsAsync());
+            var diagnostic = Assert.Single(await document.GetDiagnosticsAsync(new TypedSetupUsageAnalyzer()));
+            Assert.Equal(MockDiagnostics.DiscardedVerification.Id, diagnostic.Id);
+        }
+
+        [Fact]
+        public async Task ReportsAssignmentOfLiveSetup()
+        {
+            var document = await CodeFixTester.CreateDocumentAsync(Test("var other = new Mock<ICalculator>(); mock.Mode = other.Mode;"));
+            Assert.Empty(await document.GetErrorsAsync());
+            var diagnostic = Assert.Single(await document.GetDiagnosticsAsync(new TypedSetupUsageAnalyzer()));
+            Assert.Equal(MockDiagnostics.LiveSetupAssignment.Id, diagnostic.Id);
+        }
+
+        [Theory]
+        [InlineData("mock.Verify.Add(Any<int>(), 2).Once();")]
         [InlineData("mock.Add(Any<int>(), 2).Returns(3);")]
         [InlineData("mock.Add(Arg.Any<int>(), 2).Returns(3);")]
         [InlineData("mock.Add(Any<int>(x => x > 0), 2).Returns(3);")]
@@ -57,6 +89,22 @@ namespace Moq.CodeFixes.UnitTests
         }
 
         [Theory]
+        [InlineData("mock.Verify.Add(1, 2);")]
+        [InlineData("_ = mock.Verify.Add(1, 2);")]
+        [InlineData("_ = mock.Verify.Mode;")]
+        [InlineData("mock.Verify.Mode.Get();")]
+        [InlineData("mock.Verify.Mode.Set(42);")]
+        public async Task DiscardedVerificationRequiresAnAssertion(string code)
+        {
+            var document = await CodeFixTester.CreateDocumentAsync(Test(code));
+            Assert.Empty(await document.GetErrorsAsync());
+            var diagnostic = Assert.Single(await document.GetDiagnosticsAsync(new TypedSetupUsageAnalyzer()));
+            Assert.Equal(MockDiagnostics.DiscardedVerification.Id, diagnostic.Id);
+        }
+
+        [Theory]
+        [InlineData("mock.Verify.Add(1, 2).Once();")]
+        [InlineData("var check = mock.Verify.Mode.Get(); check.Never();")]
         // Valid typed setups and explicit matchers
         [InlineData("mock.Add(0, x => x > 0).Returns(42);")]
         [InlineData("mock.Add(Arg<int>.Any, Arg<int>.Not(0)).Returns(42);")]

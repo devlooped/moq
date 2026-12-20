@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
@@ -108,6 +108,37 @@ namespace Moq.CodeFixes
             return null;
         }
 
+        // A recursive rewrite is safe only if every intermediate member binds to
+        // a generated setup for the same contract, including its overload.
+        static bool TryGetReceiver(ExpressionSyntax expression, SemanticModel semantic,
+            CancellationToken cancellation, out ExpressionSyntax receiver)
+        {
+            if (MockSyntax.IsMockObject(expression, semantic, cancellation, out receiver))
+                return true;
+
+            if (semantic.GetSymbolInfo(expression, cancellation).Symbol is not { } original ||
+                semantic.GetTypeInfo(expression, cancellation).Type is not { } result)
+                return false;
+
+            foreach (var candidate in GetCandidates(expression, original, semantic, cancellation))
+            {
+                var info = semantic.GetSpeculativeSymbolInfo(expression.SpanStart, candidate, SpeculativeBindingOption.BindAsExpression);
+                if (info.Symbol is not { } rebound || !MockSyntax.IsTypedSetupCall(rebound) ||
+                    !MatchesOriginalMember(rebound, original) ||
+                    HasNullBoundToPredicate(candidate, rebound, semantic, expression.SpanStart))
+                    continue;
+
+                var handle = semantic.GetSpeculativeTypeInfo(expression.SpanStart, candidate, SpeculativeBindingOption.BindAsExpression).Type;
+                if (SymbolEqualityComparer.Default.Equals(MockSyntax.GetMockedType(handle), result))
+                {
+                    receiver = candidate;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         static IEnumerable<ExpressionSyntax> GetCandidates(
             ExpressionSyntax body,
             ISymbol originalSymbol,
@@ -118,7 +149,7 @@ namespace Moq.CodeFixes
             {
                 case InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } invocation
                     when originalSymbol is IMethodSymbol &&
-                         MockSyntax.IsMockObject(access.Expression, semantic, cancellation, out var mock):
+                         TryGetReceiver(access.Expression, semantic, cancellation, out var mock):
                     {
                         if (!TryTranslateArguments(invocation, invocation.ArgumentList.Arguments, allowInlinePredicate: true, semantic, cancellation, out var inlineArgs, out var explicitArgs))
                             yield break;
@@ -141,12 +172,12 @@ namespace Moq.CodeFixes
                     }
                 case MemberAccessExpressionSyntax access
                     when originalSymbol is IPropertySymbol { IsIndexer: false } &&
-                         MockSyntax.IsMockObject(access.Expression, semantic, cancellation, out var mock):
+                         TryGetReceiver(access.Expression, semantic, cancellation, out var mock):
                     yield return access.WithExpression(mock);
                     break;
                 case ElementAccessExpressionSyntax element
                     when originalSymbol is IPropertySymbol { IsIndexer: true } &&
-                         MockSyntax.IsMockObject(element.Expression, semantic, cancellation, out var mock):
+                         TryGetReceiver(element.Expression, semantic, cancellation, out var mock):
                     {
                         if (!TryTranslateArguments(element, element.ArgumentList.Arguments, allowInlinePredicate: false, semantic, cancellation, out _, out var explicitArgs) ||
                             explicitArgs == null)
