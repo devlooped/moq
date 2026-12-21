@@ -277,6 +277,15 @@ Two kinds of argument never count:
   `Find(string name, string? scope = null)`. The cost is that `Find(null, Any<string>())` is read the
   same way, as `Find(Any<string>(), null)`: only a compile-time check can tell them apart.
 
+`AmbiguousQueueMatcherAnalyzer` (`src/Moq.CodeFixes`) performs that compile-time check and reports
+warning `MOQ013` on queue-based mock invocations and indexer accesses (lambda setups, `SetupRef`,
+`using (Setup())` / `SetupScope`, lambda verifications, verifier `.Object` calls, and
+`MockRuntime.InvocationsFor`) when an explicitly supplied constant or `default` argument (including
+explicitly written optional defaults, excluding omitted arguments and `out` parameters) could consume
+a direct queue matcher (`MockSyntax.IsQueueMatcher`) under `MockSetup.Freeze`'s type and value
+checks. Generated typed setups and typed verifications are excluded (`MOQ004` covers queue matchers
+there).
+
 The default value is the one of the language (`null`, `0`), from a `DefaultValueProvider(false)`,
 because that is what a matcher returns. The provider of the mock returns an empty array or a
 completed task for some types.
