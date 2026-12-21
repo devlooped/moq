@@ -1,7 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Linq;
-using System.Reflection;
 using Stunts;
 
 namespace Moq.Sdk
@@ -19,24 +17,25 @@ namespace Moq.Sdk
         /// add or remove handler.
         /// </summary>
         public bool AppliesTo(IMethodInvocation invocation)
-            => (invocation.MethodBase.Name.StartsWith("add_", StringComparison.Ordinal) ||
+            => invocation.MethodBase.IsSpecialName &&
+               (invocation.MethodBase.Name.StartsWith("add_", StringComparison.Ordinal) ||
                invocation.MethodBase.Name.StartsWith("remove_", StringComparison.Ordinal));
 
         /// <inheritdoc />
         public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
         {
-            var info = invocation.MethodBase.DeclaringType.GetRuntimeEvent(
-                invocation.MethodBase.Name.Replace("add_", string.Empty).Replace("remove_", string.Empty));
-
-            if (info != null)
+            if (AppliesTo(invocation))
             {
+                var accessor = invocation.MethodBase.Name;
+                var adding = accessor.StartsWith("add_", StringComparison.Ordinal);
+                var name = accessor.Substring(adding ? 4 : 7);
                 if (CallContext<EventRaiser>.GetData() is EventRaiser raiser)
                 {
                     try
                     {
                         var mock = ((IMocked)invocation.Target).Runtime;
                         mock.Invocations.Remove(invocation);
-                        if (mock.State.TryGetValue<Delegate>(info.Name, out var handler) &&
+                        if (mock.State.TryGetValue<Delegate>(name, out var handler) &&
                             handler != null)
                         {
                             switch (raiser)
@@ -66,10 +65,10 @@ namespace Moq.Sdk
                         invocation.Arguments.GetValue(0) is Delegate handler)
                     {
                         var mock = ((IMocked)invocation.Target).Runtime;
-                        if (invocation.MethodBase.Name.StartsWith("add_", StringComparison.Ordinal))
-                            CombineDelegate(info, handler, mock);
+                        if (adding)
+                            CombineDelegate(name, handler, mock);
                         else
-                            RemoveDelegate(info, handler, mock);
+                            RemoveDelegate(name, handler, mock);
                     }
                 }
             }
@@ -77,19 +76,19 @@ namespace Moq.Sdk
             return next(invocation);
         }
 
-        static void CombineDelegate(EventInfo info, Delegate handler, IMockRuntime mock)
+        static void CombineDelegate(string name, Delegate handler, IMockRuntime mock)
         {
-            var state = mock.State.GetOrAdd(info.Name, () => handler);
+            var state = mock.State.GetOrAdd(name, () => handler);
             if (state != handler)
             {
                 // Try without locking first
                 var newState = Delegate.Combine(state, handler);
-                if (!mock.State.TryUpdate(info.Name, newState, state))
+                if (!mock.State.TryUpdate(name, newState, state))
                 {
                     lock (mock.State)
                     {
                         // Retry with locking
-                        state = mock.State.GetOrAdd(info.Name, () => handler);
+                        state = mock.State.GetOrAdd(name, () => handler);
                         if (state != handler)
                         {
                             // This should never fail, since we're inside the lock
@@ -101,20 +100,20 @@ namespace Moq.Sdk
             }
         }
 
-        static void RemoveDelegate(EventInfo info, Delegate handler, IMockRuntime mock)
+        static void RemoveDelegate(string name, Delegate handler, IMockRuntime mock)
         {
-            if (mock.State.TryGetValue<Delegate>(info.Name, out var state))
+            if (mock.State.TryGetValue<Delegate>(name, out var state))
             {
                 // Try without locking first
                 var newState = Delegate.Remove(state, handler);
                 if (newState != state)
                 {
-                    if (!mock.State.TryUpdate(info.Name, newState, state))
+                    if (!mock.State.TryUpdate(name, newState, state))
                     {
                         lock (mock.State)
                         {
                             // Retry with locking
-                            if (mock.State.TryGetValue(info.Name, out state))
+                            if (mock.State.TryGetValue(name, out state))
                             {
                                 newState = Delegate.Remove(state, handler);
                                 if (newState != state)
