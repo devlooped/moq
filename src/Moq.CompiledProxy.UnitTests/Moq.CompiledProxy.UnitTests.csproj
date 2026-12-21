@@ -36,12 +36,6 @@
     <PackageReference Include="xunit.runner.msbuild" Condition="'$(TargetFramework)' == 'net48'" />
     <PackageReference Include="xunit.runner.visualstudio" />
 
-    <PackageReference Include="Microsoft.Build" ExcludeAssets="runtime" />
-    <PackageReference Include="Microsoft.Build.Tasks.Core" ExcludeAssets="runtime" />
-    <PackageReference Include="System.Security.Cryptography.Xml" />
-    <PackageReference Include="Microsoft.Build.Locator" />
-    <PackageReference Include="MSBuild.StructuredLogger" />
-
     <PackageReference Include="TypeNameFormatter.Sources" />
   </ItemGroup>
   
