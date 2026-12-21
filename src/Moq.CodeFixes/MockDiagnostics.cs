@@ -81,5 +81,14 @@ namespace Moq.CodeFixes
             DiagnosticSeverity.Warning,
             true,
             "A null literal bound to a Predicate<T> shorthand overload is rejected before capture. Pass an explicit Arg<T> value or default instead.");
+
+        public static DiagnosticDescriptor AmbiguousQueueMatcher { get; } = new DiagnosticDescriptor(
+            "MOQ013",
+            "Ambiguous queue-based argument matcher",
+            "Cannot tell which arguments of '{0}' are argument matchers because {1} share a compatible default value",
+            "Usage",
+            DiagnosticSeverity.Warning,
+            true,
+            "Queue-based matchers arrive at the mock as the default value of their type. Another explicitly supplied constant or default value with a compatible parameter type makes the call ambiguous or binds the matcher to the wrong parameter. Use a typed setup with Arg<T>, or use a condition matcher for the default value.");
     }
 }
