@@ -41,6 +41,16 @@ namespace Moq
                 context.AnalyzerConfigOptionsProvider,
                 static (_, options) => options.CheckDebugger(nameof(MockGenerator)));
 
+            // Older Stunts packages emit the pipeline inline and don't expose StuntDispatch.
+            context.RegisterSourceOutput(context.CompilationProvider.Select(static (compilation, _) =>
+                compilation.GetTypeByMetadataName("Stunts.StuntDispatch") != null &&
+                compilation.GetTypeByMetadataName("Moq.ICompactMock") != null),
+                static (output, supported) =>
+                {
+                    if (supported)
+                        output.AddSource("CompiledInterfaceMock.g.cs", InterfaceProxySource.Text);
+                });
+
             generator.Initialize(context);
         }
 

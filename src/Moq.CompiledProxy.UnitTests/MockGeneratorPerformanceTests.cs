@@ -19,30 +19,24 @@ namespace Moq.CompiledProxy.UnitTests
         public void MeasureDeepChain()
         {
             var compilation = CreateDeepChainCompilation();
-            var (files, regs) = Measure("DeepChain", compilation, "DeepChainUsage.cs");
-            Assert.Equal(11, files);
-            Assert.Equal(10, regs);
+            Measure("DeepChain", compilation, "DeepChainUsage.cs", expectedContracts: 10);
         }
 
         [Fact]
         public void MeasureBroadContract()
         {
             var compilation = CreateBroadContractCompilation();
-            var (files, regs) = Measure("BroadContract", compilation, "BroadContractUsage.cs");
-            Assert.Equal(4, files);
-            Assert.Equal(3, regs);
+            Measure("BroadContract", compilation, "BroadContractUsage.cs", expectedContracts: 3);
         }
 
         [Fact]
         public void MeasureCyclicGenericGraph()
         {
             var compilation = CreateCyclicGenericCompilation();
-            var (files, regs) = Measure("CyclicGenericGraph", compilation, "CyclicGenericUsage.cs");
-            Assert.Equal(8, files);
-            Assert.Equal(7, regs);
+            Measure("CyclicGenericGraph", compilation, "CyclicGenericUsage.cs", expectedContracts: 7);
         }
 
-        (int Files, int RegisteredContracts) Measure(string name, Compilation compilation, string usageFile)
+        void Measure(string name, Compilation compilation, string usageFile, int expectedContracts)
         {
             var cacheDir = Path.Combine(Path.GetTempPath(), "moq-perf-cache-" + Guid.NewGuid().ToString("N"));
             try
@@ -113,7 +107,11 @@ namespace Moq.CompiledProxy.UnitTests
                     $"IncUnrelated={incUnrelatedMs:F2}ms/{incUnrelatedAlloc / 1024.0:F1}KB " +
                     $"IncUsage={incUsageMs:F2}ms/{incUsageAlloc / 1024.0:F1}KB");
                 output.WriteLine($"  Registered: {string.Join(", ", coldRegs)}");
-                return (coldFiles.Length, coldRegs.Length);
+                Assert.Equal(expectedContracts, coldRegs.Length);
+                var shared = compilation.GetTypeByMetadataName("Stunts.StuntDispatch") != null;
+                Assert.Equal(shared ? 1 : 0, coldFiles.Count(f => f == "CompiledInterfaceMock.g.cs"));
+                // One source per proxy, the registrations and, when supported, one shared base.
+                Assert.Equal(expectedContracts + 1 + (shared ? 1 : 0), coldFiles.Length);
             }
             finally
             {

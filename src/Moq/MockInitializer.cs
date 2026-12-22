@@ -16,6 +16,53 @@ namespace Moq
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class MockInitializer
     {
+        // The compiled interface constructor runs synchronously, with no base
+        // constructor callbacks. Bypass the ambient factory only after observing
+        // a compact constructor for this contract in the requesting assembly.
+        static class Compiled<T>
+        {
+            internal static volatile WeakReference<Assembly>? Assembly;
+        }
+
+        [ThreadStatic]
+        static Type? constructing;
+
+        [ThreadStatic]
+        static MockBehavior constructingBehavior;
+
+        /// <summary>Creates a mock registered by the calling assembly.</summary>
+        public static T CreateRegistered<T>(Assembly assembly, MockBehavior behavior, Type[] interfaces, object[] arguments) where T : class
+        {
+            if (interfaces is not { Length: 0 } || arguments is not { Length: 0 } ||
+                MockFactory.Default is not StaticMockFactory factory || !typeof(T).IsInterface)
+                return CreateWithPipeline<T>(assembly, behavior, interfaces, arguments);
+
+            if (Compiled<T>.Assembly is not { } cached || !cached.TryGetTarget(out var known) || known != assembly)
+            {
+                var instance = CreateWithPipeline<T>(assembly, behavior, interfaces, arguments);
+                if (instance is ICompactMock { Compact: not null })
+                    Compiled<T>.Assembly = new WeakReference<Assembly>(assembly);
+                return instance;
+            }
+
+            var previous = constructing;
+            var previousBehavior = constructingBehavior;
+            constructing = typeof(T);
+            constructingBehavior = behavior;
+            try
+            {
+                return (T)factory.CreateMock(assembly, typeof(T), interfaces, arguments);
+            }
+            finally
+            {
+                constructing = previous;
+                constructingBehavior = previousBehavior;
+            }
+        }
+
+        static T CreateWithPipeline<T>(Assembly assembly, MockBehavior behavior, Type[] interfaces, object[] arguments) where T : class
+            => (T)Create(() => MockFactory.Default.CreateMock(assembly, typeof(T), interfaces, arguments), behavior);
+
         /// <summary>
         /// Clears any existing behavior (including any setups) and 
         /// adds the necessary behaviors to the <paramref name="mocked"/> so 
@@ -64,6 +111,9 @@ namespace Moq
             using (BehaviorPipelineFactory.UseAmbient(new PipelineFactory(behavior, fallback)))
             {
                 var mock = create();
+                if (mock is ICompactMock { Compact: not null })
+                    return mock;
+
                 // Run-time proxies do not send their constructor through the pipeline, so nothing
                 // ended the construction yet.
                 var runtime = MockRuntime.Get(mock);
@@ -73,7 +123,20 @@ namespace Moq
             }
         }
 
-        static IEnumerable<IStuntBehavior> CreateBehaviors(DefaultValueProvider defaultValue)
+        /// <summary>Defers the standard pipeline only for generated interface mocks.</summary>
+        public static BehaviorPipeline? CreatePipeline<TProxy>(Type contract)
+        {
+            if (constructing == contract)
+                return null;
+            var factory = BehaviorPipelineFactory.Default;
+            return contract.IsInterface && factory is PipelineFactory ? null : factory.CreatePipeline<TProxy>();
+        }
+
+        /// <summary>Creates the storage used by an interface proxy in the current construction scope.</summary>
+        public static CompactMock CreateCompact(object target, Type contract)
+            => new(target, contract, constructing == contract ? constructingBehavior : ((PipelineFactory)BehaviorPipelineFactory.Default).Behavior);
+
+        internal static IEnumerable<IStuntBehavior> CreateBehaviors(DefaultValueProvider defaultValue)
         {
             yield return new SetupScopeBehavior();
             yield return new MockContextBehavior();
@@ -90,7 +153,7 @@ namespace Moq
             yield return new DefaultValueBehavior(defaultValue);
         }
 
-        static void Configure(IMockRuntime runtime, MockBehavior behavior, DefaultValueProvider defaultValue)
+        internal static void Configure(IMockRuntime runtime, MockBehavior behavior, DefaultValueProvider defaultValue)
         {
             runtime.Behavior = behavior;
             runtime.State.Set(defaultValue);
@@ -99,6 +162,7 @@ namespace Moq
         class PipelineFactory : IBehaviorPipelineFactory
         {
             readonly MockBehavior behavior;
+            internal MockBehavior Behavior => behavior;
             readonly IBehaviorPipelineFactory fallback;
 
             public PipelineFactory(MockBehavior behavior, IBehaviorPipelineFactory fallback)

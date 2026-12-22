@@ -27,7 +27,21 @@ var formatted = new Moq.Sdk.AnyMatcher(new { Id = 1, Names = Array.Empty<string>
 if (formatted != "Any<{int Id, string[] Names}>")
     throw new InvalidOperationException(formatted);
 
+var lookup = new Mock<ILookup>();
+lookup.Read(7).Returns(42);
+if (lookup.Object.Read(7) != 42)
+    throw new InvalidOperationException("The configured scalar result was not returned.");
+lookup.Verify.Read(7).Once();
+if (lookup.Sdk.Invocations.Count != 1)
+    throw new InvalidOperationException("The earlier call was lost when accessing the SDK.");
+lookup.Verify.Read(7).Once();
+
 static string Read(IRoot root) => root.Find(1).Name;
+
+public interface ILookup
+{
+    int Read(int key);
+}
 
 public interface IRoot
 {

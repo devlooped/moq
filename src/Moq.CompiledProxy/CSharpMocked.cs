@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -24,7 +25,7 @@ namespace Moq.Processors
         static readonly PropertyDeclarationSyntax runtimeProperty =
             (PropertyDeclarationSyntax)ParseMemberDeclaration(
                 "        [global::System.Runtime.CompilerServices.CompilerGenerated]\n" +
-                "        global::Moq.Sdk.IMockRuntime global::Moq.Sdk.IMocked.Runtime => global::System.Threading.LazyInitializer.EnsureInitialized(ref this.mock, () => new global::Moq.Sdk.DefaultMockRuntime(this));\n")!;
+                "        global::Moq.Sdk.IMockRuntime global::Moq.Sdk.IMocked.Runtime => global::Moq.Sdk.MockRuntime.GetOrCreate(this, ref this.mock);\n")!;
 
         public ProcessorPhase Phase => ProcessorPhase.Fixup;
 
@@ -162,7 +163,170 @@ namespace Moq.Processors
                 node = node.WithMembers(List(updated));
             }
 
-            return node;
+            return AddCompactStorage(node);
+        }
+
+        static TypeDeclarationSyntax AddCompactStorage(TypeDeclarationSyntax node)
+        {
+            var bases = node.BaseList!.Types;
+            if (node is not ClassDeclarationSyntax || bases.Count != 3 ||
+                bases[1].Type.ToString() != "IStunt" || bases[0].Type.ToString() == "object")
+                return node;
+
+            var contract = bases[0].Type.ToString();
+            var members = node.Members.ToArray();
+            var constructor = -1;
+            var pipeline = -1;
+            var runtime = -1;
+            var slots = false;
+            var canShare = true;
+            for (var i = 0; i < members.Length; i++)
+            {
+                switch (members[i])
+                {
+                    case MethodDeclarationSyntax { Identifier.ValueText: "__pipeline" or "__compact" }:
+                    case PropertyDeclarationSyntax { Identifier.ValueText: "__pipeline" or "__compact" }:
+                    case EventDeclarationSyntax { Identifier.ValueText: "__pipeline" or "__compact" }:
+                        return node;
+                    case MethodDeclarationSyntax { Identifier.ValueText: "__MoqInvoke" or "__MoqMethods" }:
+                    case PropertyDeclarationSyntax { Identifier.ValueText: "__MoqInvoke" or "__MoqMethods" }:
+                    case EventDeclarationSyntax { Identifier.ValueText: "__MoqInvoke" or "__MoqMethods" }:
+                        canShare = false;
+                        break;
+                    case FieldDeclarationSyntax field when field.Declaration.Variables[0].Identifier.ValueText == "__stunt_m":
+                        slots = true;
+                        break;
+                    case ConstructorDeclarationSyntax ctor when !ctor.Modifiers.Any(SyntaxKind.StaticKeyword):
+                        if (ctor.ParameterList.Parameters.Count != 0 || ctor.ExpressionBody == null || constructor >= 0)
+                            return node;
+                        constructor = i;
+                        break;
+                    case FieldDeclarationSyntax field when field.Declaration.Variables[0].Identifier.ValueText == "pipeline":
+                        pipeline = i;
+                        break;
+                    case PropertyDeclarationSyntax property when property.Identifier.ValueText == "Runtime" && property.ExplicitInterfaceSpecifier != null:
+                        runtime = i;
+                        break;
+                }
+            }
+            if (constructor < 0 || pipeline < 0 || runtime < 0)
+                return node;
+
+            var ctorNode = (ConstructorDeclarationSyntax)members[constructor];
+            // Compact class proxies also use ExecuteConstructor, but explicitly call
+            // base(). Only interface proxies can replace their base with Moq's.
+            if (slots && ctorNode.Initializer != null)
+                return node;
+
+            if (canShare && slots && ctorNode.ExpressionBody!.Expression is InvocationExpressionSyntax
+                { Expression: MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "StuntDispatch" },
+                    Name.Identifier.ValueText: "ExecuteConstructor" } })
+                return ShareInterfaceProxy((ClassDeclarationSyntax)node, members, ctorNode, contract);
+
+            members[pipeline] = ParseMemberDeclaration(
+                $"        readonly BehaviorPipeline? __pipeline = global::Moq.MockInitializer.CreatePipeline<{node.Identifier}>(typeof({contract}));\n")!;
+            var body = IfStatement(ParseExpression("this.__pipeline == null"),
+                ParseStatement($"this.__compact = global::Moq.MockInitializer.CreateCompact(this, typeof({contract}));"),
+                ElseClause(Block(ExpressionStatement(ctorNode.ExpressionBody!.Expression))));
+            members[constructor] = ctorNode.WithExpressionBody(null).WithSemicolonToken(default)
+                .WithBody(Block(body).WithTrailingTrivia(LineFeed));
+            var propertyNode = (PropertyDeclarationSyntax)members[runtime];
+            members[runtime] = propertyNode.WithExpressionBody(ArrowExpressionClause(
+                BinaryExpression(SyntaxKind.CoalesceExpression, ParseExpression("this.__compact?.Runtime"), propertyNode.ExpressionBody!.Expression)));
+
+            AddConstantDispatch(members);
+            return ((ClassDeclarationSyntax)node).AddBaseListTypes(SimpleBaseType(ParseTypeName("global::Moq.ICompactMock")))
+                .WithMembers(List(members))
+                .AddMembers(
+                    ParseMemberDeclaration("        readonly global::Moq.CompactMock? __compact;\n")!,
+                    ParseMemberDeclaration("        global::Moq.CompactMock? global::Moq.ICompactMock.Compact => this.__compact;\n")!,
+                    ParseMemberDeclaration("        BehaviorPipeline pipeline => this.__pipeline ?? this.__compact!.Pipeline;\n")!);
+        }
+
+        static ClassDeclarationSyntax ShareInterfaceProxy(ClassDeclarationSyntax node, MemberDeclarationSyntax[] members,
+            ConstructorDeclarationSyntax ctor, string contract)
+        {
+            // Keep the Stunts forwarding table and every intercepted contract member.
+            // Storage, the constructor pipeline and object overrides live on the base.
+            AddConstantDispatch(members, shared: true);
+            var retained = new List<MemberDeclarationSyntax>(members.Length);
+            foreach (var member in members)
+            {
+                switch (member)
+                {
+                    case FieldDeclarationSyntax field when field.Declaration.Variables[0].Identifier.ValueText is "pipeline" or "mock":
+                    case PropertyDeclarationSyntax { ExplicitInterfaceSpecifier: not null, Identifier.ValueText: "Behaviors" or "Runtime" } property
+                        when property.ExplicitInterfaceSpecifier.Name.ToString() is "IStunt" or "global::Moq.Sdk.IMocked":
+                    case MethodDeclarationSyntax { Identifier.ValueText: "Equals" or "GetHashCode" or "ToString" } method
+                        when method.Modifiers.Any(SyntaxKind.OverrideKeyword):
+                        break;
+                    case ConstructorDeclarationSyntax when member == ctor:
+                        retained.Add(ParseMemberDeclaration(
+                            $"        public {node.Identifier}() : base(global::Moq.MockInitializer.CreatePipeline<{node.Identifier}>(typeof({contract})), typeof({contract})) {{ }}\n")!);
+                        retained.Add(ParseMemberDeclaration(
+                            "        protected override StuntMethod[] __MoqMethods => __stunt_m ??= __stunt_init();\n")!);
+                        break;
+                    default:
+                        retained.Add(member);
+                        break;
+                }
+            }
+            var bases = SeparatedList<BaseTypeSyntax>(new BaseTypeSyntax[]
+            {
+                SimpleBaseType(ParseTypeName("global::Moq.Sdk.CompiledInterfaceMock")),
+                node.BaseList!.Types[0],
+            });
+            return node.WithBaseList(BaseList(bases).WithTrailingTrivia(LineFeed)).WithMembers(List(retained));
+        }
+
+        static void AddConstantDispatch(MemberDeclarationSyntax[] members, bool shared = false)
+        {
+            for (var i = 0; i < members.Length; i++)
+            {
+                if (members[i] is not MethodDeclarationSyntax
+                    {
+                        TypeParameterList: null, ExplicitInterfaceSpecifier: null,
+                        ParameterList.Parameters.Count: 1, ExpressionBody: { } body
+                    } method || method.Modifiers.Any(SyntaxKind.OverrideKeyword) ||
+                    method.ReturnType is RefTypeSyntax or PointerTypeSyntax or FunctionPointerTypeSyntax ||
+                    method.ReturnType.ToString() is "void" or "dynamic")
+                    continue;
+
+                // Newer Stunts checks for a direct target before StuntDispatch.Execute.
+                // Reading this.pipeline there would materialize every compact mock.
+                // Match the dispatch arm so Moq can check its setups first.
+                var expression = body.Expression;
+                if (expression is ConditionalExpressionSyntax { Condition: IsPatternExpressionSyntax route } conditional &&
+                    route.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "DirectTarget" }
+                        or InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "GetDirectTarget" } })
+                    expression = conditional.WhenFalse;
+
+                if (expression is not InvocationExpressionSyntax
+                    { Expression: MemberAccessExpressionSyntax { Name: GenericNameSyntax { Identifier.ValueText: "Execute" } execute } } call ||
+                    execute.TypeArgumentList.Arguments.Count is not (1 or 2) ||
+                    !AreEquivalent(execute.TypeArgumentList.Arguments[0], method.ReturnType))
+                    continue;
+
+                var parameter = method.ParameterList.Parameters[0];
+                if (parameter.Type is null or PointerTypeSyntax or FunctionPointerTypeSyntax ||
+                    parameter.Modifiers.Count != 0 || parameter.Type.ToString() == "dynamic")
+                    continue;
+
+                if (shared && execute.TypeArgumentList.Arguments.Count == 2 && call.ArgumentList.Arguments.Count == 5 &&
+                    call.ArgumentList.Arguments[3].Expression is LiteralExpressionSyntax slot)
+                {
+                    var invoke = ParseExpression(
+                        $"base.__MoqInvoke<{parameter.Type}, {method.ReturnType}>(\"{method.Identifier.ValueText}\", {slot}, {parameter.Identifier})");
+                    members[i] = method.WithExpressionBody(body.WithExpression(invoke));
+                    continue;
+                }
+
+                var result = parameter.Identifier.ValueText == "__result" ? "__value" : "__result";
+                var condition = ParseExpression(
+                    $"this.__compact?.TryInvoke<{parameter.Type}, {method.ReturnType}>(\"{method.Identifier.ValueText}\", {parameter.Identifier}, out var {result}) == true");
+                var dispatch = ConditionalExpression(condition, IdentifierName(result), body.Expression);
+                members[i] = method.WithExpressionBody(body.WithExpression(dispatch));
+            }
         }
 
         static bool HasMockedBase(BaseListSyntax baseList)

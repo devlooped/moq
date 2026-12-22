@@ -18,7 +18,8 @@ namespace Moq
         [OverloadResolutionPriority(1)]
         public static ISetup<TDelegate, TResult> Returns<TDelegate, TResult>(this ISetup<TDelegate, TResult> setup, TResult value)
         {
-            setup.SetReturnValue(value);
+            if (setup is not IConstantSetup<TResult> constant || !constant.TrySet(value))
+                setup.SetReturnValue(value);
             return setup;
         }
 

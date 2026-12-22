@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading;
 using Stunts;
 
 namespace Moq.Sdk
@@ -11,6 +12,17 @@ namespace Moq.Sdk
     /// </summary>
     public static class MockRuntime
     {
+        /// <summary>Initializes a generated proxy's runtime without a per-proxy factory delegate.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static IMockRuntime GetOrCreate(IStunt proxy, ref IMockRuntime? runtime)
+        {
+            if (Volatile.Read(ref runtime) is { } existing)
+                return existing;
+
+            var created = new DefaultMockRuntime(proxy);
+            return Interlocked.CompareExchange(ref runtime, created, null) ?? created;
+        }
+
         /// <summary>
         /// Gets the runtime for a mocked object instance (or mocked delegate).
         /// </summary>

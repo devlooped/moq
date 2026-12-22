@@ -18,10 +18,21 @@ then restores with `nuget.local.config`, which maps the Stunts packages to that 
 
 - `MockNamingConvention`: namespace `Mocks`, suffix `Mock`.
 - `[MockGenerator]` as the attribute that marks generator methods and constructors.
-- One additional processor after the Stunts ones: `CSharpMocked` (`ProcessorPhase.Fixup`), which
-  adds `global::Moq.Sdk.IMocked` and its members to top-level generated classes and records using
-  `global::`-qualified pre-built syntax nodes without descending into member bodies.
+- One additional processor after the Stunts ones, `CSharpMocked` (`ProcessorPhase.Fixup`), adds
+  `global::Moq.Sdk.IMocked` to generated classes and records. It also adds lazy storage and a
+  conditional dispatch to eligible expression-bodied methods on single-contract proxies.
 - `MockCandidatesProvider` (`IStuntCandidatesProvider`), for the types to mock that generator method invocations do not name.
+
+When Stunts provides `StuntDispatch`, `MockGenerator` emits one `CompiledInterfaceMock` base
+in the consumer. Proxies with a Stunts method table and the standard interface constructor
+share its object overrides, runtime storage, and single-argument dispatch. Stunts also
+emits compact class proxies. Their constructors explicitly call `base()`, so they keep
+their original base class. For interface methods with a `DirectTarget` or `GetDirectTarget`
+check, Moq reads the slot from the fallback call. This lets it try exact setups before
+accessing the pipeline. The shared helper delegates misses to `StuntDispatch.Execute`,
+which runs the configured behaviors, including target forwarding. The forwarding table
+stays on the proxy and initializes only when the pipeline needs it. Older Stunts versions
+and contracts that collide with the helper names keep inline implementations.
 
 Stunts qualifies the generated `pipeline` and `implementation` field accesses with `this`, and keeps
 its locals and lambda parameters clear of the names of the intercepted signature, so `CSharpMocked`
@@ -92,10 +103,11 @@ generation on a null candidate type; `Scenarios/RecursiveUnmockableReturns.cs` c
 
 ### Creating mocks
 
-`StaticMockFactory` derives from `Stunts.CompiledStuntFactory`. The generator emits a module
-initializer that registers a typed constructor delegate for every generated mock, keyed by the
-generator attribute, the requesting assembly and the set of mocked types. `CreateMock` looks the
-mock up there: no type name lookup, no `Activator`, safe for trimming and Native AOT. A delegate
+`StaticMockFactory` derives from `Stunts.CompiledStuntFactory`. The generated module initializer
+registers factories keyed by the generator attribute, requesting assembly and set of mocked
+types. Stunts versions with `RegisterResolver` defer individual registrations until the
+first lookup. Stunts can register single-contract mocks with a public parameterless constructor
+through `Register<TContract, TStunt>` and preserve their metadata for trimming and Native AOT. A delegate
 mock is registered as the delegate bound to the generated instance, which is why `MockRuntime.Get`
 unwraps `Delegate.Target`. The registrations need C# 9 (`ST020`).
 
@@ -106,7 +118,15 @@ the registrations class from that attribute, so a project can have a stunt and a
 type. `src/Acceptance/Compiled.Stunts` covers it against the packed Moq, in a project that references
 Stunts directly: `Stunt.Of<T>()` is not available through the Moq dependency alone.
 
-`Mock.Create` creates a mock through `MockInitializer.Create`, so that it is a mock while its
+Compiled mocks of a single interface can defer the behavior pipeline. During Moq construction,
+`MockInitializer.CreatePipeline` returns null and the generated constructor creates a `CompactMock`.
+After the first successful compact construction, `CreateRegistered<T>` remembers the requesting
+assembly weakly. For subsequent calls with the same static factory path and no arguments or
+additional interfaces, it passes the behavior in a synchronous thread-local scope. A request
+for the SDK runtime or the behavior list initializes the normal pipeline under the storage lock
+and publishes it after moving the setups and ordered invocation history.
+
+Other construction paths use `MockInitializer.Create`, so that the instance is a mock while its
 constructor runs, as `StuntReference.ToObject` does for a stunt: the mock is created inside
 `BehaviorPipelineFactory.UseAmbient`, with a factory that returns the Moq pipeline for a mock and
 the pipeline of the factory it hides for any other stunt. A member that a base constructor invokes
@@ -238,6 +258,18 @@ from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)
   constant getter via `SetupFactory.Assign`, while `new()` is blocked by `CS0619`), root `Verify`
   exposes `Verification<T>` following recorded return identities in `MockRecordingBehavior`, and
   colliding contract members are exposed as static extension members on their declaring type (`IChild.Once(parent.Child)`).
+- `UnaryMethod<TArg, TResult>` shares a static invoker between setup and verification for ordinary
+  single-input interface methods with value-type results. For primitive numeric, Boolean, character,
+  and enum results, the generated setup returns `IValueSetup<TDelegate, TResult>`. It extends
+  `ISetup<TDelegate, TResult>` with an instance `Returns(TResult)` so the compiler can bind constants
+  without searching the async and delegate overloads. Factories and handlers still use the
+  existing extension methods. Compact mocks keep exact scalar setups, constant
+  returns and per-setup counts until a call needs the full pipeline. The setup stores its first
+  call, and later calls have their own records. All calls retain the actual argument and their
+  position in the invocation history. Reading the ambient call through `MockContext` or
+  `CallContext<T>` materializes the same invocation that the SDK exposes. Accessing a setup's
+  `Sdk` also materializes its pipeline, so callbacks, matchers and other behaviors use the
+  existing SDK. `src/Acceptance/Compiled/ConstantSetupTests.cs` covers the transitions.
 - `SetupFactory.Identify` captures the proxy's `IMethodInvocation` through a synchronous
   `[ThreadStatic]` frame intercepted by `SetupScopeBehavior` (which must be first in the mock
   pipeline). It checks target identity against `runtime.Object`, consumes the frame once, returns
