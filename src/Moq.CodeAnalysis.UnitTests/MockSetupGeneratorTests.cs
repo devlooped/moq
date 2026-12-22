@@ -39,6 +39,31 @@ namespace Moq.CodeAnalysis.UnitTests
         const string PriorityAttributeHintName = "MockSetupExtensions.OverloadResolutionPriorityAttribute.g.cs";
 
         [Fact]
+        public void ParallelDiscoveryMatchesSequentialDiscoveryAcrossFiles()
+        {
+            var files = Enumerable.Range(0, 24).Select(i => $$"""
+                using Moq;
+                public interface IService{{i}} { int Read(int key); }
+                public class Consumer{{i}}
+                {
+                    public int Run()
+                    {
+                        var service = new Mock<IService{{i}}>();
+                        service.Read(1).Returns({{i}});
+                        return service.Object.Read(1);
+                    }
+                }
+                """).ToArray();
+            var compilation = GeneratorTester.CreateCompilation(files);
+            var parallel = new MockSetupGenerator().Run(compilation.WithOptions(compilation.Options.WithConcurrentBuild(true)), out _);
+            var sequential = new MockSetupGenerator().Run(compilation.WithOptions(compilation.Options.WithConcurrentBuild(false)), out _);
+
+            Assert.Equal(files.Length, SetupHintNames(parallel).Length);
+            Assert.Equal(sequential.GeneratedTrees.Select(t => (t.FilePath, t.ToString())),
+                parallel.GeneratedTrees.Select(t => (t.FilePath, t.ToString())));
+        }
+
+        [Fact]
         public void GeneratesNothingWithoutMockUsages()
         {
             var result = new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(Calculator), out _);

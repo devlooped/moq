@@ -122,6 +122,10 @@ namespace Moq.Discovery
         static readonly ConditionalWeakTable<Compilation, Lazy<ChainCompilationIndex>> cache = new();
         static readonly ConcurrentDictionary<(Guid Mvid, bool IncludeInternals), PeIndexResult> peCache = new();
 
+        // Both generators see the same input trees. Cache only completed walks on
+        // this compilation's index so cancellation and semantic edits can retry.
+        internal readonly ConcurrentDictionary<SyntaxTree, FileChainDiscovery> Files = new();
+
         readonly ConcurrentDictionary<INamedTypeSymbol, bool> implicitChildCache = new(SymbolEqualityComparer.Default);
         readonly ConcurrentDictionary<INamedTypeSymbol, ContractMemberTable> memberTables = new(SymbolEqualityComparer.Default);
         readonly ConcurrentDictionary<IMethodSymbol, bool> generatorMethodCache = new(SymbolEqualityComparer.Default);
@@ -933,10 +937,11 @@ namespace Moq.Discovery
                     case MethodDeclarationSyntax method:
                         if (method.AttributeLists.Count > 0)
                             (scan.AttributedMethods ??= new List<(string, SyntaxList<AttributeListSyntax>)>(2)).Add((method.Identifier.ValueText, method.AttributeLists));
-                        (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(4)).Add((method.Identifier.ValueText, method.ReturnType));
+                        if (method.ReturnType is not PredefinedTypeSyntax)
+                            (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(4)).Add((method.Identifier.ValueText, method.ReturnType));
                         for (var p = 0; p < method.ParameterList.Parameters.Count; p++)
                         {
-                            if (method.ParameterList.Parameters[p].Type is { } pt)
+                            if (method.ParameterList.Parameters[p].Type is { } pt and not PredefinedTypeSyntax)
                                 (scan.MockAcceptCandidates ??= new List<(string, TypeSyntax)>(2)).Add((method.Identifier.ValueText, pt));
                         }
 
@@ -944,20 +949,26 @@ namespace Moq.Discovery
                     case LocalFunctionStatementSyntax local:
                         if (local.AttributeLists.Count > 0)
                             (scan.AttributedMethods ??= new List<(string, SyntaxList<AttributeListSyntax>)>(2)).Add((local.Identifier.ValueText, local.AttributeLists));
-                        (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(2)).Add((local.Identifier.ValueText, local.ReturnType));
+                        if (local.ReturnType is not PredefinedTypeSyntax)
+                            (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(2)).Add((local.Identifier.ValueText, local.ReturnType));
                         for (var p = 0; p < local.ParameterList.Parameters.Count; p++)
                         {
-                            if (local.ParameterList.Parameters[p].Type is { } pt)
+                            if (local.ParameterList.Parameters[p].Type is { } pt and not PredefinedTypeSyntax)
                                 (scan.MockAcceptCandidates ??= new List<(string, TypeSyntax)>(2)).Add((local.Identifier.ValueText, pt));
                         }
 
                         break;
                     case PropertyDeclarationSyntax prop:
-                        (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(2)).Add((prop.Identifier.ValueText, prop.Type));
+                        if (prop.Type is not PredefinedTypeSyntax)
+                            (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(2)).Add((prop.Identifier.ValueText, prop.Type));
                         break;
                     case FieldDeclarationSyntax field:
-                        foreach (var v in field.Declaration.Variables)
-                            (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(2)).Add((v.Identifier.ValueText, field.Declaration.Type));
+                        if (field.Declaration.Type is not PredefinedTypeSyntax)
+                        {
+                            foreach (var v in field.Declaration.Variables)
+                                (scan.MockReturnCandidates ??= new List<(string, TypeSyntax)>(2)).Add((v.Identifier.ValueText, field.Declaration.Type));
+                        }
+
                         break;
                     case TypeDeclarationSyntax type when type.TypeParameterList != null:
                         if (type.AttributeLists.Count > 0)
@@ -1444,11 +1455,13 @@ namespace Moq.Discovery
             if (!index.HasMoq)
                 return FileChainDiscovery.Empty;
 
-            if (!FileMayContainMockChains(unit, index, out var localAliases))
-                return FileChainDiscovery.Empty;
+            if (index.Files.TryGetValue(unit.SyntaxTree, out var result))
+                return result;
 
-            var walker = new FileWalker(unit, getSemanticModel(), index, localAliases, cancellation);
-            return walker.Run();
+            result = FileMayContainMockChains(unit, index, out var localAliases)
+                ? new FileWalker(unit, getSemanticModel(), index, localAliases, cancellation).Run()
+                : FileChainDiscovery.Empty;
+            return index.Files.GetOrAdd(unit.SyntaxTree, result);
         }
 
         static bool FileMayContainMockChains(
