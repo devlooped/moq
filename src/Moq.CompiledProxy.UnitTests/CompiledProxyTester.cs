@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Moq.CompiledProxy.UnitTests
@@ -74,20 +74,20 @@ namespace Moq.CompiledProxy.UnitTests
             if (string.IsNullOrEmpty(source))
                 return Array.Empty<string>();
 
-            // Stunts registrations contain typeof(global::Mocks.*Mock) and typeof(global::<Contract>).
-            var matches = Regex.Matches(source, @"typeof\((?<type>[^)]+)\)");
+            // Parameterless stunts can register with Register<TContract, TStunt>.
+            // Other registrations pass the contracts in a Type[] argument.
             var list = new List<string>();
-            foreach (Match m in matches)
+            foreach (var call in CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                var type = m.Groups["type"].Value.Trim();
-                if (type.Contains("MockGeneratorAttribute") ||
-                    type.StartsWith("global::Mocks.", StringComparison.Ordinal) ||
-                    type.StartsWith("Mocks.", StringComparison.Ordinal))
-                {
+                if (call.Expression is not MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Register" } access)
                     continue;
-                }
 
-                list.Add(type);
+                if (access.Name is GenericNameSyntax generic)
+                    list.Add(generic.TypeArgumentList.Arguments[0].ToString());
+                else
+                    foreach (var argument in call.ArgumentList.Arguments)
+                        if (argument.Expression is ArrayCreationExpressionSyntax { Initializer: { } types })
+                            list.AddRange(types.Expressions.OfType<TypeOfExpressionSyntax>().Select(t => t.Type.ToString()));
             }
 
             return list.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
