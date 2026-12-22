@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using Moq.Sdk;
+using Stunts;
+
+namespace Moq
+{
+    /// <summary>Storage provided by compiled interface mocks before the behavior pipeline is needed.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface ICompactMock
+    {
+        /// <summary>Gets the typed setup and call history for this mock.</summary>
+        CompactMock? Compact { get; }
+    }
+
+    /// <summary>Stores exact constant setups and ordered calls until a mock needs its full SDK runtime.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public sealed class CompactMock
+    {
+        readonly Type contract;
+        readonly MockBehavior behavior;
+        BehaviorPipeline? pipeline;
+        volatile IMockRuntime? runtime;
+        UnarySetup? firstSetup;
+        UnarySetup? lastSetup;
+        Call? firstCall;
+        Call? lastCall;
+
+        /// <summary>Initializes storage for a compiled interface mock.</summary>
+        internal CompactMock(object target, Type contract, MockBehavior behavior)
+        {
+            Target = target;
+            this.contract = contract;
+            this.behavior = behavior;
+        }
+
+        internal object Target { get; }
+        internal bool Materialized => pipeline != null;
+
+        /// <summary>Gets the SDK view, publishing it after all earlier calls have been recorded.</summary>
+        public IMockRuntime Runtime => runtime ?? Initialize();
+
+        /// <summary>Gets the behavior pipeline, including during isolated capture while initializing.</summary>
+        public BehaviorPipeline Pipeline
+        {
+            get
+            {
+                if (runtime == null)
+                {
+                    lock (this)
+                        if (pipeline == null)
+                            Initialize();
+                }
+                return pipeline!;
+            }
+        }
+
+        internal UnarySetup<TArg, TResult>? TrySetup<TArg, TResult>(UnaryMethod<TArg, TResult> method, TArg argument)
+        {
+            lock (this)
+            {
+                if (Materialized || contract != method.Contract)
+                    return null;
+
+                // Distinct handles for equal setups have their own SDK state,
+                // while their return behaviors share the same pipeline.
+                if (Find<TArg, TResult>(method.Name, argument) != null)
+                    return null;
+
+                var setup = new UnarySetup<TArg, TResult>(this, method, argument);
+                if (lastSetup == null)
+                    firstSetup = setup;
+                else
+                    lastSetup.Next = setup;
+                lastSetup = setup;
+                return setup;
+            }
+        }
+
+        UnarySetup<TArg, TResult>? Find<TArg, TResult>(string name, TArg argument)
+        {
+            for (var entry = firstSetup; entry != null; entry = entry.Next)
+                if (entry is UnarySetup<TArg, TResult> setup && setup.Matches(name, argument))
+                    return setup;
+            return null;
+        }
+
+        /// <summary>Handles a configured interface call when no ambient capture or matcher needs the pipeline.</summary>
+        public bool TryInvoke<TArg, TResult>(string name, TArg argument, out TResult value)
+        {
+            value = default!;
+            if (SetupScope.IsActive || Debugger.IsAttached || CallContext<Queue<IArgumentMatcher>>.GetData() is { Count: > 0 })
+                return false;
+
+            lock (this)
+            {
+                if (Materialized || Find<TArg, TResult>(name, argument) is not { } setup || !setup.TryReturn(out value))
+                    return false;
+
+                var call = setup.RecordCall(argument);
+                if (lastCall == null)
+                    firstCall = call;
+                else
+                    lastCall.NextCall = call;
+                lastCall = call;
+                call.MakeCurrent();
+                return true;
+            }
+        }
+
+        internal bool TryCount<TArg, TResult>(Type declaringType, string name, TArg argument, out int actual)
+        {
+            lock (this)
+            {
+                actual = 0;
+                if (Materialized || contract != declaringType)
+                    return false;
+
+                if (Find<TArg, TResult>(name, argument) is { } setup)
+                    actual = setup.Count;
+                return true;
+            }
+        }
+
+        /// <summary>Moves setups and history into the SDK before exposing or executing the full pipeline.</summary>
+        IMockRuntime Initialize()
+        {
+            lock (this)
+            {
+                if (runtime != null)
+                    return runtime;
+
+                // DefaultMockRuntime reads IStunt.Behaviors. Isolated capture also
+                // re-enters the proxy while the setup list is being transferred.
+                var defaults = new DefaultValueProvider();
+                pipeline = new BehaviorPipeline(MockInitializer.CreateBehaviors(defaults));
+                var initialized = new DefaultMockRuntime((IStunt)Target);
+                MockInitializer.Configure(initialized, behavior, defaults);
+                while (firstSetup is { } setup)
+                {
+                    setup.Register(initialized);
+                    firstSetup = setup.Next;
+                    setup.Next = null;
+                }
+                while (firstCall is { } call)
+                {
+                    call.Record(initialized);
+                    firstCall = call.NextCall;
+                    call.NextCall = null;
+                }
+                lastSetup = null;
+                lastCall = null;
+                return runtime = initialized;
+            }
+        }
+
+        internal abstract class Call(CompactMock owner) : MockContext.DeferredCall
+        {
+            internal readonly CompactMock Owner = owner;
+            internal Call? NextCall;
+            IMockSetup? captured;
+
+            internal void MakeCurrent() => Publish();
+            protected abstract IMockSetup IdentifyCall(IMockRuntime runtime);
+
+            internal void Record(IMockRuntime runtime)
+            {
+                captured = IdentifyCall(runtime);
+                RecordInvocation(runtime, captured.Invocation);
+            }
+
+            protected override IMockSetup Materialize()
+            {
+                _ = Owner.Runtime;
+                return captured!;
+            }
+        }
+    }
+}

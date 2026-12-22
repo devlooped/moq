@@ -1,0 +1,161 @@
+using System;
+using System.Collections.Generic;
+using Moq.Sdk;
+
+namespace Moq
+{
+    interface IConstantSetup<in TResult>
+    {
+        bool TrySet(TResult result);
+    }
+
+    // User-defined Equals may run arbitrary code. Only compare values with known
+    // object equality semantics while holding the compact mock's lock.
+    static class ExactArgument<T>
+    {
+        internal static readonly bool Supported = typeof(T).IsPrimitive || typeof(T).IsEnum ||
+            typeof(T) == typeof(string) || typeof(T) == typeof(decimal) || typeof(T) == typeof(Guid);
+    }
+
+    abstract class UnarySetup(CompactMock owner) : CompactMock.Call(owner)
+    {
+        internal UnarySetup? Next;
+        internal abstract void Register(IMockRuntime runtime);
+    }
+
+    sealed class UnarySetup<TArg, TResult> : UnarySetup, IValueSetup<Func<TArg, TResult>, TResult>,
+        ITypedSetup, IConstantSetup<TResult>
+    {
+        readonly UnaryMethod<TArg, TResult> method;
+        readonly TArg argument;
+        TArg firstArgument = default!;
+        IMockSetup? setup;
+        bool configured;
+        TResult result = default!;
+
+        internal UnarySetup(CompactMock owner, UnaryMethod<TArg, TResult> method, TArg argument) : base(owner)
+        {
+            this.method = method;
+            this.argument = argument;
+        }
+
+        public bool IsTyped => true;
+
+        public ISetup<Func<TArg, TResult>, TResult> Returns(TResult value)
+            => ReturnsExtension.Returns<Func<TArg, TResult>, TResult>(this, value);
+
+        internal int Count;
+
+        public IMockSetup Sdk
+        {
+            get
+            {
+                _ = Owner.Runtime;
+                return setup!;
+            }
+        }
+
+        internal bool Matches(string name, TArg value)
+            => method.Name == name && EqualityComparer<TArg>.Default.Equals(argument, value);
+
+        // A setup can occupy one slot in the ordered call list. Keep the actual
+        // argument even when it compares equal to the configured value.
+        internal CompactMock.Call RecordCall(TArg value)
+        {
+            if (Count++ != 0)
+                return new SubsequentCall(this, value);
+
+            firstArgument = value;
+            return this;
+        }
+
+        protected override IMockSetup IdentifyCall(IMockRuntime runtime) => Identify(runtime, firstArgument);
+
+        sealed class SubsequentCall(UnarySetup<TArg, TResult> setup, TArg value) : CompactMock.Call(setup.Owner)
+        {
+            protected override IMockSetup IdentifyCall(IMockRuntime runtime) => setup.Identify(runtime, value);
+        }
+
+        public bool TrySet(TResult value)
+        {
+            lock (Owner)
+            {
+                if (Owner.Materialized)
+                    return false;
+
+                result = value;
+                configured = true;
+                return true;
+            }
+        }
+
+        internal bool TryReturn(out TResult value)
+        {
+            value = result;
+            return configured;
+        }
+
+        // Identify intercepts before the pipeline runs. No callback or recorded
+        // call is executed a second time when the SDK view is requested.
+        MockSetup Identify(IMockRuntime runtime, TArg value) => SetupFactory.Identify(runtime, default(TResult),
+            () => method.Invoke(runtime.Object, value), [new ValueMatcher(typeof(TArg), value)]);
+
+        internal override void Register(IMockRuntime runtime)
+        {
+            setup = Identify(runtime, argument);
+            var pipeline = runtime.GetPipeline(setup);
+            if (configured)
+                pipeline.Behaviors.Add(new ReturnsBehavior((object?)result));
+        }
+    }
+
+    sealed class UnaryVerification<TArg, TResult>(
+        Verification path, UnaryMethod<TArg, TResult> method, Arg<TArg> argument)
+        : Verification<TResult>(path, method.Name, null)
+    {
+        internal override MockSetup Identify(IMockRuntime runtime, object target)
+            => SetupFactory.Identify(runtime, default(TResult), () => method.Invoke(target, argument.GetValue()), [argument.ToMatcher()]);
+
+        internal override bool TryCount(out int actual)
+        {
+            actual = 0;
+            return argument.IsExact && ExactArgument<TArg>.Supported &&
+                Compact is { } state &&
+                state.TryCount<TArg, TResult>(method.Contract, method.Name, argument.GetValue(), out actual);
+        }
+    }
+}
+
+namespace Moq.Sdk
+{
+    /// <summary>Shares one generated method invoker across setup and verification.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public sealed class UnaryMethod<TArg, TResult>(Type contract, string name, Action<object, TArg> invoke)
+    {
+        internal Type Contract => contract;
+        internal string Name => name;
+        internal Action<object, TArg> Invoke => invoke;
+
+        /// <summary>Captures a generated single-argument method without a per-setup closure.</summary>
+        public IValueSetup<Func<TArg, TResult>, TResult> Capture(IMock mock, Arg<TArg> argument)
+        {
+            if (mock == null)
+                throw new ArgumentNullException(nameof(mock));
+
+            if (argument.IsExact && ExactArgument<TArg>.Supported &&
+                mock.Object is ICompactMock { Compact: { } state } &&
+                state.TrySetup(this, argument.GetValue()) is { } setup)
+                return setup;
+
+            return CaptureFull(mock, argument);
+        }
+
+        IValueSetup<Func<TArg, TResult>, TResult> CaptureFull(IMock mock, Arg<TArg> argument)
+            => new SetupHandle<Func<TArg, TResult>, TResult>(SetupFactory.CaptureSetup(mock, default(TResult),
+                () => invoke(mock.Object, argument.GetValue()), [argument.ToMatcher()]));
+
+        /// <summary>Selects a generated single-argument method for deferred verification.</summary>
+        public Verification<TResult> Verify(Verification path, Arg<TArg> argument)
+            => new UnaryVerification<TArg, TResult>(path, this, argument);
+    }
+}

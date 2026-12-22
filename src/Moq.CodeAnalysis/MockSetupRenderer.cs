@@ -113,6 +113,7 @@ namespace Moq.CodeAnalysis
             {
                 Compilation = compilation;
                 MockNamespace = compilation.GetCompilationNamespace(mockType.ContainingNamespace)!;
+                HasUnaryCapture = compilation.GetTypeByMetadataName("Moq.Sdk.UnaryMethod`2") != null;
                 Indexers = indexers;
                 Reserved = GetReserved(compilation, mockType);
                 delegateInterfaces = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -125,6 +126,8 @@ namespace Moq.CodeAnalysis
             }
 
             public Compilation Compilation { get; }
+
+            public bool HasUnaryCapture { get; }
 
             public INamespaceSymbol MockNamespace { get; }
 
@@ -406,6 +409,7 @@ namespace Moq.CodeAnalysis
             readonly INamedTypeSymbol type;
             readonly string typeName;
             readonly string delegatesClass;
+            readonly string methodPrefix;
             readonly string extensionClass;
             readonly HashSet<string> reserved;
             readonly bool indexers;
@@ -422,6 +426,8 @@ namespace Moq.CodeAnalysis
             readonly StringBuilder scratch;
             Dictionary<string, string>? aliases;
             HashSet<string>? parameterNames;
+            StringBuilder? unaryFields;
+            int unaryIndex;
             string self;
             bool needsPriority;
 
@@ -440,6 +446,7 @@ namespace Moq.CodeAnalysis
                 delegatesClass = safeName.Replace('.', '_').Replace('-', '_');
                 var hash = Fnv1a(typeName);
                 extensionClass = "MockSetup_" + (hash % ExtensionGroups).ToString(CultureInfo.InvariantCulture);
+                methodPrefix = "__method_" + delegatesClass + "_" + hash.ToString("x8", CultureInfo.InvariantCulture) + "_";
                 reserved = ctx.Reserved;
                 indexers = ctx.Indexers;
                 this.cancellation = cancellation;
@@ -568,6 +575,7 @@ namespace Moq.CodeAnalysis
                 var reservedSignatures = signatures;
                 for (var pass = 0; pass < 2; pass++)
                 {
+                    unaryIndex = 0;
                     verify = pass == 1;
                     signatures = new HashSet<string>(reservedSignatures, StringComparer.Ordinal);
                     for (var i = 0; i < items.Count; i++)
@@ -627,6 +635,8 @@ namespace Moq.CodeAnalysis
                 source.Append("    static partial class ").Append(extensionClass).Append('\n')
                     .Append("    {\n");
 
+                if (unaryFields != null)
+                    source.Append(unaryFields).Append('\n');
                 source.Append(extensions);
                 if (setups.Length > 0)
                     AppendExtension("global::Moq.IMock", setups);
@@ -857,7 +867,11 @@ namespace Moq.CodeAnalysis
                 var name = Escape(method.Name);
                 var typeParameters = typeParams.Length == 0 ? "" : FormatTypeParameters(typeParams);
                 var constraints = typeParams.Length == 0 ? "" : RenderConstraints(typeParams);
-                var setup = GetReturnType(method, typeParameters, constraints, out var capture);
+                var unary = !qualified && ctx.HasUnaryCapture && type.TypeKind == TypeKind.Interface && plan.Cast == null &&
+                    !method.IsGenericMethod && !method.ReturnsVoid && method.ReturnType.IsValueType &&
+                    parameters.Length == 1 && parameters[0] is { RefKind: RefKind.None, IsOptional: false, IsParams: false } &&
+                    parameters[0].Type.TypeKind != TypeKind.Dynamic && CanUseStandardDelegate(parameters);
+                var setup = GetReturnType(method, typeParameters, constraints, unary, out var capture);
                 if (!method.IsGenericMethod)
                     setup = Alias(setup);
 
@@ -871,6 +885,7 @@ namespace Moq.CodeAnalysis
                     constraints,
                     setup,
                     capture,
+                    unary,
                     expandParams: plan.HasParamsArray,
                     requireAllParameters: false);
 
@@ -889,6 +904,7 @@ namespace Moq.CodeAnalysis
                             constraints,
                             setup,
                             capture,
+                            unary: false,
                             expandParams: false,
                             requireAllParameters: true);
                     }
@@ -961,6 +977,7 @@ namespace Moq.CodeAnalysis
                 string constraints,
                 string setup,
                 string capture,
+                bool unary,
                 bool expandParams,
                 bool requireAllParameters)
             {
@@ -978,6 +995,29 @@ namespace Moq.CodeAnalysis
                 }
 
                 members.Append(')').Append(constraints).Append('\n');
+
+                if (unary)
+                {
+                    var input = parameters[0];
+                    // Both passes visit ordinary methods in the same order. Share
+                    // one strongly typed invoker across setup and verification.
+                    var field = methodPrefix + (unaryIndex++).ToString(CultureInfo.InvariantCulture);
+                    while (field == input.Name || names.ContainsKey(field))
+                        field += "_";
+                    if (!verify)
+                    {
+                        unaryFields ??= new StringBuilder();
+                        var descriptor = Alias("global::Moq.Sdk.UnaryMethod<" + ctx.FormatType(input.Type) + ", " + ctx.FormatType(method.ReturnType) + ">");
+                        unaryFields.Append("        static readonly ").Append(descriptor)
+                            .Append(' ').Append(field).Append(" = new(typeof(").Append(Alias(typeName)).Append("), \"")
+                            .Append(method.Name).Append("\", static (target, value) => ");
+                        AppendCast(unaryFields, "target", Alias(typeName));
+                        unaryFields.Append('.').Append(name).Append("(value));\n");
+                    }
+                    members.Append("                => ").Append(field).Append(verify ? ".Verify(" : ".Capture(")
+                        .Append(self).Append(", ").Append(Escape(input.Name)).Append(");\n\n");
+                    return;
+                }
 
                 if (parameters.Length == 0)
                 {
@@ -1032,7 +1072,7 @@ namespace Moq.CodeAnalysis
             /// <summary>
             /// Gets the type of the setup or verification of a method, and the start of the call that creates it.
             /// </summary>
-            string GetReturnType(IMethodSymbol method, string typeParameters, string constraints, out string capture)
+            string GetReturnType(IMethodSymbol method, string typeParameters, string constraints, bool unary, out string capture)
             {
                 if (verify)
                 {
@@ -1044,6 +1084,12 @@ namespace Moq.CodeAnalysis
                 var recursive = !method.ReturnsVoid && ctx.IsRecursive(method.ReturnType);
                 var arguments = "<" + SetupArguments(method, typeParameters, constraints) + ">";
                 capture = Factory + (recursive ? ".RecursiveCapture" : ".Capture") + arguments + "(" + self + ", ";
+                // Bind constant returns without considering the async and delegate
+                // extension overloads. Keep their precedence for other result types.
+                if (unary && (method.ReturnType.TypeKind == TypeKind.Enum ||
+                    method.ReturnType.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_Double))
+                    return "global::Moq.IValueSetup" + arguments;
+
                 return (recursive ? RecursiveSetup : Setup) + arguments;
             }
 

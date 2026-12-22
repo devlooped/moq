@@ -33,6 +33,16 @@ namespace Moq
     }
 
     /// <summary>
+    /// A typed setup with a directly callable constant return. Factory and handler
+    /// overloads remain available through <see cref="ReturnsExtension"/>.
+    /// </summary>
+    public interface IValueSetup<TDelegate, TResult> : ISetup<TDelegate, TResult>
+    {
+        /// <summary>Sets the return value for matching invocations.</summary>
+        ISetup<TDelegate, TResult> Returns(TResult value);
+    }
+
+    /// <summary>
     /// A setup of a member through a custom delegate matching its signature, typically 
     /// used to access and set ref/out arguments. See <see cref="Syntax.SetupRef{TDelegate}(TDelegate)"/>.
     /// </summary>

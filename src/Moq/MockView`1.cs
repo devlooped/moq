@@ -18,7 +18,8 @@ namespace Moq
     public class MockView<T> : IMock<T> where T : class
     {
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-        readonly IMockRuntime runtime;
+        readonly IMockRuntime? initialized;
+        IMockRuntime Runtime => initialized ?? MockRuntime.Get(Object);
 
         /// <summary>
         /// Initializes the view over the given mocked <paramref name="instance"/>.
@@ -27,7 +28,8 @@ namespace Moq
         public MockView(T instance)
         {
             Object = instance ?? throw new ArgumentNullException(nameof(instance));
-            runtime = MockRuntime.Get(instance);
+            if (instance is not ICompactMock { Compact: not null })
+                initialized = MockRuntime.Get(instance);
         }
 
         /// <inheritdoc />
@@ -39,22 +41,22 @@ namespace Moq
         /// <inheritdoc />
         public MockBehavior Behavior
         {
-            get => runtime.Behavior;
-            set => runtime.Behavior = value;
+            get => Runtime.Behavior;
+            set => Runtime.Behavior = value;
         }
 
         /// <inheritdoc />
         public DefaultValueProvider DefaultValue
         {
-            get => runtime.DefaultValue;
-            set => runtime.DefaultValue = value;
+            get => Runtime.DefaultValue;
+            set => Runtime.DefaultValue = value;
         }
 
         /// <inheritdoc />
         public bool CallBase
         {
-            get => MockRuntimeExtensions.GetCallBase(runtime);
-            set => MockRuntimeExtensions.SetCallBase(runtime, value);
+            get => MockRuntimeExtensions.GetCallBase(Runtime);
+            set => MockRuntimeExtensions.SetCallBase(Runtime, value);
         }
     }
 }

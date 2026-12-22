@@ -21,11 +21,14 @@ namespace Moq
     }
 
     [DebuggerDisplay("{Sdk}")]
-    class SetupHandle<TDelegate, TResult>(IMockSetup setup, bool IsTyped = true) : ISetup<TDelegate, TResult>, ITypedSetup
+    class SetupHandle<TDelegate, TResult>(IMockSetup setup, bool IsTyped = true) : IValueSetup<TDelegate, TResult>, ITypedSetup
     {
         public IMockSetup Sdk => setup;
 
         public bool IsTyped { get; } = IsTyped;
+
+        ISetup<TDelegate, TResult> IValueSetup<TDelegate, TResult>.Returns(TResult value)
+            => ReturnsExtension.Returns<TDelegate, TResult>(this, value);
     }
 
     /// <summary>

@@ -12,20 +12,33 @@ namespace Moq
         readonly Verification? parent;
         readonly string name;
         readonly Func<IMockRuntime, object, MockSetup>? identify;
+        // A path uses the same target throughout. Resolve the proxy's compact
+        // storage once, even when the caller verifies several different members.
         readonly object root;
 
         internal Verification(object root)
         {
-            this.root = root;
+            this.root = (root as ICompactMock)?.Compact ?? root;
             name = string.Empty;
         }
 
-        internal Verification(Verification parent, string name, Func<IMockRuntime, object, MockSetup> identify)
+        internal Verification(Verification parent, string name, Func<IMockRuntime, object, MockSetup>? identify)
         {
             this.parent = parent;
             root = parent.root;
             this.name = name;
             this.identify = identify;
+        }
+
+        internal CompactMock? Compact => root as CompactMock;
+        object Target => Compact?.Target ?? root;
+
+        internal virtual MockSetup Identify(IMockRuntime runtime, object target) => identify!(runtime, target);
+
+        internal virtual bool TryCount(out int actual)
+        {
+            actual = 0;
+            return false;
         }
 
         /// <summary>Requires one or more matching calls.</summary>
@@ -47,11 +60,26 @@ namespace Moq
             if (parent == null)
                 throw new InvalidOperationException("Select a member to verify.");
 
+            if (parent.parent != null || !TryCount(out var actual))
+                actual = CountHistory();
+
+            if (minimum ? actual < count : actual != count)
+            {
+                var path = name;
+                for (var step = parent; step.parent != null; step = step.parent)
+                    path = step.name + "." + path;
+                throw new VerifyException(MockRuntime.Get(Target), Array.Empty<IMockSetup>(), $"Expected {(minimum ? "at least " : "")}{count} calls to {path}, found {actual}.");
+            }
+        }
+
+        int CountHistory()
+        {
             var steps = new Stack<Verification>();
             for (var step = this; step.parent != null; step = step.parent)
                 steps.Push(step);
 
-            var targets = new Dictionary<IMockRuntime, object>(RuntimeComparer.Instance) { [MockRuntime.Get(root)] = root };
+            var rootTarget = Target;
+            var targets = new Dictionary<IMockRuntime, object>(RuntimeComparer.Instance) { [MockRuntime.Get(rootTarget)] = rootTarget };
             var actual = 0;
             foreach (var step in steps)
             {
@@ -67,7 +95,7 @@ namespace Moq
                     if (!ReferenceEquals(step, this) && !MockRecordingBehavior.TracksReturns(runtime))
                         throw new InvalidOperationException("Return history is unavailable for " + step.name);
 
-                    var setup = step.identify!(runtime, target.Value);
+                    var setup = step.Identify(runtime, target.Value);
                     foreach (var call in runtime.Invocations)
                     {
                         if (!setup.AppliesTo(call))
@@ -81,11 +109,7 @@ namespace Moq
                 targets = children;
             }
 
-            if (minimum ? actual < count : actual != count)
-            {
-                var path = string.Join(".", steps.Select(step => step.name));
-                throw new VerifyException(MockRuntime.Get(root), Array.Empty<IMockSetup>(), $"Expected {(minimum ? "at least " : "")}{count} calls to {path}, found {actual}.");
-            }
+            return actual;
         }
 
         sealed class RuntimeComparer : IEqualityComparer<IMockRuntime>
@@ -100,7 +124,7 @@ namespace Moq
     public class Verification<T> : Verification
     {
         internal Verification(object root) : base(root) { }
-        internal Verification(Verification parent, string name, Func<IMockRuntime, object, MockSetup> identify)
+        internal Verification(Verification parent, string name, Func<IMockRuntime, object, MockSetup>? identify)
             : base(parent, name, identify) { }
     }
 
@@ -133,7 +157,11 @@ namespace Moq.Sdk
     {
         /// <summary>Starts verification at a mock root.</summary>
         public static Verification<T> Verify<T>(IMock<T> mock) where T : class
-            => mock is IRecursiveHandle ? throw new InvalidOperationException("Verify starts at the root mock.") : new(mock.Object);
+        {
+            if (mock is IRecursiveHandle)
+                throw new InvalidOperationException("Verify starts at the root mock.");
+            return new(mock.Object);
+        }
 
         static Func<IMockRuntime, object, MockSetup> Segment<T>(Action<T> invoke, IArgumentMatcher[] matchers)
         {

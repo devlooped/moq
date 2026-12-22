@@ -116,6 +116,8 @@ namespace Moq
 
         internal T GetValue() => kind == ArgKind.Value ? value! : default!;
 
+        internal bool IsExact => kind != ArgKind.Matcher;
+
         internal T GetValue(T defaultValue) => kind switch
         {
             ArgKind.Default => defaultValue,

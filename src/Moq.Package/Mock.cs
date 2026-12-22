@@ -31,6 +31,6 @@ namespace Moq
         /// lookup the mock type in the assembly defining this class.
         /// </summary>
         internal static T Create<T>(MockBehavior behavior, object[] constructorArgs, params Type[] interfaces) where T : class
-            => (T)MockInitializer.Create(() => MockFactory.Default.CreateMock(typeof(Mock).Assembly, typeof(T), interfaces, constructorArgs), behavior);
+            => MockInitializer.CreateRegistered<T>(typeof(Mock).Assembly, behavior, interfaces, constructorArgs);
     }
 }
