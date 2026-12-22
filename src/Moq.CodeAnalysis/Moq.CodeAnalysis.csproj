@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Moq.CompiledProxy" />
     <PackageReference Include="NuGetizer" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.Common" Pack="false" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Pack="false" />

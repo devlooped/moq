@@ -3,8 +3,8 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -70,8 +70,6 @@ namespace Moq.CodeAnalysis
         /// </summary>
         internal const int ExtensionMembersVersion = 1400;
 
-        static readonly ConditionalWeakTable<Compilation, Lazy<SetupCompilationInfo>> compilationInfos = new();
-
         /// <summary>
         /// Reported when the project's C# version does not support extension members.
         /// </summary>
@@ -135,10 +133,7 @@ namespace Moq.CodeAnalysis
         /// <inheritdoc />
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
-            var discovered = context.SyntaxProvider
-                .CreateSyntaxProvider(
-                    static (node, _) => node is CompilationUnitSyntax,
-                    static (context, cancellation) => GetFileDiscovery(context, cancellation));
+            var discovered = context.CompilationProvider.SelectMany(DiscoverFiles);
 
             var types = discovered
                 .SelectMany(static (file, _) => file.Types.AsImmutableArray())
@@ -327,15 +322,35 @@ namespace Moq.CodeAnalysis
             return new EquatableArray<AmbiguousPathInfo>(ImmutableArray.Create(sorted));
         }
 
-        static FileDiscoveryResult GetFileDiscovery(GeneratorSyntaxContext context, CancellationToken cancellation)
+        static ImmutableArray<FileDiscoveryResult> DiscoverFiles(Compilation compilation, CancellationToken cancellation)
         {
-            if (context.Node is not CompilationUnitSyntax unit)
-                return FileDiscoveryResult.Empty;
-
-            var info = compilationInfos.GetValue(
-                context.SemanticModel.Compilation,
-                static c => new Lazy<SetupCompilationInfo>(() => new SetupCompilationInfo(c), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+            var info = new SetupCompilationInfo(compilation);
             if (!info.HasMoq)
+                return ImmutableArray<FileDiscoveryResult>.Empty;
+
+            // Discovery needs the current compilation even for unchanged files (aliases,
+            // overloads and mock roots can change elsewhere). Keep results in tree order
+            // so downstream incremental steps can reuse their value-equatable inputs.
+            var trees = compilation.SyntaxTrees.ToArray();
+            var results = new FileDiscoveryResult[trees.Length];
+            void Discover(int i)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                results[i] = GetFileDiscovery(compilation.GetSemanticModel(trees[i]), info, cancellation);
+            }
+
+            if (trees.Length >= 8 && compilation.Options.ConcurrentBuild)
+                Parallel.For(0, trees.Length, new ParallelOptions { CancellationToken = cancellation }, Discover);
+            else
+                for (var i = 0; i < trees.Length; i++)
+                    Discover(i);
+
+            return ImmutableArray.CreateRange(results);
+        }
+
+        static FileDiscoveryResult GetFileDiscovery(SemanticModel semantic, SetupCompilationInfo info, CancellationToken cancellation)
+        {
+            if (semantic.SyntaxTree.GetRoot(cancellation) is not CompilationUnitSyntax unit)
                 return FileDiscoveryResult.Empty;
 
             HashSet<string>? localAliases = null;
@@ -345,7 +360,6 @@ namespace Moq.CodeAnalysis
                     (localAliases ??= new HashSet<string>(StringComparer.Ordinal)).Add(alias);
             }
 
-            var semantic = context.SemanticModel;
             HashSet<INamedTypeSymbol>? found = null;
             Dictionary<(int ScopePos, string Text), ITypeSymbol?>? typeCache = null;
             Dictionary<(int ScopePos, string Text), ISymbol?>? receiverCache = null;

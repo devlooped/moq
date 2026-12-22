@@ -77,11 +77,14 @@ file) avoids binding method bodies and expressions that cannot reach a mock:
   once per enclosing lambda).
 
 `MockSetupGenerator` (`src/Moq.CodeAnalysis`) and `MockCandidatesProvider` (`src/Moq.CompiledProxy`)
-share `MockChainDiscovery` (`src/Moq.CodeAnalysis/MockChainDiscovery.cs`) to walk observed typed
-setup and verification chains from the input compilation without binding another generator's output.
-`MockSetupGenerator` renders extension members in parallel via `MockSetupRenderer.RenderBatch` with
-shared symbol-formatting caches and pooled `StringBuilder`s, and emits `MOQ012` when an observed
-chain member is ambiguous. `MockCandidatesProvider` registers child proxies only for setup
+share `MockChainDiscovery` in `Moq.CodeAnalysis.dll`. Its per-compilation index caches completed
+walks of the input syntax trees for both generators. The walks discover observed typed setup and
+verification chains without binding another generator's output.
+`MockSetupGenerator` discovers chains in parallel across syntax trees when concurrent compilation
+is enabled. It returns results in tree order so incremental steps can reuse unchanged inputs.
+`MockSetupRenderer.RenderBatch` renders extension members in parallel with shared symbol-formatting
+caches and pooled `StringBuilder`s. The generator reports `MOQ012` when an observed chain member
+is ambiguous. `MockCandidatesProvider` registers child proxies only for setup
 navigation paths, never for verification-only paths.
 
 A member returning an array or a type parameter is not a candidate. Stunts fails the whole
@@ -120,18 +123,19 @@ pipeline of a stunt. A run-time proxy does not send its constructor through the 
 ### Packaging the generator
 
 `Moq.CompiledProxy` is built into the `Moq` package and has no NuGet package of its own. It
-references only `Stunts.CompiledProxy`, which brings the compiler API, `Stunts` and
+references `Moq.Sdk`, `Moq.CodeAnalysis`, and `Stunts.CompiledProxy`. The latter brings the compiler API, `Stunts` and
 `Stunts.CodeAnalysis`, turns on `EnforceExtendedAnalyzerRules` and keeps itself out of the package
 NuGetizer builds. Both `StuntGenerator` and `MockGenerator` implement `IIncrementalGenerator`
 (`Moq.CompiledProxy` treats `RS1038` and `RS1042` as errors). The `Moq` package ships
-`tools/netstandard2.0/Moq.CompiledProxy.dll` and none of its dependencies, and does not depend on
+`tools/netstandard2.0/Moq.CompiledProxy.dll` and does not depend on
 `Moq.DynamicProxy` or `Stunts.DynamicProxy`.
 
 The compiler resolves the dependencies of an analyzer among the analyzers of the project, not among
 the files next to it. In a consumer they are all there already: `Stunts.dll` and
 `Stunts.CodeAnalysis.dll` in `analyzers/dotnet` of the Stunts package, `Stunts.CompiledProxy.dll`
-added by the `ResolveCompileTimeStunts` target of `Stunts.targets`, and `Moq.Sdk.dll` in
-`analyzers/dotnet` of the Moq package. `AddMockGenerator` in `Moq.targets` runs after that target and
+added by the `ResolveCompileTimeStunts` target of `Stunts.targets`, and the Moq package supplies
+`analyzers/dotnet/Moq.Sdk.dll` and `analyzers/dotnet/cs/Moq.CodeAnalysis.dll`.
+`AddMockGenerator` in `Moq.targets` runs after that target and
 adds `Moq.CompiledProxy.dll` only when it added the Stunts one. A copy of `Stunts.CompiledProxy.dll`
 added as an analyzer would run the Stunts generator twice.
 
