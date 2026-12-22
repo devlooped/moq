@@ -1,5 +1,19 @@
 # Moq design notes
 
+## Website and package icon
+
+The Lunet site lives in `docs/`. The [build instructions](readme.md#building-the-documentation)
+cover local preview. The guide documents generated members and the `Mock` classes shipped
+as source. Lunet builds the API reference from the Moq and Moq.Sdk projects.
+
+The header and favicon use `docs/img/moq.svg`. When changing the logo, export a 512px
+PNG to `docs/img/moq.png` for social previews and copy it to `src/icon.png`. The shared
+pack targets include that file in both Moq and Moq.DynamicProxy.
+
+The charts read `docs/data/samples.csv` from a single benchmark run. When refreshing the
+data, update the run details, highlights and fallback table in `docs/guide/benchmarks.md`
+from the same run's configuration and summary.
+
 ## Stunts dependency
 
 Moq builds on [Stunts](https://github.com/devlooped/stunts). `StuntsVersion` in `src/Directory.Packages.props`

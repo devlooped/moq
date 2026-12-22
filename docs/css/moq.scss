@@ -1,0 +1,230 @@
+// The Moq wordmark uses gold on black. Use darker ochre for links on light surfaces.
+@mixin palette($bg, $fg, $panel, $raised, $link, $muted, $teal, $berry) {
+    --lunet-color-background: #{$bg};
+    --lunet-color-background-rgb: #{red($bg)}, #{green($bg)}, #{blue($bg)};
+    --lunet-color-foreground: #{$fg};
+    --lunet-color-foreground-rgb: #{red($fg)}, #{green($fg)}, #{blue($fg)};
+    --lunet-color-surface-1: #{$panel};
+    --lunet-color-surface-2: #{$raised};
+    --lunet-color-border: #{rgba($fg, .15)};
+    --lunet-color-border-strong: #{rgba($fg, .32)};
+    --lunet-color-blue: #{$link};
+    --lunet-color-bright-blue: #{$link};
+    --lunet-color-cursor: #{$link};
+    --lunet-color-cyan: #{$teal};
+    --lunet-color-magenta: #{$berry};
+    --lunet-code-bg: #{$panel};
+    --lunet-code-inline-bg: #{$raised};
+    --lunet-code-selection-bg: #{rgba(#ffcc00, .3)};
+    --lunet-blockquote-bg: #{$panel};
+    --lunet-blockquote-border: #ffcc00;
+    --lunet-prism-text: #{$fg};
+    --lunet-prism-inline-color: #{$link};
+    --lunet-prism-comment: #{$muted};
+    --lunet-prism-punctuation: #{$muted};
+    --lunet-prism-function: #{$link};
+    --lunet-prism-keyword: #{$berry};
+    --lunet-prism-keyword-alt: #{$berry};
+    --lunet-prism-string: #{$teal};
+    --lunet-prism-class-name: #{$teal};
+    --lunet-prism-number: #{$link};
+    --lunet-prism-operator: #{$fg};
+    --lunet-prism-toolbar-foreground: #{$muted};
+    --bs-primary: #{$link};
+    --bs-primary-rgb: #{red($link)}, #{green($link)}, #{blue($link)};
+    --bs-link-color-rgb: var(--bs-primary-rgb);
+    --bs-link-hover-color-rgb: var(--lunet-color-foreground-rgb);
+    --bs-code-color: #{$link};
+    --moq-muted: #{$muted};
+}
+
+:root, :root[data-bs-theme="light"] {
+    @include palette(#fffefa, #1c1c1c, #f7f5ee, #eeeade, #825500, #635f58, #006a66, #96345c);
+}
+
+@mixin night {
+    @include palette(#1c1c1c, #f0e7d5, #252523, #32312c, #ffcc00, #bbb5a6, #76ded0, #ffa2bd);
+}
+
+:root[data-bs-theme="dark"] { @include night; }
+@media (prefers-color-scheme: dark) {
+    :root[data-lunet-theme-mode="system"]:not([data-bs-theme]) { @include night; }
+}
+
+.btn-primary, .btn-info {
+    --bs-btn-bg: #ffcc00;
+    --bs-btn-border-color: #ffcc00;
+    --bs-btn-color: #161612;
+    --bs-btn-hover-bg: #ffda47;
+    --bs-btn-hover-border-color: #ffda47;
+    --bs-btn-hover-color: #161612;
+    --bs-btn-active-bg: #edb900;
+    --bs-btn-active-border-color: #edb900;
+    --bs-btn-active-color: #161612;
+    --bs-btn-focus-shadow-rgb: var(--bs-primary-rgb);
+    font-weight: 600;
+}
+
+.btn-outline-secondary {
+    --bs-btn-color: var(--moq-muted);
+    --bs-btn-border-color: var(--lunet-color-border-strong);
+}
+
+.nav-pills {
+    --bs-nav-pills-link-active-bg: #ffcc00;
+    --bs-nav-pills-link-active-color: #161612;
+}
+
+#lunet .navbar .lunet-logo {
+    height: 40px;
+}
+
+#lunet .navbar .navbar-right {
+    .navbar-nav {
+        flex-direction: row;
+        gap: .5rem;
+        li { margin-right: 0; }
+    }
+
+    .lunet-theme-toggle, .navbar-nav a.btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 0;
+        gap: 0;
+        padding: .375rem .75rem;
+        font-size: 1rem;
+        line-height: 1.5;
+        .bi { margin-right: 0; padding: 0; }
+    }
+
+    .lunet-theme-toggle {
+        border-radius: var(--bs-border-radius);
+        [data-lunet-theme-toggle-label], &::after { display: none; }
+    }
+}
+
+.moq-hero {
+    display: grid;
+    align-items: center;
+    gap: 2.5rem;
+    padding: clamp(2rem, 6vw, 5rem) 0;
+    grid-template-columns: minmax(0, 1fr);
+
+    @media (min-width: 992px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    h1 {
+        font-size: clamp(2.25rem, 4.3vw, 4.2rem);
+        font-weight: 800;
+        line-height: 1.06;
+        letter-spacing: -.045em;
+        margin-bottom: 1.3rem;
+
+        span { color: var(--lunet-color-blue); }
+    }
+
+    .lead { max-width: 32rem; margin-bottom: 1.6rem; }
+}
+
+.moq-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: .7rem;
+    font: 600 .9rem var(--bs-font-monospace);
+
+    &::before {
+        content: "";
+        background: #ffcc00;
+        width: 2.6rem;
+        height: .32rem;
+    }
+}
+
+.moq-editor {
+    @include night;
+    overflow: hidden;
+    background: #252523;
+    border: 1px solid #393833;
+    border-radius: 1rem;
+    box-shadow: .55rem .55rem 0 #ffcc00;
+    margin-right: .6rem;
+
+    .moq-file {
+        display: flex;
+        align-items: center;
+        gap: .8rem;
+        background: black;
+        color: white;
+        padding: .25rem 1.3rem;
+        font: .9rem var(--bs-font-monospace);
+        span { margin-left: auto; color: #ffcc00; }
+    }
+
+    pre[class*="language-"] { margin: 0; padding: 1.4rem; border: 0; }
+}
+
+.moq-examples {
+    margin: 1.5rem 0 3rem;
+    .nav-link { color: inherit; }
+    .nav-link.active {
+        border-color: var(--lunet-color-border);
+        background: var(--lunet-code-bg);
+        color: var(--lunet-color-blue);
+        box-shadow: inset 0 3px #ffcc00;
+    }
+    pre[class*="language-"] { margin-top: 0; border-top-left-radius: 0; }
+}
+
+.moq-links, .moq-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 1rem;
+    margin: 1.6rem 0;
+
+    > * {
+        padding: 1.2rem;
+        border: 1px solid var(--lunet-color-border);
+        border-radius: .85rem;
+        background: var(--lunet-color-surface-1);
+        color: var(--moq-muted);
+        text-decoration: none;
+    }
+    a:hover, a:focus-visible { border-color: var(--lunet-color-blue); }
+    i { color: var(--lunet-color-blue); font-size: 1.5rem; }
+    strong { display: block; margin: .4rem 0; color: var(--lunet-color-foreground); font-size: 1.2rem; }
+}
+
+.moq-stats strong {
+    color: var(--lunet-color-blue);
+    font-size: 1.7rem;
+    letter-spacing: -.03em;
+}
+
+.moq-chart {
+    margin: 1.5rem 0;
+    padding: 1rem;
+    border: 1px solid var(--lunet-color-border);
+    border-radius: .9rem;
+    background: var(--lunet-color-surface-1);
+    font-variant-numeric: tabular-nums;
+
+    .controls { display: flex; flex-wrap: wrap; gap: .8rem; }
+    label { font-size: .85rem; color: var(--moq-muted); flex: 1 1 9rem; }
+    select { margin-top: .25rem; }
+    p { margin: 0; font-size: .9rem; }
+    svg { display: block; max-width: 100%; }
+}
+
+.js-toc-content table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 576px) {
+    .api-dotnet-members .api-dotnet-member-title { flex: 0 0 15rem; max-width: none; }
+    .api-dotnet-members .api-dotnet-member-summary { max-width: none; text-align: left; }
+}

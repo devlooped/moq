@@ -1,0 +1,53 @@
+extend "lunet-io/templates"
+
+site_project_baseurl = "https://www.devlooped.com"
+site_project_basepath = "/moq"
+site_project_name = "Moq"
+site_project_description = "Mocking for .NET. Learn how to create mocks, configure typed setups and verify calls with the Moq 5 preview."
+site_project_logo_path = "/img/moq.svg"
+site_project_favicon_path = "/img/moq.svg"
+site_project_package_id = "Moq"
+site_project_github_user = "devlooped"
+site_project_github_repo = "moq"
+site_project_owner_name = "Daniel Cazzulino"
+site_project_owner_alias = "kzu"
+site_project_owner_url = "https://github.com/kzu"
+
+template_theme_override_styles = ["/css/moq.scss"]
+template_footer_ownership_html = "Copyright &copy; Daniel Cazzulino and Contributors"
+template_footer_content_license_html = "- <a href=\"https://github.com/devlooped/moq/blob/main/license.txt\">MIT</a> license, use under the <a href=\"https://github.com/devlooped/moq/blob/main/osmfeula.txt\">OSMF EULA</a>"
+
+site_project_init
+
+with cards
+    twitter.card = "summary"
+    twitter.user = "kzu"
+    twitter.image = "/img/moq.png"
+    og.image = "/img/moq.png"
+end
+
+# The Mock classes ship as source files and are covered in the guide.
+with api.dotnet
+    title = "Moq API reference"
+    path = "/api"
+    menu_name = "api"
+    menu_title = "<i class='bi bi-braces' aria-hidden='true'></i> API reference"
+    config = "Release"
+    properties = { TargetFramework: "netstandard2.0" }
+    external_apis = [
+        { uid_prefix: "Stunts", url: "https://www.devlooped.com/stunts/api/" }
+    ]
+    projects = [
+        { name: "Moq", path: "../src/Moq/Moq.csproj" },
+        { name: "Moq.Sdk", path: "../src/Moq.Sdk/Moq.Sdk.csproj" }
+    ]
+end
+
+# Keep the original design notes available on GitHub.
+excludes.add "/*.ps1"
+excludes.add "/MoqSdk.md"
+excludes.add "/Overview.md"
+excludes.add "/Stunts*.md"
+excludes.add "/setup-migration.md"
+excludes.add "/img/MockSdk*"
+excludes.add "/img/Stunts*"
