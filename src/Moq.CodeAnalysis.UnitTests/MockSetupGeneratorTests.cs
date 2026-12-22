@@ -137,6 +137,60 @@ namespace Moq.CodeAnalysis.UnitTests
         }
 
         [Fact]
+        public void ContractsSharingAnExtensionClassKeepDistinctInvokers()
+        {
+            var contracts = string.Join("\n", Enumerable.Range(0, 65).Select(i =>
+                $"public interface ILookup{i} {{ int Read(int key); }}"));
+            var calls = string.Join("\n", Enumerable.Range(0, 65).Select(i =>
+                $"var m{i} = new Mock<ILookup{i}>(); m{i}.Read(1).Returns({i}); m{i}.Verify.Read(1).Once();"));
+            var source = $$"""
+                using Moq;
+                {{contracts}}
+                namespace Moq { public class __MoqType1 { } }
+                public interface IMixed
+                {
+                    T Map<T>(T __MoqType0);
+                    int Read(ref int key);
+                }
+                static class Usage
+                {
+                    static void Run()
+                    {
+                        {{calls}}
+                        var mixed = new Mock<IMixed>();
+                        mixed.Map<int>(1).Returns(2);
+                    }
+                }
+                """;
+            var result = new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(source), out var output);
+            Assert.Contains("using __MoqType", GetSource(result, "ILookup0"));
+            Assert.DoesNotContain("using __MoqType1 =", GetSource(result, "IMixed"));
+
+            var groups = Enumerable.Range(0, 65)
+                .Select(i => GeneratedMembers(output, "ILookup" + i, "Read").Select(m => m.ContainingType.Name).Distinct().Single())
+                .Distinct().Count();
+            Assert.InRange(groups, 2, 64);
+        }
+
+        [Fact]
+        public void PredicateForwardersCanShareNamesWithParameters()
+        {
+            var source = """
+                using Moq;
+                public interface ILookup { int Read(int Read); int mock(int key); }
+                static class Usage
+                {
+                    static void Run(IMock<ILookup> lookup)
+                    {
+                        lookup.Read(k => k > 0).Returns(5);
+                        lookup.Verify.mock(k => k > 0).Never();
+                    }
+                }
+                """;
+            new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(source), out _);
+        }
+
+        [Fact]
         public void DiscoversMockedTypesFromMockReferencesAndCreations()
         {
             var result = new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
@@ -241,9 +295,8 @@ namespace Moq.CodeAnalysis.UnitTests
         {
             new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(Calculator, Usage("Sample.ICalculator")), out var output);
 
-            var block = Assert.Single(Blocks(output, "Sample.ICalculator"));
-            string TypeOf(string name, int parameters = -1) => block.GetMembers(name)
-                .Where(x => parameters == -1 || x is IMethodSymbol method && method.Parameters.Length == parameters)
+            string TypeOf(string name, int parameters = -1) => GeneratedMembers(output, "Sample.ICalculator", name)
+                .Where(x => parameters == -1 || x is IMethodSymbol method && LogicalParameters(method).Length == parameters)
                 .Select(x => x is IMethodSymbol method ? method.ReturnType : ((IPropertySymbol)x).Type)
                 .Select(x => x.ToDisplayString())
                 .Distinct()
@@ -267,7 +320,7 @@ namespace Moq.CodeAnalysis.UnitTests
 
             Assert.Contains(
                 """
-                            public global::Moq.ISetup<global::System.Func<int, int, int>, int> Add(global::Moq.Arg<int> x, global::Moq.Arg<int> y)
+                            public static global::Moq.ISetup<global::System.Func<int, int, int>, int> Add(this global::Moq.IMock<global::Sample.ICalculator> mock, global::Moq.Arg<int> x, global::Moq.Arg<int> y)
                             {
                                 var __arg0 = global::Moq.Sdk.SetupFactory.Value(x);
                                 var __arg1 = global::Moq.Sdk.SetupFactory.Value(y);
@@ -279,16 +332,16 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Contains(
                 """
                             [global::System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
-                            public global::Moq.ISetup<global::System.Func<int, int, int>, int> Add(global::Moq.Arg<int> x, global::System.Predicate<int> y)
-                                => mock.Add(x, global::Moq.Arg<int>.Is(y));
+                            public static global::Moq.ISetup<global::System.Func<int, int, int>, int> Add(this global::Moq.IMock<global::Sample.ICalculator> mock, global::Moq.Arg<int> x, global::System.Predicate<int> y)
+                                => Add(mock, x, global::Moq.Arg<int>.Is(y));
                 """.Replace("\r\n", "\n"),
                 source);
 
             Assert.Contains(
                 """
                             [global::System.Runtime.CompilerServices.OverloadResolutionPriority(-2)]
-                            public global::Moq.ISetup<global::System.Func<int, int, int>, int> Add(global::System.Predicate<int> x, global::System.Predicate<int> y)
-                                => mock.Add(global::Moq.Arg<int>.Is(x), global::Moq.Arg<int>.Is(y));
+                            public static global::Moq.ISetup<global::System.Func<int, int, int>, int> Add(this global::Moq.IMock<global::Sample.ICalculator> mock, global::System.Predicate<int> x, global::System.Predicate<int> y)
+                                => Add(mock, global::Moq.Arg<int>.Is(x), global::Moq.Arg<int>.Is(y));
                 """.Replace("\r\n", "\n"),
                 source);
 
@@ -410,8 +463,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 """,
                 Usage("IArities")), out var output);
 
-            var block = Assert.Single(Blocks(output, "IArities"));
-            int CountOf(string name) => block.GetMembers(name).OfType<IMethodSymbol>().Count();
+            int CountOf(string name) => GeneratedMembers(output, "IArities", name).OfType<IMethodSymbol>().Count();
 
             Assert.Equal(1, CountOf("Zero"));
             Assert.Equal(2, CountOf("One"));                     // main + 1 single
@@ -424,13 +476,13 @@ namespace Moq.CodeAnalysis.UnitTests
 
             Assert.Equal(
                 new[] { 0, -1, -1, -2 },
-                Priorities(block, "Two"));
+                Priorities(output, "IArities", "Two"));
             Assert.Equal(
                 new[] { 0, -1, -1, -1 },
-                Priorities(block, "Three"));
+                Priorities(output, "IArities", "Three"));
             Assert.Equal(
                 new[] { 0, 0, -1, -1, -2 },
-                Priorities(block, "TwoWithParams"));
+                Priorities(output, "IArities", "TwoWithParams"));
         }
 
         [Fact]
@@ -464,25 +516,24 @@ namespace Moq.CodeAnalysis.UnitTests
 
             new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(usage), out var output);
 
-            var block = Assert.Single(Blocks(output, "IClient"));
-            var connectOverloads = block.GetMembers("Connect").OfType<IMethodSymbol>().ToArray();
+            var connectOverloads = GeneratedMembers(output, "IClient", "Connect").OfType<IMethodSymbol>().ToArray();
             Assert.Equal(4, connectOverloads.Length); // main + 3 singles (no pairs)
 
-            var main = connectOverloads.Single(m => m.Parameters.All(p => p.Type.Name == "Arg"));
-            Assert.True(main.Parameters.All(p => p.HasExplicitDefaultValue));
+            var main = connectOverloads.Single(m => LogicalParameters(m).All(p => p.Type.Name == "Arg"));
+            Assert.True(LogicalParameters(main).All(p => p.HasExplicitDefaultValue));
 
-            var slot0 = connectOverloads.Single(m => m.Parameters[0].Type.Name == "Predicate");
-            Assert.False(slot0.Parameters[0].HasExplicitDefaultValue);
-            Assert.True(slot0.Parameters[1].HasExplicitDefaultValue);
-            Assert.True(slot0.Parameters[2].HasExplicitDefaultValue);
+            var slot0 = connectOverloads.Single(m => LogicalParameters(m)[0].Type.Name == "Predicate");
+            Assert.False(LogicalParameters(slot0)[0].HasExplicitDefaultValue);
+            Assert.True(LogicalParameters(slot0)[1].HasExplicitDefaultValue);
+            Assert.True(LogicalParameters(slot0)[2].HasExplicitDefaultValue);
 
-            var slot1 = connectOverloads.Single(m => m.Parameters[1].Type.Name == "Predicate");
-            Assert.False(slot1.Parameters[0].HasExplicitDefaultValue);
-            Assert.False(slot1.Parameters[1].HasExplicitDefaultValue);
-            Assert.True(slot1.Parameters[2].HasExplicitDefaultValue);
+            var slot1 = connectOverloads.Single(m => LogicalParameters(m)[1].Type.Name == "Predicate");
+            Assert.False(LogicalParameters(slot1)[0].HasExplicitDefaultValue);
+            Assert.False(LogicalParameters(slot1)[1].HasExplicitDefaultValue);
+            Assert.True(LogicalParameters(slot1)[2].HasExplicitDefaultValue);
 
-            var slot2 = connectOverloads.Single(m => m.Parameters[2].Type.Name == "Predicate");
-            Assert.True(slot2.Parameters.All(p => !p.HasExplicitDefaultValue));
+            var slot2 = connectOverloads.Single(m => LogicalParameters(m)[2].Type.Name == "Predicate");
+            Assert.True(LogicalParameters(slot2).All(p => !p.HasExplicitDefaultValue));
 
             var selected = SelectedSignatures(output, usage);
             Assert.Equal(
@@ -674,7 +725,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 Members(output, "IRepository"));
             Assert.Equal(
                 "Moq.ISetup<Moq.MockSetupExtensions.IRepository.TryGet<T>, bool>",
-                Assert.Single(Blocks(output, "IRepository")).GetMembers("TryGet").OfType<IMethodSymbol>().Select(x => x.ReturnType.ToDisplayString()).Distinct().Single());
+                GeneratedMembers(output, "IRepository", "TryGet").OfType<IMethodSymbol>().Select(x => x.ReturnType.ToDisplayString()).Distinct().Single());
             Assert.Empty(GeneratedDiagnostics(output));
         }
 
@@ -780,7 +831,6 @@ namespace Moq.CodeAnalysis.UnitTests
                 }
                 """), out var output);
 
-            var block = Assert.Single(Blocks(output, "IMath"));
             Assert.Equal(
                 new[]
                 {
@@ -788,7 +838,7 @@ namespace Moq.CodeAnalysis.UnitTests
                     "Moq.ISetup<Moq.MockSetupExtensions.IMath.Sum, int>",
                     "Moq.ISetup<Moq.MockSetupExtensions.IMath.Sum2, int>",
                 },
-                block.GetMembers().OfType<IMethodSymbol>().Where(x => x.MethodKind == MethodKind.Ordinary).Select(x => x.ReturnType.ToDisplayString()).Distinct().OrderBy(x => x, StringComparer.Ordinal));
+                GeneratedMembers(output, "IMath").OfType<IMethodSymbol>().Where(x => x.MethodKind == MethodKind.Ordinary).Select(x => x.ReturnType.ToDisplayString()).Distinct().OrderBy(x => x, StringComparer.Ordinal));
             Assert.Empty(GeneratedDiagnostics(output));
         }
 
@@ -877,10 +927,10 @@ namespace Moq.CodeAnalysis.UnitTests
 
             Assert.Equal(
                 "Moq.ISetup<System.Func<int, string>, string>",
-                Assert.Single(Blocks(output, "System.Func<int, string>")).GetMembers("Invoke").OfType<IMethodSymbol>().Select(x => x.ReturnType.ToDisplayString()).Distinct().Single());
+                GeneratedMembers(output, "System.Func<int, string>", "Invoke").OfType<IMethodSymbol>().Select(x => x.ReturnType.ToDisplayString()).Distinct().Single());
             Assert.Equal(
                 "Moq.ISetup<TryParse, bool>",
-                Assert.Single(Blocks(output, "TryParse")).GetMembers("Invoke").OfType<IMethodSymbol>().Select(x => x.ReturnType.ToDisplayString()).Distinct().Single());
+                GeneratedMembers(output, "TryParse", "Invoke").OfType<IMethodSymbol>().Select(x => x.ReturnType.ToDisplayString()).Distinct().Single());
             Assert.Empty(GeneratedDiagnostics(output));
         }
 
@@ -1013,7 +1063,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 Members(output, "Derived"));
             Assert.Equal(
                 "Moq.PropertyValue<System.Func<int>, int>",
-                Assert.Single(Blocks(output, "Derived")).GetMembers("Value").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
+                GeneratedMembers(output, "Derived", "Value").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
             Assert.Empty(GeneratedDiagnostics(output));
         }
 
@@ -1122,8 +1172,8 @@ namespace Moq.CodeAnalysis.UnitTests
                 """);
             var cs14Result = new MockSetupGenerator().Run(cs14, out var cs14Output);
             var cs14Source = GetSource(cs14Result, "Sample.ICalculator");
-            Assert.Contains("Item(global::Moq.Arg<string> name)", cs14Source);
-            Assert.DoesNotContain("Item(global::System.Predicate<string>", cs14Source);
+            Assert.Contains("Item(this global::Moq.IMock<global::Sample.ICalculator> mock, global::Moq.Arg<string> name)", cs14Source);
+            Assert.DoesNotContain("Item(this global::Moq.IMock<global::Sample.ICalculator> mock, global::System.Predicate<string>", cs14Source);
             Assert.DoesNotContain("this[global::Moq.Arg<string>", cs14Source);
             Assert.Empty(GeneratedDiagnostics(cs14Output));
 
@@ -1209,7 +1259,7 @@ namespace Moq.CodeAnalysis.UnitTests
 
             Assert.Equal(
                 new[] { "MockSetupExtensions.IReal.g.cs" },
-                HintNames(result));
+                SetupHintNames(result));
         }
 
         [Fact]
@@ -1307,17 +1357,15 @@ namespace Moq.CodeAnalysis.UnitTests
         /// <summary>
         /// Gets the extensions of the mocks of the type, without the ones that verify it.
         /// </summary>
-        static INamedTypeSymbol[] Blocks(Compilation output, string mockedType) =>
-            output.GetTypeByMetadataName("Moq.MockSetupExtensions")?.GetTypeMembers()
-                .Where(block => block.IsExtension &&
-                    block.ExtensionParameter?.Type is INamedTypeSymbol { Name: "IMock", TypeArguments.Length: 1 } mock &&
-                    mock.TypeArguments[0].ToDisplayString() == mockedType)
-                .ToArray() ?? [];
+        static ISymbol[] GeneratedMembers(Compilation output, string mockedType, string? name = null)
+            => GeneratorTester.MembersOf(output, $"Moq.IMock<{mockedType}>", name);
 
-        static string[] Members(Compilation output, string mockedType) => Blocks(output, mockedType)
-            .SelectMany(block => block.GetMembers())
-            // Every mock has it.
-            .Where(member => member.Name != "Verify")
+        static IParameterSymbol[] LogicalParameters(IMethodSymbol method)
+            => method.IsExtensionMethod && method.ReducedFrom is null && method.Parameters.Length > 0
+                ? method.Parameters.Skip(1).ToArray()
+                : method.Parameters.ToArray();
+
+        static string[] Members(Compilation output, string mockedType) => GeneratedMembers(output, mockedType)
             .Select(member => member switch
             {
                 IMethodSymbol { MethodKind: MethodKind.Ordinary } method => FormatSignature(method),
@@ -1346,7 +1394,7 @@ namespace Moq.CodeAnalysis.UnitTests
             return list.ToArray();
         }
 
-        static int[] Priorities(INamedTypeSymbol block, string methodName) => block.GetMembers(methodName)
+        static int[] Priorities(Compilation output, string mockedType, string methodName) => GeneratedMembers(output, mockedType, methodName)
             .OfType<IMethodSymbol>()
             .Select(m => m.GetAttributes()
                 .FirstOrDefault(a => a.AttributeClass?.Name == "OverloadResolutionPriorityAttribute")
@@ -1355,7 +1403,7 @@ namespace Moq.CodeAnalysis.UnitTests
             .ToArray();
 
         static string FormatSignature(IMethodSymbol method)
-            => $"{method.Name}{TypeParameters(method)}({string.Join(", ", method.Parameters.Select(Parameter))})";
+            => $"{method.Name}{TypeParameters(method)}({string.Join(", ", LogicalParameters(method).Select(Parameter))})";
 
         static string TypeParameters(IMethodSymbol method) => method.TypeParameters.Length == 0 ? "" :
             $"<{string.Join(", ", method.TypeParameters.Select(parameter => parameter.Name))}>";

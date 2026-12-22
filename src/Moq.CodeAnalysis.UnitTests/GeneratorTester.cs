@@ -28,6 +28,40 @@ namespace Moq.CodeAnalysis.UnitTests
             File.ReadAllText(Path.Combine("Moq", "Mock`1.Overloads.cs")),
         ];
 
+        public static ISymbol[] MembersOf(Compilation output, string receiver, string? name = null)
+        {
+            var containers = output.GlobalNamespace.GetNamespaceMembers().Single(x => x.Name == "Moq")
+                .GetTypeMembers()
+                .Where(t => t.Name == "MockSetupExtensions" ||
+                    t.Name.StartsWith("MockSetup_", StringComparison.Ordinal) ||
+                    t.Name.StartsWith("MockSetupExtensions_", StringComparison.Ordinal));
+
+            var result = new List<ISymbol>();
+            foreach (var container in containers)
+            {
+                foreach (var block in container.GetTypeMembers())
+                {
+                    if (block.IsExtension && block.ExtensionParameter?.Type.ToDisplayString() == receiver)
+                    {
+                        var members = name is null ? block.GetMembers() : block.GetMembers(name);
+                        result.AddRange(members);
+                    }
+                }
+
+                var direct = name is null ? container.GetMembers() : container.GetMembers(name);
+                foreach (var member in direct)
+                {
+                    if (member is IMethodSymbol { IsExtensionMethod: true, Parameters.Length: > 0 } method &&
+                        method.Parameters[0].Type.ToDisplayString() == receiver)
+                    {
+                        result.Add(method);
+                    }
+                }
+            }
+
+            return result.ToArray();
+        }
+
         /// <summary>
         /// Creates a compilation of the given sources that references Moq.
         /// </summary>

@@ -18,7 +18,7 @@ namespace Moq.CodeFixes
         /// </summary>
         public static ITypeSymbol? GetMockedType(ITypeSymbol? type)
         {
-            if (type is not INamedTypeSymbol named)
+            if (type is not INamedTypeSymbol named || named.SpecialType != SpecialType.None || named.TypeKind == TypeKind.Enum)
                 return null;
 
             if (named.Name == "IMock" && named.Arity == 1 && IsMoqNamespace(named.ContainingNamespace))
@@ -42,7 +42,10 @@ namespace Moq.CodeFixes
         {
             for (var type = symbol?.ContainingType; type != null; type = type.ContainingType)
             {
-                if ((type.Name == "MockSetupExtensions" || type.Name.StartsWith("MockSetupExtensions_", System.StringComparison.Ordinal)) && IsMoqNamespace(type.ContainingNamespace))
+                if ((type.Name == "MockSetupExtensions" ||
+                     type.Name.StartsWith("MockSetup_", System.StringComparison.Ordinal) ||
+                     type.Name.StartsWith("MockSetupExtensions_", System.StringComparison.Ordinal)) &&
+                    IsMoqNamespace(type.ContainingNamespace))
                     return true;
             }
 

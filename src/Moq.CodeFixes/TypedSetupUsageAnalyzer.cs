@@ -93,7 +93,13 @@ namespace Moq.CodeFixes
             ImmutableArray<IArgumentOperation> arguments,
             bool checkNullPredicate)
         {
-            for (var i = 0; i < arguments.Length; i++)
+            var start = target is IMethodSymbol { IsExtensionMethod: true } &&
+                arguments.Length > 0 &&
+                arguments[0].Parameter?.Ordinal == 0
+                ? 1
+                : 0;
+
+            for (var i = start; i < arguments.Length; i++)
             {
                 var argument = arguments[i];
                 if (argument.ArgumentKind == ArgumentKind.DefaultValue)
@@ -147,7 +153,9 @@ namespace Moq.CodeFixes
             // Case 1: implicit Arg<U> -> Arg<V> where Arg<U> boxes into V (e.g. object, dynamic, ValueType).
             if (conversion.Type is INamedTypeSymbol targetArg && MockSyntax.IsArgType(targetArg))
             {
-                var source = UnwrapBoxingOrParens(conversion.Operand, context.Compilation);
+                var source = conversion.Operand is IConversionOperation or IParenthesizedOperation
+                    ? UnwrapBoxingOrParens(conversion.Operand, context.Compilation)
+                    : conversion.Operand;
                 if (source.Type is INamedTypeSymbol sourceArg && MockSyntax.IsArgType(sourceArg))
                 {
                     var targetInner = targetArg.TypeArguments[0];

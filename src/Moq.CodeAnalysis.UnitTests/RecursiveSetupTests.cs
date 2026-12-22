@@ -88,14 +88,13 @@ namespace Moq.CodeAnalysis.UnitTests
         public void NullableResultsCanBeNavigatedAndKeepTheirDelegates()
         {
             var output = Generate(Company, Roots, out _);
-            var block = Block(output, "Moq.IMock<Sample.ICompany>");
 
             Assert.Equal(
                 "Moq.IRecursiveSetup<System.Func<int, Sample.IDepartment?>, Sample.IDepartment>",
-                block.GetMembers("Find").OfType<IMethodSymbol>().Select(x => x.ReturnType.ToDisplayString()).Distinct().Single());
+                GeneratorTester.MembersOf(output, "Moq.IMock<Sample.ICompany>", "Find").OfType<IMethodSymbol>().Select(x => x.ReturnType.ToDisplayString()).Distinct().Single());
             Assert.Equal(
                 "Moq.IRecursivePropertySetup<System.Func<System.Collections.Generic.IList<Sample.IDepartment?>?>, System.Collections.Generic.IList<Sample.IDepartment?>>",
-                block.GetMembers("All").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
+                GeneratorTester.MembersOf(output, "Moq.IMock<Sample.ICompany>", "All").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
 
             AssertCompiles(
                 """
@@ -112,7 +111,7 @@ namespace Moq.CodeAnalysis.UnitTests
         public void SetupsAndVerificationsHaveTheTypeOfTheMember()
         {
             var output = Generate(Company, Roots, out _);
-            string TypeOf(string receiver, string name) => Block(output, receiver).GetMembers(name)
+            string TypeOf(string receiver, string name) => GeneratorTester.MembersOf(output, receiver, name)
                 .Select(x => x is IMethodSymbol method ? method.ReturnType : ((IPropertySymbol)x).Type)
                 .Select(x => x.ToDisplayString()).Distinct().Single();
 
@@ -121,7 +120,8 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Equal("Moq.IRecursivePropertySetup<System.Func<Sample.IManager?>, System.Action<Sample.IManager?>, Sample.IManager>", TypeOf("Moq.IMock<Sample.IDepartment>", "Deputy"));
             Assert.Equal("Moq.PropertyValue<System.Func<string>, string>", TypeOf("Moq.IMock<Sample.IManager>", "Name"));
             Assert.Equal("Moq.PropertyValue<System.Func<string?>, System.Action<string?>, string?>", TypeOf("Moq.IMock<Sample.IManager>", "Nick"));
-            Assert.Equal("Moq.Verification<Sample.ICompany>", TypeOf("Moq.IMock<Sample.ICompany>", "Verify"));
+            Assert.Empty(Errors(Company + Roots, "Sample.ICompany",
+                "IMock<Sample.ICompany> view = m; Verification<Sample.ICompany> root = view.Verify;"));
 
             Assert.Equal("Moq.Verification<Sample.IDepartment>", TypeOf("Moq.Verification<Sample.ICompany>", "Department"));
             Assert.Equal("Moq.Verification<bool>", TypeOf("Moq.Verification<Sample.ICompany>", "TryFind"));
@@ -272,7 +272,7 @@ namespace Moq.CodeAnalysis.UnitTests
 
             Assert.Equal(
                 names.OrderBy(x => x, StringComparer.Ordinal),
-                Block(output, "IContract").GetMembers().Select(x => x.Name).Distinct().OrderBy(x => x, StringComparer.Ordinal));
+                GeneratorTester.MembersOf(output, "IContract").Select(x => x.Name).Distinct().OrderBy(x => x, StringComparer.Ordinal));
         }
 
         [Fact]
@@ -325,7 +325,7 @@ namespace Moq.CodeAnalysis.UnitTests
 
             Assert.Equal(
                 new[] { "Constructed", "Generic", "Interface", "Virtual" },
-                Block(output, "Moq.IMock<IResults>").GetMembers().OfType<IMethodSymbol>()
+                GeneratorTester.MembersOf(output, "Moq.IMock<IResults>").OfType<IMethodSymbol>()
                     .Where(x => x.ReturnType.Name == "IRecursiveSetup").Select(x => x.Name).OrderBy(x => x, StringComparer.Ordinal));
         }
 
@@ -406,12 +406,5 @@ namespace Moq.CodeAnalysis.UnitTests
             usageTree = output.SyntaxTrees.Single(x => x.ToString() == usage);
             return output;
         }
-
-        static INamedTypeSymbol Block(Compilation output, string receiver)
-            => output.GlobalNamespace.GetNamespaceMembers().Single(x => x.Name == "Moq")
-                .GetTypeMembers()
-                .Where(t => t.Name == "MockSetupExtensions" || t.Name.StartsWith("MockSetupExtensions_", StringComparison.Ordinal))
-                .SelectMany(t => t.GetTypeMembers())
-                .Single(x => x.IsExtension && x.ExtensionParameter?.Type.ToDisplayString() == receiver);
     }
 }
