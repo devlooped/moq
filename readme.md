@@ -90,6 +90,10 @@ The lower-level runtime (invocations, setups, state and behaviors) is available 
 `mock.Sdk`. See [Moq SDK](docs/MoqSdk.md).
 <!-- #content -->
 
+## Benchmarks
+
+The [large-scale mocking benchmark](benchmarks/readme.md) compares this checkout with public Moq v4, TUnit.Mocks, NSubstitute and FakeItEasy. It measures cold rebuilds, incremental builds with and without a test edit, runtime and managed allocations in a single project per library.
+
 ## Testing built packages locally
 
 You can either build from command line or explicitly Pack (from the context menu) the *Moq.Package* project.
