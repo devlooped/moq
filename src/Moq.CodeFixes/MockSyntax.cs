@@ -110,7 +110,8 @@ namespace Moq.CodeFixes
 
             if (IsMoqNamespace(type.ContainingNamespace))
             {
-                return (type.Name == "Arg" && type.Arity == 0 && method.Name is "Any" or "Not") ||
+                return (type.Name == "Arg" && type.Arity == 0 && method.Arity == 1 &&
+                        method.Name is "Any" or "Not" && !IsArgType(method.ReturnType)) ||
                        (type.Name == "Syntax" && type.Arity == 0 && method.Name is "Any" or "Not");
             }
 

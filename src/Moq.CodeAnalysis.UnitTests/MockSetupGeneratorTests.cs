@@ -280,6 +280,7 @@ namespace Moq.CodeAnalysis.UnitTests
                     "RaiseTurnedOn(object?, System.EventArgs)",
                     "Recall(Moq.Arg<string>)",
                     "Recall(System.Predicate<string>)",
+                    "Store(Moq.AnyArgs)",
                     "Store(Moq.Arg<string>, Moq.Arg<int>)",
                     "Store(Moq.Arg<string>, System.Predicate<int>)",
                     "Store(System.Predicate<string>, Moq.Arg<int>)",
@@ -467,21 +468,21 @@ namespace Moq.CodeAnalysis.UnitTests
 
             Assert.Equal(1, CountOf("Zero"));
             Assert.Equal(2, CountOf("One"));                     // main + 1 single
-            Assert.Equal(4, CountOf("Two"));                     // main + 2 singles + 1 pair
-            Assert.Equal(4, CountOf("Three"));                   // main + 3 singles (no pairs)
-            Assert.Equal(5, CountOf("Four"));                    // main + 4 singles (no pairs)
-            Assert.Equal(4, CountOf("TwoWithOut"));              // main + 2 singles + 1 pair
-            Assert.Equal(4, CountOf("TwoWithObjectAndDelegate"));// main + 2 singles + 1 pair
-            Assert.Equal(5, CountOf("TwoWithParams"));           // main + whole-array + 2 singles + 1 pair
+            Assert.Equal(5, CountOf("Two"));                     // main + AnyArgs + 2 singles + 1 pair
+            Assert.Equal(5, CountOf("Three"));                   // main + AnyArgs + 3 singles (no pairs)
+            Assert.Equal(6, CountOf("Four"));                    // main + AnyArgs + 4 singles (no pairs)
+            Assert.Equal(4, CountOf("TwoWithOut"));              // main + 2 singles + 1 pair (out excludes AnyArgs)
+            Assert.Equal(5, CountOf("TwoWithObjectAndDelegate"));// main + AnyArgs + 2 singles + 1 pair
+            Assert.Equal(6, CountOf("TwoWithParams"));           // main + whole-array + AnyArgs + 2 singles + 1 pair
 
             Assert.Equal(
-                new[] { 0, -1, -1, -2 },
+                new[] { 0, 0, -1, -1, -2 },
                 Priorities(output, "IArities", "Two"));
             Assert.Equal(
-                new[] { 0, -1, -1, -1 },
+                new[] { 0, 0, -1, -1, -1 },
                 Priorities(output, "IArities", "Three"));
             Assert.Equal(
-                new[] { 0, 0, -1, -1, -2 },
+                new[] { 0, 0, 0, -1, -1, -2 },
                 Priorities(output, "IArities", "TwoWithParams"));
         }
 
@@ -517,22 +518,22 @@ namespace Moq.CodeAnalysis.UnitTests
             new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(usage), out var output);
 
             var connectOverloads = GeneratedMembers(output, "IClient", "Connect").OfType<IMethodSymbol>().ToArray();
-            Assert.Equal(4, connectOverloads.Length); // main + 3 singles (no pairs)
+            Assert.Equal(5, connectOverloads.Length); // main + AnyArgs + 3 singles (no pairs)
 
-            var main = connectOverloads.Single(m => LogicalParameters(m).All(p => p.Type.Name == "Arg"));
+            var main = connectOverloads.Single(m => LogicalParameters(m).Length == 3 && LogicalParameters(m).All(p => p.Type.Name == "Arg"));
             Assert.True(LogicalParameters(main).All(p => p.HasExplicitDefaultValue));
 
-            var slot0 = connectOverloads.Single(m => LogicalParameters(m)[0].Type.Name == "Predicate");
+            var slot0 = connectOverloads.Single(m => LogicalParameters(m).Length == 3 && LogicalParameters(m)[0].Type.Name == "Predicate");
             Assert.False(LogicalParameters(slot0)[0].HasExplicitDefaultValue);
             Assert.True(LogicalParameters(slot0)[1].HasExplicitDefaultValue);
             Assert.True(LogicalParameters(slot0)[2].HasExplicitDefaultValue);
 
-            var slot1 = connectOverloads.Single(m => LogicalParameters(m)[1].Type.Name == "Predicate");
+            var slot1 = connectOverloads.Single(m => LogicalParameters(m).Length == 3 && LogicalParameters(m)[1].Type.Name == "Predicate");
             Assert.False(LogicalParameters(slot1)[0].HasExplicitDefaultValue);
             Assert.False(LogicalParameters(slot1)[1].HasExplicitDefaultValue);
             Assert.True(LogicalParameters(slot1)[2].HasExplicitDefaultValue);
 
-            var slot2 = connectOverloads.Single(m => LogicalParameters(m)[2].Type.Name == "Predicate");
+            var slot2 = connectOverloads.Single(m => LogicalParameters(m).Length == 3 && LogicalParameters(m)[2].Type.Name == "Predicate");
             Assert.True(LogicalParameters(slot2).All(p => !p.HasExplicitDefaultValue));
 
             var selected = SelectedSignatures(output, usage);

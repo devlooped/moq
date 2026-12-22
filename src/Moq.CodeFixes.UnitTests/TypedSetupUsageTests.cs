@@ -107,6 +107,10 @@ namespace Moq.CodeFixes.UnitTests
         [InlineData("var check = mock.Verify.Mode.Get(); check.Never();")]
         // Valid typed setups and explicit matchers
         [InlineData("mock.Add(0, x => x > 0).Returns(42);")]
+        [InlineData("mock.Add(Arg.Any(), 2).Returns(42);")]
+        [InlineData("mock.Add(Arg.Not(Arg.IsInRange(1, 5)), 2).Returns(42);")]
+        [InlineData("mock.Store(Arg.AnyArgs());")]
+        [InlineData("mock.Verify.Store(Arg.AnyArgs()).Once();")]
         [InlineData("mock.Add(Arg<int>.Any, Arg<int>.Not(0)).Returns(42);")]
         [InlineData("mock.Add(default, default).Returns(1);")]
         [InlineData("mock.Store(null!, 1);")]
