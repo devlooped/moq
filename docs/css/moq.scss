@@ -46,10 +46,14 @@ $gold-active: #ccae3c;
 
 :root, :root[data-bs-theme="light"] {
     @include palette(#fffefa, #1c1c1c, #f7f5ee, #eeeade, #825500, #635f58, #006a66, #96345c);
+    --chart-indigo: #7257b0;
+    --chart-blue: #3476a4;
 }
 
 @mixin night {
     @include palette(#0e0e10, #e8e8ea, #17171a, #232327, $gold, #a5a5ad, #76ded0, #ffa2bd);
+    --chart-indigo: #bba3ff;
+    --chart-blue: #79b8ec;
 }
 
 :root[data-bs-theme="dark"] { @include night; }
@@ -202,25 +206,110 @@ $gold-active: #ccae3c;
     strong { display: block; margin: .4rem 0; color: var(--lunet-color-foreground); font-size: 1.2rem; }
 }
 
-.moq-stats strong {
-    color: var(--lunet-color-blue);
-    font-size: 1.7rem;
-    letter-spacing: -.03em;
+.moq-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .8rem;
+
+    > div {
+        padding: 1rem;
+        background: linear-gradient(155deg, var(--lunet-color-surface-1), var(--lunet-color-background));
+        font-size: .9rem;
+        font-weight: 600;
+        color: var(--lunet-color-foreground);
+    }
+    strong {
+        color: var(--lunet-color-blue);
+        font-size: 1.7rem;
+        line-height: 1.2;
+        letter-spacing: -.03em;
+    }
+    small { color: var(--moq-muted); font-weight: 400; }
+
+    @media (max-width: 680px) {
+        grid-template-columns: 1fr;
+        > div { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 .5rem; padding: .75rem; }
+        strong { grid-area: 1 / 2 / 3; font-size: 1.35rem; }
+    }
+    @media (max-width: 365px) {
+        > div { display: block; }
+    }
 }
 
 .moq-chart {
     margin: 1.5rem 0;
-    padding: 1rem;
+    padding: clamp(.8rem, 2vw, 1.25rem);
     border: 1px solid var(--lunet-color-border);
     border-radius: .9rem;
     background: var(--lunet-color-surface-1);
     font-variant-numeric: tabular-nums;
 
-    .controls { display: flex; flex-wrap: wrap; gap: .8rem; }
-    label { font-size: .85rem; color: var(--moq-muted); flex: 1 1 9rem; }
-    select { margin-top: .25rem; }
     p { margin: 0; font-size: .9rem; }
     svg { display: block; max-width: 100%; }
+
+    .chart-header, .chart-options, .chart-legend {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: .4rem;
+        font-size: .8rem;
+        color: var(--moq-muted);
+    }
+    .chart-header {
+        justify-content: space-between;
+        strong { color: var(--lunet-color-foreground); font-size: 1.02rem; }
+    }
+    .chart-comparison {
+        color: var(--lunet-color-magenta);
+        background: color-mix(in srgb, currentColor 10%, transparent);
+        border-radius: .4rem;
+        padding: .25rem .55rem;
+        font-weight: 600;
+        &.lower { color: var(--lunet-color-cyan); }
+    }
+    .chart-controls { margin: .9rem 0; }
+    .chart-options {
+        margin-top: .5rem;
+        > span { width: 4rem; }
+        label span {
+            display: block;
+            padding: .3rem .7rem;
+            border: 1px solid var(--lunet-color-border-strong);
+            border-radius: 2rem;
+            background: var(--lunet-color-background);
+            color: var(--lunet-color-foreground);
+            cursor: pointer;
+            font-weight: 500;
+        }
+        label:hover span { border-color: var(--lunet-color-blue); }
+        :checked + span { color: #161612; background: $gold; border-color: $gold; }
+        :focus-visible + span { outline: 2px solid var(--lunet-color-blue); outline-offset: 2px; }
+        @media (max-width: 600px) { > span { width: 100%; } }
+    }
+    .chart-legend {
+        gap: .5rem 1rem;
+        margin: .85rem 0 .4rem;
+        font-size: .78rem;
+        span { display: inline-flex; align-items: center; gap: .4rem; }
+        .median::before, .sample::before, .bubble::before {
+            content: "";
+            background: var(--moq-gold);
+            width: 1rem;
+            height: .6rem;
+            border-radius: .15rem;
+        }
+        .sample::before, .bubble::before {
+            width: var(--diameter, .5rem);
+            height: var(--diameter, .5rem);
+            background: transparent;
+            border: 1.5px solid currentColor;
+            border-radius: 50%;
+        }
+        .sample + span { margin-left: auto; }
+        @media (max-width: 460px) {
+            column-gap: .7rem;
+            .sample + span { margin-left: 0; }
+        }
+    }
 }
 
 .js-toc-content table {

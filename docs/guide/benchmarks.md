@@ -8,22 +8,19 @@ How much does a test suite pay at build time, and how much when the tests run?
 This comparison uses **1,000 interfaces**, four mocks per interface and eight
 exact-argument setups per mock. Each batch makes and verifies 32,000 calls.
 
-<div class="moq-stats">
-  <div><strong>16.49 ms</strong>Moq 5 runtime</div>
-  <div><strong>7.90 MiB</strong>Managed allocations</div>
-  <div><strong>5.39 s</strong>Build after one edit</div>
-</div>
-
 Moq 5 had the lowest median runtime and allocated the fewest bytes in this
-workload. After an edit, Moq 5 took
-5.39 seconds to build, compared with 2.76 seconds for Moq 4 and 11.19 seconds
-for TUnit.Mocks.
+workload. Building after an edit took longer than with Moq 4.
+
+<div class="moq-stats">
+  <div>Batch runtime<strong>16.49 ms</strong><small>433.63 ms with Moq 4</small></div>
+  <div>Managed allocations<strong>7.90 MiB</strong><small>156.52 MiB with Moq 4</small></div>
+  <div>Build after one edit<strong>5.39 s</strong><small>2.76 s with Moq 4</small></div>
+</div>
 
 ## Build time versus runtime
 
-Each circle represents one library. Moving left means faster tests and moving
-down means a faster build after a single edit. Circle area shows managed
-allocations. Hover or tap a circle to read all three medians.
+Tests run faster toward the left. Builds finish sooner toward the bottom.
+Circle area shows managed allocations.
 
 <div class="moq-chart" id="tradeoffs">
   <p>See the results table below for the three measurements.</p>
@@ -31,9 +28,8 @@ allocations. Hover or tap a circle to read all three medians.
 
 ## Runtime and allocations
 
-Choose a phase to see where time and memory go. Bars show medians, dots show
-individual samples and the line spans their range. Hover or tap a row for
-exact measurements. Lower values are better.
+Compare the whole batch or select a phase to see where time and memory go.
+Hover or tap a row in either chart below for all three measurements.
 
 <div class="moq-chart" id="runtime">
   <p>See the results table and sample download below for the measurements.</p>

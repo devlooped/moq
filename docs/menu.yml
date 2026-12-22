@@ -3,7 +3,6 @@ home:
   - {path: readme.md, title: "<i class='bi bi-house-door' aria-hidden='true'></i> Home", self: true}
   - {path: guide/readme.md, title: "<i class='bi bi-book' aria-hidden='true'></i> Guide", folder: true}
   - {path: api/readme.md, title: "<i class='bi bi-braces' aria-hidden='true'></i> API", folder: true}
-  - {url: "/moq/guide/benchmarks/", title: "<i class='bi bi-speedometer2' aria-hidden='true'></i> Benchmarks"}
 
 home2:
   - {url: "https://github.com/sponsors/devlooped", title: '<i class="bi bi-heart" aria-hidden="true"></i><span class="visually-hidden">Sponsor</span>', link_class: btn btn-outline-secondary}
