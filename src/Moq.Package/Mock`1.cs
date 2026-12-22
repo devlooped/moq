@@ -21,7 +21,15 @@ namespace Moq
     partial class Mock<T> : IMock<T> where T : class
     {
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-        readonly IMock<T> view;
+        readonly T target;
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+#nullable enable annotations
+        MockView<T>? view;
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        Verification<T>? verification;
+#nullable restore annotations
+
+        MockView<T> View => view ?? (view = new MockView<T>(target));
 
         /// <summary>
         /// Creates a mock that inherits or implements the type <typeparamref name="T"/>.
@@ -38,7 +46,10 @@ namespace Moq
         /// <param name="constructorArgs">Optional constructor arguments for a mocked class.</param>
         [MockGenerator]
         public Mock(MockBehavior behavior, params object[] constructorArgs)
-            : this(new MockView<T>(Mock.Create<T>(behavior, constructorArgs)), created: true) { }
+        {
+            target = Mock.Create<T>(behavior, constructorArgs);
+            OnCreated();
+        }
 
         /// <summary>
         /// Initializes the mock over the <paramref name="view"/> of a mocked instance, 
@@ -46,6 +57,7 @@ namespace Moq
         /// </summary>
         internal Mock(MockView<T> view, bool created)
         {
+            target = view.Object;
             this.view = view;
             if (created)
                 OnCreated();
@@ -59,7 +71,11 @@ namespace Moq
         /// <summary>
         /// The mocked object instance.
         /// </summary>
-        public T Object => view.Object;
+        public T Object => target;
+
+        /// <summary>Verifies calls on this mock and the mocks its members returned.</summary>
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        public Verification<T> Verify => verification ?? (verification = SetupFactory.Verify(this));
 
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         object IMock.Object => Object;
@@ -69,8 +85,8 @@ namespace Moq
         /// </summary>
         public MockBehavior Behavior
         {
-            get => view.Behavior;
-            set => view.Behavior = value;
+            get => View.Behavior;
+            set => View.Behavior = value;
         }
 
         /// <summary>
@@ -78,8 +94,8 @@ namespace Moq
         /// </summary>
         public DefaultValueProvider DefaultValue
         {
-            get => view.DefaultValue;
-            set => view.DefaultValue = value;
+            get => View.DefaultValue;
+            set => View.DefaultValue = value;
         }
 
         /// <summary>
@@ -88,8 +104,8 @@ namespace Moq
         /// </summary>
         public bool CallBase
         {
-            get => view.CallBase;
-            set => view.CallBase = value;
+            get => View.CallBase;
+            set => View.CallBase = value;
         }
 
         /// <summary>

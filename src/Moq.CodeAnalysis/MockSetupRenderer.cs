@@ -35,6 +35,9 @@ namespace Moq.CodeAnalysis
     static class MockSetupRenderer
     {
         const string ClassName = "MockSetupExtensions";
+        // Bound the number of extension containers searched at each call site,
+        // while allowing the compiler to bind unrelated contracts in parallel.
+        const int ExtensionGroups = 64;
         const string Factory = "global::Moq.Sdk.SetupFactory";
         const string Setup = "global::Moq.ISetup";
         const string RecursiveSetup = "global::Moq.IRecursiveSetup";
@@ -73,6 +76,7 @@ namespace Moq.CodeAnalysis
 
         sealed class BuilderPool
         {
+            public readonly StringBuilder Methods = new(2048);
             public readonly StringBuilder Setups = new(2048);
             public readonly StringBuilder Verifications = new(2048);
             public readonly StringBuilder Qualified = new(256);
@@ -84,6 +88,7 @@ namespace Moq.CodeAnalysis
         static BuilderPool AcquireBuilders()
         {
             var pool = threadBuilders ??= new BuilderPool();
+            ResetBuilder(pool.Methods, 2048);
             ResetBuilder(pool.Setups, 2048);
             ResetBuilder(pool.Verifications, 2048);
             ResetBuilder(pool.Qualified, 256);
@@ -107,6 +112,7 @@ namespace Moq.CodeAnalysis
             public RenderContext(Compilation compilation, INamedTypeSymbol mockType, bool indexers)
             {
                 Compilation = compilation;
+                MockNamespace = compilation.GetCompilationNamespace(mockType.ContainingNamespace)!;
                 Indexers = indexers;
                 Reserved = GetReserved(compilation, mockType);
                 delegateInterfaces = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -119,6 +125,10 @@ namespace Moq.CodeAnalysis
             }
 
             public Compilation Compilation { get; }
+
+            public INamespaceSymbol MockNamespace { get; }
+
+            public bool UseAliases { get; init; }
 
             public bool Indexers { get; }
 
@@ -189,7 +199,10 @@ namespace Moq.CodeAnalysis
                 compilation.GetTypeByMetadataName("Moq.Verification`1") is null)
                 return MockSetupBatch.Empty;
 
-            var ctx = new RenderContext(compilation, mockType, languageVersion > MockSetupGenerator.ExtensionMembersVersion);
+            var ctx = new RenderContext(compilation, mockType, languageVersion > MockSetupGenerator.ExtensionMembersVersion)
+            {
+                UseAliases = mockedTypes.Length > ExtensionGroups,
+            };
             var rendered = new (MockSetup? Setup, bool NeedsPriority)[mockedTypes.Length];
 
             if (mockedTypes.Length >= 8)
@@ -393,18 +406,22 @@ namespace Moq.CodeAnalysis
             readonly INamedTypeSymbol type;
             readonly string typeName;
             readonly string delegatesClass;
+            readonly string extensionClass;
             readonly HashSet<string> reserved;
             readonly bool indexers;
             readonly CancellationToken cancellation;
             readonly Dictionary<string, MemberKind> names;
             readonly HashSet<string> delegateNames;
             readonly Dictionary<IMethodSymbol, string> setupArguments;
+            readonly StringBuilder extensions;
             readonly StringBuilder setups;
             readonly StringBuilder verifications;
             readonly StringBuilder qualifiedMembers;
             readonly StringBuilder delegates;
             readonly StringBuilder source;
             readonly StringBuilder scratch;
+            Dictionary<string, string>? aliases;
+            HashSet<string>? parameterNames;
             string self;
             bool needsPriority;
 
@@ -421,6 +438,8 @@ namespace Moq.CodeAnalysis
                 this.type = type;
                 typeName = ctx.FormatType(type);
                 delegatesClass = safeName.Replace('.', '_').Replace('-', '_');
+                var hash = Fnv1a(typeName);
+                extensionClass = "MockSetup_" + (hash % ExtensionGroups).ToString(CultureInfo.InvariantCulture);
                 reserved = ctx.Reserved;
                 indexers = ctx.Indexers;
                 this.cancellation = cancellation;
@@ -429,6 +448,7 @@ namespace Moq.CodeAnalysis
                 delegateNames = new HashSet<string>(StringComparer.Ordinal);
                 var pool = AcquireBuilders();
                 setupArguments = new Dictionary<IMethodSymbol, string>(SymbolEqualityComparer.Default);
+                extensions = pool.Methods;
                 members = setups = pool.Setups;
                 verifications = pool.Verifications;
                 qualifiedMembers = pool.Qualified;
@@ -473,6 +493,7 @@ namespace Moq.CodeAnalysis
                 self = paramNames != null && paramNames.Contains("mock")
                     ? Escape(Unique("mock", paramNames))
                     : "mock";
+                parameterNames = paramNames;
 
                 // Pass 1: filter, resolve member-kind precedence, and reserve main emitted signatures so
                 // competing-member checks see every method on the type regardless of declaration order.
@@ -548,7 +569,6 @@ namespace Moq.CodeAnalysis
                 for (var pass = 0; pass < 2; pass++)
                 {
                     verify = pass == 1;
-                    members = verify ? verifications : setups;
                     signatures = new HashSet<string>(reservedSignatures, StringComparer.Ordinal);
                     for (var i = 0; i < items.Count; i++)
                     {
@@ -557,12 +577,16 @@ namespace Moq.CodeAnalysis
                         switch (item.Kind)
                         {
                             case RenderItemKind.Method:
+                                // Ordinary extension methods avoid synthetic extension-block members.
+                                members = extensions;
                                 RenderMethod(methods[item.Index], methods, indexersList);
                                 break;
                             case RenderItemKind.Property:
+                                members = verify ? verifications : setups;
                                 RenderProperty(properties[item.Index]);
                                 break;
                             case RenderItemKind.Indexer:
+                                members = RendersIndexers ? (verify ? verifications : setups) : extensions;
                                 RenderIndexer(indexersList[item.Index]);
                                 break;
                         }
@@ -573,7 +597,7 @@ namespace Moq.CodeAnalysis
                     RenderQualified(unreachable);
 
                 verify = false;
-                members = setups;
+                members = extensions;
 
                 // Events are rendered last since their raise methods are skipped if they collide with other members.
                 if (events != null)
@@ -582,17 +606,11 @@ namespace Moq.CodeAnalysis
                         RenderRaise(events[i].Event, events[i].Obsolete);
                 }
 
-                if (setups.Length == 0 && qualifiedMembers.Length == 0)
+                if (extensions.Length == 0 && setups.Length == 0 && qualifiedMembers.Length == 0)
                 {
                     usesPriority = false;
                     return null;
                 }
-
-                members.Append("            /// <summary>\n")
-                    .Append("            /// Verifies the calls made to the mock and to the mocks its members returned.\n")
-                    .Append("            /// </summary>\n")
-                    .Append("            public ").Append(Verification).Append('<').Append(typeName).Append("> Verify\n")
-                    .Append("                => ").Append(Factory).Append(".Verify<").Append(typeName).Append(">(").Append(self).Append(");\n\n");
 
                 source
                     .Append("// <auto-generated/>\n")
@@ -600,21 +618,32 @@ namespace Moq.CodeAnalysis
                     .Append("#pragma warning disable CS0612, CS0618\n")
                     .Append('\n')
                     .Append("namespace Moq\n")
-                    .Append("{\n")
-                    .Append("    static partial class ").Append(ClassName).Append('\n')
+                    .Append("{\n");
+
+                if (aliases != null)
+                    foreach (var alias in aliases)
+                        source.Append("    using ").Append(alias.Value).Append(" = ").Append(alias.Key).Append(";\n");
+
+                source.Append("    static partial class ").Append(extensionClass).Append('\n')
                     .Append("    {\n");
 
-                AppendExtension("global::Moq.IMock", setups);
+                source.Append(extensions);
+                if (setups.Length > 0)
+                    AppendExtension("global::Moq.IMock", setups);
                 if (verifications.Length > 0)
                 {
                     source.Append('\n');
                     AppendExtension(Verification, verifications);
                 }
 
+                source.Append("    }\n");
+
                 if (delegates.Length > 0)
                 {
                     source
                         .Append('\n')
+                        .Append("    static partial class ").Append(ClassName).Append('\n')
+                        .Append("    {\n")
                         .Append("        /// <summary>\n")
                         .Append("        /// Delegates for setting up members of <c>");
                     AppendEscapedXml(source, ctx.FormatDoc(type));
@@ -624,10 +653,9 @@ namespace Moq.CodeAnalysis
                         .Append("        public static class ").Append(delegatesClass).Append('\n')
                         .Append("        {\n")
                         .Append(delegates)
-                        .Append("        }\n");
+                        .Append("        }\n")
+                        .Append("    }\n");
                 }
-
-                source.Append("    }\n");
 
                 if (qualifiedMembers.Length > 0)
                 {
@@ -679,8 +707,7 @@ namespace Moq.CodeAnalysis
                     var group = pair.Value;
                     if (members.Length > 0)
                         members.Append('\n');
-                    members.Append("    [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]\n")
-                        .Append("    static partial class ").Append(group.ClassName).Append('\n')
+                    members.Append("    static partial class ").Append(group.ClassName).Append('\n')
                         .Append("    {\n")
                         .Append("        extension(").Append(group.ReceiverType).Append(")\n")
                         .Append("        {\n");
@@ -789,14 +816,35 @@ namespace Moq.CodeAnalysis
             /// </summary>
             bool RendersIndexers => indexers && !qualified;
 
-            void AppendModifiers() => members.Append(qualified ? "            public static " : "            public ");
+            // On large compilations, bind repeated closed generic types once per
+            // file. Method type parameters are out of scope in a using directive.
+            string Alias(string type)
+            {
+                if (!ctx.UseAliases)
+                    return type;
+
+                aliases ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                if (aliases.TryGetValue(type, out var existing))
+                    return existing;
+
+                var name = "__MoqType" + aliases.Count.ToString(CultureInfo.InvariantCulture);
+                while (names.ContainsKey(name) || parameterNames?.Contains(name) == true ||
+                    ctx.MockNamespace.GetMembers(name).Any())
+                    name += "_";
+                aliases.Add(type, name);
+                return name;
+            }
+
+            void AppendModifiers() => members.Append(qualified || members == extensions ? "            public static " : "            public ");
 
             void AppendReceiverParameter(bool hasParameters)
             {
-                if (!qualified)
+                if (members == extensions)
+                    members.Append("this ");
+                else if (!qualified)
                     return;
 
-                members.Append(verify ? Verification : "global::Moq.IMock").Append('<').Append(typeName).Append("> ").Append(self);
+                members.Append(Alias((verify ? Verification : "global::Moq.IMock") + "<" + typeName + ">")).Append(' ').Append(self);
                 if (hasParameters)
                     members.Append(", ");
             }
@@ -810,6 +858,8 @@ namespace Moq.CodeAnalysis
                 var typeParameters = typeParams.Length == 0 ? "" : FormatTypeParameters(typeParams);
                 var constraints = typeParams.Length == 0 ? "" : RenderConstraints(typeParams);
                 var setup = GetReturnType(method, typeParameters, constraints, out var capture);
+                if (!method.IsGenericMethod)
+                    setup = Alias(setup);
 
                 // 1. Main method taking Arg<T> inputs (and params Arg<E>[] when applicable).
                 EmitCapturedMethod(
@@ -1032,7 +1082,8 @@ namespace Moq.CodeAnalysis
                 var lastPred = predSlot1 >= 0 ? predSlot1 : predSlot0;
 
                 AppendMethodDocs(method, obsolete);
-                members.Append("            [").Append(PriorityAttribute).Append('(').Append(priority.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
+                members.Append("            [").Append(ctx.UseAliases ? Alias(PriorityAttribute + "Attribute") : PriorityAttribute)
+                    .Append('(').Append(priority.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
                 AppendModifiers();
                 members.Append(setup).Append(' ').Append(name).Append(typeParameters).Append('(');
                 AppendReceiverParameter(hasParameters: true);
@@ -1045,7 +1096,8 @@ namespace Moq.CodeAnalysis
                     var escaped = Escape(p.Name);
                     if (i == predSlot0 || i == predSlot1)
                     {
-                        members.Append(PredicateType).Append('<').Append(ctx.FormatType(p.Type)).Append("> ").Append(escaped);
+                        var predicate = PredicateType + "<" + ctx.FormatType(p.Type) + ">";
+                        members.Append(method.IsGenericMethod ? predicate : Alias(predicate)).Append(' ').Append(escaped);
                     }
                     else
                     {
@@ -1056,10 +1108,10 @@ namespace Moq.CodeAnalysis
 
                 members.Append(')').Append(constraints).Append('\n');
                 members.Append("                => ");
-                if (qualified)
-                    members.Append(name).Append(typeParameters).Append('(').Append(self).Append(", ");
-                else
-                    members.Append(self).Append('.').Append(name).Append(typeParameters).Append('(');
+                // Bind directly to this class's overloads instead of searching every extension container.
+                if (!qualified && (name == self || parameters.Any(p => p.Name == method.Name)))
+                    members.Append("global::Moq.").Append(extensionClass).Append('.');
+                members.Append(name).Append(typeParameters).Append('(').Append(self).Append(", ");
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (i > 0)
@@ -1069,7 +1121,8 @@ namespace Moq.CodeAnalysis
                     var escaped = Escape(p.Name);
                     if (i == predSlot0 || i == predSlot1)
                     {
-                        members.Append(ArgType).Append('<').Append(ctx.FormatType(p.Type)).Append(">.Is(").Append(escaped).Append(')');
+                        var arg = ArgType + "<" + ctx.FormatType(p.Type) + ">";
+                        members.Append(method.IsGenericMethod ? arg : Alias(arg)).Append(".Is(").Append(escaped).Append(')');
                     }
                     else
                     {
@@ -1526,17 +1579,22 @@ namespace Moq.CodeAnalysis
                     if (ctx.FormatKey(invokeParams[1].Type) == "global::System.EventArgs")
                     {
                         AppendDocs(@event, "Raises the <c>", "</c> event with the mock as the sender and empty event arguments.", obsolete);
-                        members.Append("            public void ").Append(name).Append("()\n")
+                        members.Append("            public static void ").Append(name).Append('(');
+                        AppendReceiverParameter(hasParameters: false);
+                        members.Append(")\n")
                             .Append("                => ").Append(invocation).Append('(').Append(self).Append(".Object, global::System.EventArgs.Empty);\n\n");
                     }
 
                     AppendDocs(@event, "Raises the <c>", "</c> event with the mock as the sender.", obsolete);
-                    members.Append("            public void ").Append(name).Append('(').Append(parameters[1]).Append(")\n")
+                    members.Append("            public static void ").Append(name).Append('(');
+                    AppendReceiverParameter(hasParameters: true);
+                    members.Append(parameters[1]).Append(")\n")
                         .Append("                => ").Append(invocation).Append('(').Append(self).Append(".Object, ").Append(arguments[1]).Append(");\n\n");
                 }
 
                 AppendDocs(@event, "Raises the <c>", "</c> event.", obsolete);
-                members.Append("            public void ").Append(name).Append('(');
+                members.Append("            public static void ").Append(name).Append('(');
+                AppendReceiverParameter(hasParameters: parameters.Length > 0);
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (i > 0)
@@ -1970,7 +2028,8 @@ namespace Moq.CodeAnalysis
                     return;
                 }
 
-                sb.Append(ArgType).Append('<').Append(ctx.FormatType(parameter.Type)).Append("> ").Append(name);
+                var arg = ArgType + "<" + ctx.FormatType(parameter.Type) + ">";
+                sb.Append(parameter.ContainingSymbol is IMethodSymbol { IsGenericMethod: true } ? arg : Alias(arg)).Append(' ').Append(name);
 
                 if (withDefault && parameter.HasExplicitDefaultValue)
                     sb.Append(" = default");

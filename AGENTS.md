@@ -208,8 +208,13 @@ isolated capture.
 
 ## Typed setups and isolated capture
 
-`MockSetupGenerator` (`src/Moq.CodeAnalysis`) generates C# 14 extension members on `IMock<T>` that
-take explicit `Arg<T>` descriptors (`src/Moq/Arg.cs`, a `readonly struct` with implicit conversion
+`MockSetupGenerator` (`src/Moq.CodeAnalysis`) partitions generated extensions by a stable contract
+hash across at most 64 partial classes to bound extension lookup costs. Above 64 contracts the
+renderer uses file-local aliases for repeated closed types to reduce compiler binding work.
+Ordinary methods use `this IMock<T>` and `this Verification<T>` extension methods. Predicate overloads
+forward directly to the static method in the same class. Properties, preview indexers, and qualified
+members use extension blocks. The generated setups take explicit `Arg<T>` descriptors
+(`src/Moq/Arg.cs`, a `readonly struct` with implicit conversion
 from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)`).
 
 - Ordinary methods emit one main method with `Arg<T>` inputs (preserving `ref`, `in`, and

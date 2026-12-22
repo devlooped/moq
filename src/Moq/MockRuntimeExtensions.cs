@@ -11,6 +11,12 @@ namespace Moq
     /// </summary>
     public static class MockRuntimeExtensions
     {
+        extension<T>(IMock<T> mock) where T : class
+        {
+            /// <summary>Verifies calls on this mock and the mocks its members returned.</summary>
+            public Verification<T> Verify => SetupFactory.Verify(mock);
+        }
+
         const string BehaviorKey = nameof(IMock) + "." + nameof(IMock.Behavior);
         const string CallBaseKey = nameof(IMock) + "." + nameof(IMock.CallBase);
         const string NameKey = "Name";
