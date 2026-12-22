@@ -49,6 +49,15 @@ namespace Moq.Sdk
             // should always be skipped, since we consider this a successfull match.
             invocation.SkipBehavior<StrictMockBehavior>();
 
+            // Apply deferred captures now that the full setup match is confirmed.
+            var matchers = Setup.Matchers;
+            var argCount = Math.Min(matchers.Length, invocation.Arguments.Count);
+            for (var i = 0; i < argCount; i++)
+            {
+                if (matchers[i] is ICapturingMatcher capturing)
+                    capturing.ApplyCapture(invocation.Arguments.GetValue(i));
+            }
+
             if (Behaviors.Count == 0)
                 return next(invocation);
 

@@ -114,6 +114,7 @@ namespace Moq.CodeAnalysis
                 Compilation = compilation;
                 MockNamespace = compilation.GetCompilationNamespace(mockType.ContainingNamespace)!;
                 HasUnaryCapture = compilation.GetTypeByMetadataName("Moq.Sdk.UnaryMethod`2") != null;
+                HasAnyArgs = compilation.GetTypeByMetadataName("Moq.AnyArgs") != null;
                 Indexers = indexers;
                 Reserved = GetReserved(compilation, mockType);
                 delegateInterfaces = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -128,6 +129,8 @@ namespace Moq.CodeAnalysis
             public Compilation Compilation { get; }
 
             public bool HasUnaryCapture { get; }
+
+            public bool HasAnyArgs { get; }
 
             public INamespaceSymbol MockNamespace { get; }
 
@@ -910,6 +913,15 @@ namespace Moq.CodeAnalysis
                     }
                 }
 
+                // 2b. Arg.AnyArgs() shortcut overload for unique-name non-generic methods with >= 2 matchable parameters.
+                if (!qualified && ctx.HasAnyArgs && !method.IsGenericMethod && parameters.Length >= 2 &&
+                    IsUniqueMethodName(method.Name, allMethods) && AllAnyArgsCompatible(parameters))
+                {
+                    var anyArgsKey = method.Name + "`0(global::Moq.AnyArgs)";
+                    if (signatures.Add(anyArgsKey))
+                        EmitAnyArgsMethod(method, plan.Cast, plan.Obsolete, name, setup, capture);
+                }
+
                 // 3. Predicate<T> convenience forwarders for eligible ordinary by-value inputs.
                 List<int>? eligible = null;
                 for (var i = 0; i < parameters.Length; i++)
@@ -966,6 +978,67 @@ namespace Moq.CodeAnalysis
                         }
                     }
                 }
+            }
+
+            static bool IsUniqueMethodName(string name, List<MethodPlan> allMethods)
+            {
+                var count = 0;
+                for (var i = 0; i < allMethods.Count; i++)
+                {
+                    if (string.Equals(allMethods[i].Method.Name, name, StringComparison.Ordinal))
+                    {
+                        count++;
+                        if (count > 1)
+                            return false;
+                    }
+                }
+
+                return count == 1;
+            }
+
+            static bool AllAnyArgsCompatible(ImmutableArray<IParameterSymbol> parameters)
+            {
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (parameters[i].RefKind != RefKind.None)
+                        return false;
+                }
+
+                return true;
+            }
+
+            void EmitAnyArgsMethod(
+                IMethodSymbol method,
+                string? cast,
+                AttributeData? obsolete,
+                string name,
+                string setup,
+                string capture)
+            {
+                var parameters = method.Parameters;
+                AppendMethodDocs(method, obsolete);
+                AppendModifiers();
+                members.Append(setup).Append(' ').Append(name).Append('(');
+                AppendReceiverParameter(hasParameters: true);
+                members.Append("global::Moq.AnyArgs _)\n");
+                members.Append("                => ").Append(capture).Append(verify ? "static " : "");
+                AppendInvocationTarget("x", cast);
+                members.Append('.').Append(name).Append('(');
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    if (i > 0)
+                        members.Append(", ");
+                    members.Append("default(").Append(ctx.FormatType(parameters[i].Type)).Append(")!");
+                }
+
+                members.Append(')');
+                for (var i = 0; i < parameters.Length; i++)
+                {
+                    var matcherType = parameters[i].Type.TypeKind == TypeKind.Dynamic ? "object" : ctx.FormatType(parameters[i].Type);
+                    members.Append(", global::Moq.Sdk.AnyMatcher<").Append(matcherType).Append(">.Default");
+                }
+
+                members.Append(");\n\n");
             }
 
             void EmitCapturedMethod(
