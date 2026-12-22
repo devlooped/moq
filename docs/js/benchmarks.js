@@ -7,7 +7,7 @@ const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 const ink = "var(--lunet-color-foreground)";
 const paper = "var(--lunet-color-surface-1)";
 const style = { background: "transparent", color: ink, fontFamily: "inherit", fontSize: "12px" };
-const fill = row => row.library === "Moq 5" ? "#ffcc00" : "var(--lunet-color-cyan)";
+const fill = row => row.library === "Moq 5" ? "var(--moq-gold)" : "var(--lunet-color-cyan)";
 
 function summarize(samples, phase, key) {
     const bytes = key.endsWith("Bytes");

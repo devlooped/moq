@@ -1,4 +1,9 @@
-// The Moq wordmark uses gold on black. Use darker ochre for links on light surfaces.
+// A softer gold than the #ffcc00 of the logo, which is too bright for large areas and text.
+// Links on light surfaces use a darker ochre.
+$gold: #e0c352;
+$gold-hover: #e8d07a;
+$gold-active: #ccae3c;
+
 @mixin palette($bg, $fg, $panel, $raised, $link, $muted, $teal, $berry) {
     --lunet-color-background: #{$bg};
     --lunet-color-background-rgb: #{red($bg)}, #{green($bg)}, #{blue($bg)};
@@ -15,9 +20,9 @@
     --lunet-color-magenta: #{$berry};
     --lunet-code-bg: #{$panel};
     --lunet-code-inline-bg: #{$raised};
-    --lunet-code-selection-bg: #{rgba(#ffcc00, .3)};
+    --lunet-code-selection-bg: #{rgba($gold, .3)};
     --lunet-blockquote-bg: #{$panel};
-    --lunet-blockquote-border: #ffcc00;
+    --lunet-blockquote-border: #{$gold};
     --lunet-prism-text: #{$fg};
     --lunet-prism-inline-color: #{$link};
     --lunet-prism-comment: #{$muted};
@@ -36,6 +41,7 @@
     --bs-link-hover-color-rgb: var(--lunet-color-foreground-rgb);
     --bs-code-color: #{$link};
     --moq-muted: #{$muted};
+    --moq-gold: #{$gold};
 }
 
 :root, :root[data-bs-theme="light"] {
@@ -43,7 +49,7 @@
 }
 
 @mixin night {
-    @include palette(#1c1c1c, #f0e7d5, #252523, #32312c, #ffcc00, #bbb5a6, #76ded0, #ffa2bd);
+    @include palette(#0e0e10, #e8e8ea, #17171a, #232327, $gold, #a5a5ad, #76ded0, #ffa2bd);
 }
 
 :root[data-bs-theme="dark"] { @include night; }
@@ -52,14 +58,14 @@
 }
 
 .btn-primary, .btn-info {
-    --bs-btn-bg: #ffcc00;
-    --bs-btn-border-color: #ffcc00;
+    --bs-btn-bg: #{$gold};
+    --bs-btn-border-color: #{$gold};
     --bs-btn-color: #161612;
-    --bs-btn-hover-bg: #ffda47;
-    --bs-btn-hover-border-color: #ffda47;
+    --bs-btn-hover-bg: #{$gold-hover};
+    --bs-btn-hover-border-color: #{$gold-hover};
     --bs-btn-hover-color: #161612;
-    --bs-btn-active-bg: #edb900;
-    --bs-btn-active-border-color: #edb900;
+    --bs-btn-active-bg: #{$gold-active};
+    --bs-btn-active-border-color: #{$gold-active};
     --bs-btn-active-color: #161612;
     --bs-btn-focus-shadow-rgb: var(--bs-primary-rgb);
     font-weight: 600;
@@ -71,7 +77,7 @@
 }
 
 .nav-pills {
-    --bs-nav-pills-link-active-bg: #ffcc00;
+    --bs-nav-pills-link-active-bg: #{$gold};
     --bs-nav-pills-link-active-color: #161612;
 }
 
@@ -136,7 +142,7 @@
 
     &::before {
         content: "";
-        background: #ffcc00;
+        background: $gold;
         width: 2.6rem;
         height: .32rem;
     }
@@ -145,10 +151,10 @@
 .moq-editor {
     @include night;
     overflow: hidden;
-    background: #252523;
-    border: 1px solid #393833;
+    background: var(--lunet-code-bg);
+    border: 1px solid var(--lunet-color-border);
     border-radius: 1rem;
-    box-shadow: .55rem .55rem 0 #ffcc00;
+    box-shadow: .55rem .55rem 0 $gold;
     margin-right: .6rem;
 
     .moq-file {
@@ -159,7 +165,7 @@
         color: white;
         padding: .25rem 1.3rem;
         font: .9rem var(--bs-font-monospace);
-        span { margin-left: auto; color: #ffcc00; }
+        span { margin-left: auto; color: $gold; }
     }
 
     pre[class*="language-"] { margin: 0; padding: 1.4rem; border: 0; }
@@ -172,7 +178,7 @@
         border-color: var(--lunet-color-border);
         background: var(--lunet-code-bg);
         color: var(--lunet-color-blue);
-        box-shadow: inset 0 3px #ffcc00;
+        box-shadow: inset 0 3px $gold;
     }
     pre[class*="language-"] { margin-top: 0; border-top-left-radius: 0; }
 }
