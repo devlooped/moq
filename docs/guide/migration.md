@@ -1,0 +1,60 @@
+---
+title: Moving from Moq 4
+---
+
+# Moving from Moq 4
+
+Try the [preview](readme.md) in a single test project first. Both versions
+use the package ID `Moq`. Keep projects that still need v4 on their existing
+version while you migrate.
+
+## Translate a test
+
+In Moq 4 the setup and verification use expression trees.
+
+```csharp
+var calc = new Mock<ICalculator>();
+calc.Setup(c => c.Add(0, It.IsAny<int>())).Returns(42);
+Assert.Equal(42, calc.Object.Add(0, 7));
+calc.Verify(c => c.Add(0, 7), Times.Once());
+```
+
+With C# 14 the preview generates members on the setup and verification receivers.
+
+```csharp
+var calc = new Mock<ICalculator>();
+calc.Add(0, Arg<int>.Any).Returns(42);
+Assert.Equal(42, calc.Object.Add(0, 7));
+calc.Verify.Add(0, 7).Once();
+```
+
+| Moq 4 | Moq 5 typed setup |
+| --- | --- |
+| `It.Is<int>(n => n > 0)` | `Arg<int>.Is(n => n > 0)` |
+| `calc.SetupGet(c => c.IsOn).Returns(true)` | `calc.IsOn = true` |
+| `calc.SetupSet(c => c.Mode = mode)` | `calc.Mode.Set(mode)` |
+| `calc.Setup(c => c.Memory.Recall()).Returns(42)` | `calc.Memory.Recall().Returns(42)` |
+| `calc.Verify(c => c.TurnOn(), Times.Never())` | `calc.Verify.TurnOn().Never()` |
+
+Review tests that rely on protected members, ordered calls across mocks,
+generic type matchers or LINQ to Mocks individually. The preview has no direct
+typed replacement for these patterns. See the [migration coverage matrix](https://github.com/devlooped/moq/blob/main/docs/setup-migration.md).
+
+## Lambda setups in Moq 5
+
+For older C# projects, import `using static Moq.Syntax;` and invoke a member
+on the actual object inside the setup lambda. Use `Any<T>()` with these
+lambdas. Keep `Arg<T>.Any` for typed setups.
+
+```csharp
+var calc = new Mock<ICalculator>();
+Setup(() => calc.Object.Add(2, Any<int>())).Returns(42);
+Assert.Equal(42, calc.Object.Add(2, 7));
+Verify.Called(() => calc.Object.Add(2, 7), times: 1);
+```
+
+Queue matchers return the language default while the lambda runs. In
+`Add(0, Any<int>())` either argument could have produced zero. Use the typed
+setup shown above to make the position explicit. An unmatched queued matcher
+can also cause `UnusedMatcherException`, for example when a numeric conversion
+changes the parameter type. See [diagnostics](diagnostics.md).

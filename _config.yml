@@ -1,3 +1,0 @@
-theme: jekyll-theme-slate
-
-exclude: [ 'src/', '*.sln', '*.slnx', 'Gemfile*', '*.rsp' ]

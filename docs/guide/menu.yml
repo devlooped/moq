@@ -1,0 +1,10 @@
+guide:
+  - {path: readme.md, title: "<i class='bi bi-rocket-takeoff' aria-hidden='true'></i> Getting started"}
+  - {path: creating.md, title: "<i class='bi bi-box' aria-hidden='true'></i> Creating mocks"}
+  - {path: setups.md, title: "<i class='bi bi-sliders' aria-hidden='true'></i> Setups and arguments"}
+  - {path: members.md, title: "<i class='bi bi-diagram-3' aria-hidden='true'></i> Properties and children"}
+  - {path: verification.md, title: "<i class='bi bi-check2-all' aria-hidden='true'></i> Verification"}
+  - {path: migration.md, title: "<i class='bi bi-arrow-left-right' aria-hidden='true'></i> Moving from Moq 4"}
+  - {path: generation.md, title: "<i class='bi bi-cpu' aria-hidden='true'></i> Proxies and the SDK"}
+  - {path: diagnostics.md, title: "<i class='bi bi-exclamation-triangle' aria-hidden='true'></i> Diagnostics"}
+  - {path: benchmarks.md, title: "<i class='bi bi-speedometer2' aria-hidden='true'></i> Benchmarks"}

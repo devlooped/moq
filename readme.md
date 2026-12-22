@@ -13,6 +13,8 @@
 
 CI package feed: https://pkg.kzu.app/index.json
 
+Read the [Moq 5 guide](https://www.devlooped.com/moq/guide/) or browse the [API reference](https://www.devlooped.com/moq/api/).
+
 <!-- #content -->
 The most popular and friendly mocking framework for .NET
 
@@ -92,7 +94,11 @@ The lower-level runtime (invocations, setups, state and behaviors) is available 
 
 ## Benchmarks
 
-The [large-scale mocking benchmark](benchmarks/readme.md) compares this checkout with public Moq v4, TUnit.Mocks, NSubstitute and FakeItEasy. It measures cold rebuilds, incremental builds with and without a test edit, runtime and managed allocations in a single project per library.
+Explore the [interactive benchmark charts](https://www.devlooped.com/moq/guide/benchmarks/) or [run the comparison locally](benchmarks/readme.md). The benchmark compares Moq 5 with Moq 4, TUnit.Mocks, NSubstitute and FakeItEasy across cold rebuilds, incremental builds with and without a test edit, runtime and managed allocations.
+
+## Building the documentation
+
+Install [Lunet](https://lunet.io) with `dotnet tool install -g lunet`. From the repository root, run `pwsh docs/build.ps1` to generate the site and API reference in `docs/.lunet/build/www`, or `pwsh docs/build.ps1 -Serve` to preview changes locally.
 
 ## Testing built packages locally
 
