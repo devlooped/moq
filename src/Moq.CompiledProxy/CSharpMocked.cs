@@ -219,8 +219,13 @@ namespace Moq.Processors
                 return node;
 
             if (canShare && slots && ctorNode.ExpressionBody!.Expression is InvocationExpressionSyntax
-                { Expression: MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "StuntDispatch" },
-                    Name.Identifier.ValueText: "ExecuteConstructor" } })
+                {
+                    Expression: MemberAccessExpressionSyntax
+                    {
+                        Expression: IdentifierNameSyntax { Identifier.ValueText: "StuntDispatch" },
+                        Name.Identifier.ValueText: "ExecuteConstructor"
+                    }
+                })
                 return ShareInterfaceProxy((ClassDeclarationSyntax)node, members, ctorNode, contract);
 
             members[pipeline] = ParseMemberDeclaration(
