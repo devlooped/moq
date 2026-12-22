@@ -1,9 +1,12 @@
+using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Moq.CodeFixes
 {
@@ -27,33 +30,127 @@ namespace Moq.CodeFixes
                     return;
 
                 var mockedTypeCache = new ConcurrentDictionary<ITypeSymbol, ITypeSymbol?>(SymbolEqualityComparer.Default);
-                start.RegisterSyntaxNodeAction(ctx => Analyze(ctx, mockedTypeCache), SyntaxKind.SimpleMemberAccessExpression);
+                var memberCache = new ConcurrentDictionary<(ITypeSymbol Type, string Name), ISymbol?>(MemberKeyComparer.Instance);
+
+                start.RegisterOperationAction(
+                    ctx => AnalyzeInvocation(ctx, mockedTypeCache, memberCache),
+                    OperationKind.Invocation);
+
+                start.RegisterOperationAction(
+                    ctx => AnalyzePropertyReference(ctx, mockedTypeCache, memberCache),
+                    OperationKind.PropertyReference);
+
+                start.RegisterOperationAction(
+                    ctx => AnalyzeMemberReference(ctx, mockedTypeCache, memberCache),
+                    OperationKind.MethodReference,
+                    OperationKind.FieldReference,
+                    OperationKind.EventReference);
             });
         }
 
-        static void Analyze(SyntaxNodeAnalysisContext context, ConcurrentDictionary<ITypeSymbol, ITypeSymbol?> mockedTypeCache)
+        static void AnalyzeInvocation(
+            OperationAnalysisContext context,
+            ConcurrentDictionary<ITypeSymbol, ITypeSymbol?> mockedTypeCache,
+            ConcurrentDictionary<(ITypeSymbol Type, string Name), ISymbol?> memberCache)
         {
-            var access = (MemberAccessExpressionSyntax)context.Node;
-            var name = access.Name.Identifier.ValueText;
+            var invocation = (IInvocationOperation)context.Operation;
+            if (invocation.Syntax is not InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } ||
+                !access.IsKind(SyntaxKind.SimpleMemberAccessExpression))
+                return;
 
-            // Assigning mock members (i.e. mock.CallBase = true) configures the mock itself.
-            if (name == "Object" ||
-                access.Expression is PredefinedTypeSyntax ||
+            var method = invocation.TargetMethod;
+            if (MockSyntax.IsGeneratedSetup(method))
+                return;
+
+            ITypeSymbol? receiverType;
+            if (invocation.Instance != null)
+            {
+                receiverType = invocation.Instance.Type;
+            }
+            else if (method.IsExtensionMethod && invocation.Arguments.Length > 0)
+            {
+                var receiverOp = UnwrapImplicitConversion(invocation.Arguments[0].Value);
+                if (!ReferenceEquals(UnwrapParens(receiverOp.Syntax), UnwrapParens(access.Expression)))
+                    return;
+
+                receiverType = receiverOp.Type;
+            }
+            else
+            {
+                return;
+            }
+
+            CheckHidden(context, access, receiverType, mockedTypeCache, memberCache);
+        }
+
+        static void AnalyzePropertyReference(
+            OperationAnalysisContext context,
+            ConcurrentDictionary<ITypeSymbol, ITypeSymbol?> mockedTypeCache,
+            ConcurrentDictionary<(ITypeSymbol Type, string Name), ISymbol?> memberCache)
+        {
+            var propRef = (IPropertyReferenceOperation)context.Operation;
+            if (propRef.Instance == null ||
+                propRef.Syntax is not MemberAccessExpressionSyntax access ||
+                !access.IsKind(SyntaxKind.SimpleMemberAccessExpression))
+                return;
+
+            var property = propRef.Property;
+            if (property.Name == "Object" ||
+                (property.Name == "Verify" && MockSyntax.IsVerification(property.Type)) ||
+                MockSyntax.IsGeneratedSetup(property) ||
                 (access.Parent is AssignmentExpressionSyntax assignment && assignment.Left == access))
                 return;
 
-            var symbol = context.SemanticModel.GetSymbolInfo(access, context.CancellationToken).Symbol;
-            if (symbol == null ||
-                symbol.Kind is SymbolKind.Namespace or SymbolKind.NamedType ||
-                (symbol.IsStatic && symbol is not IMethodSymbol { IsExtensionMethod: true }) ||
-                MockSyntax.IsGeneratedSetup(symbol))
+            CheckHidden(context, access, propRef.Instance.Type, mockedTypeCache, memberCache);
+        }
+
+        static void AnalyzeMemberReference(
+            OperationAnalysisContext context,
+            ConcurrentDictionary<ITypeSymbol, ITypeSymbol?> mockedTypeCache,
+            ConcurrentDictionary<(ITypeSymbol Type, string Name), ISymbol?> memberCache)
+        {
+            var memberRef = (IMemberReferenceOperation)context.Operation;
+            if (memberRef.Instance == null ||
+                memberRef.Syntax is not MemberAccessExpressionSyntax access ||
+                !access.IsKind(SyntaxKind.SimpleMemberAccessExpression))
                 return;
 
-            var receiverType = context.SemanticModel.GetTypeInfo(access.Expression, context.CancellationToken).Type;
+            var symbol = memberRef.Member;
+            if (symbol.Name == "Object" ||
+                MockSyntax.IsGeneratedSetup(symbol) ||
+                (access.Parent is AssignmentExpressionSyntax assignment && assignment.Left == access))
+                return;
+
+            CheckHidden(context, access, memberRef.Instance.Type, mockedTypeCache, memberCache);
+        }
+
+        static void CheckHidden(
+            OperationAnalysisContext context,
+            MemberAccessExpressionSyntax access,
+            ITypeSymbol? receiverType,
+            ConcurrentDictionary<ITypeSymbol, ITypeSymbol?> mockedTypeCache,
+            ConcurrentDictionary<(ITypeSymbol Type, string Name), ISymbol?> memberCache)
+        {
             if (receiverType == null ||
-                mockedTypeCache.GetOrAdd(receiverType, static t => t is INamedTypeSymbol { Arity: 1 } named && MockSyntax.IsVerification(named)
-                    ? named.TypeArguments[0] : MockSyntax.GetMockedType(t)) is not { } mocked ||
-                MockSyntax.FindMember(mocked, name) is not { } member)
+                receiverType.SpecialType != SpecialType.None ||
+                access.Expression is PredefinedTypeSyntax)
+                return;
+
+            var mocked = mockedTypeCache.GetOrAdd(
+                receiverType,
+                static t => t is INamedTypeSymbol { Arity: 1 } named && MockSyntax.IsVerification(named)
+                    ? named.TypeArguments[0]
+                    : MockSyntax.GetMockedType(t));
+
+            if (mocked == null)
+                return;
+
+            var name = access.Name.Identifier.ValueText;
+            var member = memberCache.GetOrAdd(
+                (mocked, name),
+                static key => MockSyntax.FindMember(key.Type, key.Name));
+
+            if (member == null)
                 return;
 
             var isRecursive = MockSyntax.IsVerification(receiverType) || receiverType.Name is "IRecursiveSetup" or "IRecursivePropertySetup";
@@ -70,6 +167,34 @@ namespace Moq.CodeFixes
                     access.Name.GetLocation(),
                     name,
                     memberDisplay));
+        }
+
+        static IOperation UnwrapImplicitConversion(IOperation operation)
+        {
+            while (operation is IConversionOperation { IsImplicit: true } conv)
+                operation = conv.Operand;
+
+            return operation;
+        }
+
+        static SyntaxNode UnwrapParens(SyntaxNode node)
+        {
+            while (node is ParenthesizedExpressionSyntax paren)
+                node = paren.Expression;
+
+            return node;
+        }
+
+        sealed class MemberKeyComparer : IEqualityComparer<(ITypeSymbol Type, string Name)>
+        {
+            public static readonly MemberKeyComparer Instance = new();
+
+            public bool Equals((ITypeSymbol Type, string Name) x, (ITypeSymbol Type, string Name) y)
+                => StringComparer.Ordinal.Equals(x.Name, y.Name) &&
+                   SymbolEqualityComparer.Default.Equals(x.Type, y.Type);
+
+            public int GetHashCode((ITypeSymbol Type, string Name) obj)
+                => unchecked((SymbolEqualityComparer.Default.GetHashCode(obj.Type) * 397) ^ StringComparer.Ordinal.GetHashCode(obj.Name));
         }
     }
 }

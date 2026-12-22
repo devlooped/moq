@@ -86,6 +86,17 @@ namespace Moq.CodeFixes.UnitTests
             Assert.Equal(Test("Setup(() => mock.Object.As());", usings: "using Moq;\nusing static Moq.Syntax;"), fixedCode);
         }
 
+        [Theory]
+        [InlineData("mock.Verify.Add(1, 2).Once();")]
+        [InlineData("IMock<ICalculator> view = mock; view.Verify.Add(1, 2).Once();")]
+        public async Task VerificationRootDoesNotHideAContractMethod(string code)
+        {
+            var source = Test(code).Replace("int Add(int x, int y);", "int Add(int x, int y); int Verify(string a);");
+            var document = await CodeFixTester.CreateDocumentAsync(source);
+            Assert.Empty(await document.GetErrorsAsync());
+            Assert.Empty(await document.GetDiagnosticsAsync(new HiddenMemberAnalyzer()));
+        }
+
         [Fact]
         public async Task DoesNotFixErrorsInTypedSetups()
         {
