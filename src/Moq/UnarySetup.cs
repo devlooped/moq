@@ -21,6 +21,7 @@ namespace Moq
     {
         internal UnarySetup? Next;
         internal abstract void Register(IMockRuntime runtime);
+        internal abstract void ResetCalls();
     }
 
     sealed class UnarySetup<TArg, TResult> : UnarySetup, IValueSetup<Func<TArg, TResult>, TResult>,
@@ -104,6 +105,15 @@ namespace Moq
         // call is executed a second time when the SDK view is requested.
         MockSetup Identify(IMockRuntime runtime, TArg value) => SetupFactory.Identify(runtime, default(TResult),
             () => method.Invoke(runtime.Object, value), [new ValueMatcher(typeof(TArg), value)]);
+
+        internal override void ResetCalls()
+        {
+            Count = 0;
+            VerifiedCount = 0;
+            NextCall = null;
+            Sequence = 0;
+            firstArgument = default!;
+        }
 
         internal override void Register(IMockRuntime runtime)
         {

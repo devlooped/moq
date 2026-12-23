@@ -229,6 +229,24 @@ namespace Moq.Sdk
         public bool TryUpdate<T>(object key, T newValue, T comparisonValue) => state.TryUpdate(Key<T>(key), newValue!, comparisonValue!);
 
         /// <summary>
+        /// Attempts to copy the raw entry (without evaluating lazy factories) for the given
+        /// <typeparamref name="T"/> and <paramref name="key"/> to <paramref name="destination"/>.
+        /// </summary>
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        public bool TryCopy<T>(object key, StateBag destination)
+        {
+            if (destination == null)
+                throw new ArgumentNullException(nameof(destination));
+
+            var k = Key<T>(key);
+            if (!state.TryGetValue(k, out var value))
+                return false;
+
+            destination.state.AddOrUpdate(k, value, (_, __) => value);
+            return true;
+        }
+
+        /// <summary>
         /// Gets the key to use depending on the received <typeparamref name="T"/>.
         /// </summary>
         object Key<T>(object key) => typeof(T) == typeof(object) ? key : (Key: key, Type: typeof(T));

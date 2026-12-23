@@ -73,6 +73,13 @@ namespace Moq
         public static void VerifyNoOtherCalls(IMock mock) => Verify.NoOtherCalls(mock);
 
         /// <summary>
+        /// Resets the specified parts of <paramref name="mock"/>.
+        /// Defaults to <see cref="global::Moq.Reset.Calls"/>.
+        /// </summary>
+        public static void Reset(IMock mock, global::Moq.Reset what = global::Moq.Reset.Calls)
+            => MockResetExtensions.Reset(mock, what);
+
+        /// <summary>
         /// Creates the mock instance by using the specified types to 
         /// lookup the mock type in the assembly defining this class.
         /// </summary>

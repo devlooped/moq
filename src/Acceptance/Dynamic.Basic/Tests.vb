@@ -131,6 +131,30 @@ Public Class Tests
                                                                    End Sub))
     End Sub
 
+    <Fact>
+    Public Sub ResetMock()
+        Dim calc = New Mock(Of ICalculator)()
+        Setup(Function() calc.Object.Add(2, 3)).Returns(5)
+        calc.Object.Mode = CalculatorMode.Scientific
+
+        Assert.Equal(5, calc.Object.Add(2, 3))
+        Verify.Called(Function() calc.Object.Add(2, 3), 1)
+
+        calc.Reset()
+        Verify.NotCalled(Function() calc.Object.Add(2, 3))
+        Assert.Equal(5, calc.Object.Add(2, 3))
+        Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode)
+
+        Mock.Reset(calc)
+        Verify.NotCalled(Function() calc.Object.Add(2, 3))
+        Assert.Equal(5, calc.Object.Add(2, 3))
+
+        Mock.Reset(calc, Reset.All)
+        Verify.NotCalled(Function() calc.Object.Add(2, 3))
+        Assert.Equal(0, calc.Object.Add(2, 3))
+        Assert.Equal(CalculatorMode.Standard, calc.Object.Mode)
+    End Sub
+
     Delegate Function TryParse(input As String, <Out> ByRef result As DateTimeOffset) As Boolean
 
     Private Class RealCalculator

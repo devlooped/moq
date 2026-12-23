@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using Stunts;
 
@@ -30,6 +31,13 @@ namespace Moq.Sdk
         {
             /// <summary>Publishes this call in the current execution context.</summary>
             protected void Publish() => pending.Value = this;
+
+            /// <summary>Clears any pending deferred call in the current execution context matching <paramref name="predicate"/>.</summary>
+            protected static void Unpublish(Predicate<DeferredCall> predicate)
+            {
+                if (pending.Value is { } call && predicate(call))
+                    pending.Value = null;
+            }
 
             /// <summary>Records the invocation of a value-returning member in its original position.</summary>
             protected static void RecordInvocation(IMockRuntime runtime, IMethodInvocation invocation)

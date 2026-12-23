@@ -142,6 +142,32 @@ public class Tests
         }));
     }
 
+    [Fact]
+    public void ResetMock()
+    {
+        var calc = new Mock<ICalculator>();
+        Setup(() => calc.Object.Add(2, 3)).Returns(5);
+        calc.Object.Mode = CalculatorMode.Scientific;
+
+        Assert.Equal(5, calc.Object.Add(2, 3));
+        Verify.Called(() => calc.Object.Add(2, 3), 1);
+
+        calc.Reset();
+        Verify.NotCalled(() => calc.Object.Add(2, 3));
+        Assert.Equal(5, calc.Object.Add(2, 3));
+        Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode);
+
+        Mock.Reset(calc);
+        Verify.NotCalled(() => calc.Object.Add(2, 3));
+        Assert.Equal(5, calc.Object.Add(2, 3));
+
+        Mock.Reset(calc, Reset.All);
+        Verify.NotCalled(() => calc.Object.Add(2, 3));
+        Assert.Equal(0, calc.Object.Add(2, 3));
+        Assert.Equal(default, calc.Object.Mode);
+        Verify.Called(calc).Object.Add(2, 3);
+    }
+
     delegate bool TryParse(string input, out DateTimeOffset date);
 }
 

@@ -37,7 +37,9 @@ namespace Moq
         }
 
         internal object Target { get; }
-        internal bool Materialized => pipeline != null;
+
+        /// <summary>Gets whether the full SDK runtime and behavior pipeline have been materialized.</summary>
+        public bool Materialized => pipeline != null;
 
         /// <summary>Gets the SDK view, publishing it after all earlier calls have been recorded.</summary>
         public IMockRuntime Runtime => runtime ?? Initialize();
@@ -111,6 +113,22 @@ namespace Moq
             }
         }
 
+        internal bool TryResetCalls()
+        {
+            lock (this)
+            {
+                if (Materialized)
+                    return false;
+
+                firstCall = null;
+                lastCall = null;
+                for (var entry = firstSetup; entry != null; entry = entry.Next)
+                    entry.ResetCalls();
+                Call.ClearPending(this);
+                return true;
+            }
+        }
+
         internal bool TryCount<TArg, TResult>(Type declaringType, string name, TArg argument, Times times, out int actual)
         {
             lock (this)
@@ -171,6 +189,10 @@ namespace Moq
             internal virtual bool IsVerified => false;
 
             internal void MakeCurrent() => Publish();
+
+            internal static void ClearPending(MockSlim owner)
+                => Unpublish(call => call is Call slimCall && slimCall.Owner == owner);
+
             protected abstract IMockSetup IdentifyCall(IMockRuntime runtime);
 
             internal void Record(IMockRuntime runtime)
@@ -181,8 +203,8 @@ namespace Moq
 
             protected override IMockSetup Materialize()
             {
-                _ = Owner.Runtime;
-                return captured!;
+                var runtime = Owner.Runtime;
+                return captured ?? IdentifyCall(runtime);
             }
         }
     }
