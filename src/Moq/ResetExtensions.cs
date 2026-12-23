@@ -11,7 +11,7 @@ namespace Moq
     /// precedence during overload resolution.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static class MockResetExtensions
+    public static class ResetExtensions
     {
         /// <summary>
         /// Resets the specified parts of <paramref name="mock"/>.
@@ -25,7 +25,11 @@ namespace Moq
             if (what == 0)
                 return;
 
-            if (what == Moq.Reset.Calls &&
+            if (what == Moq.Reset.State &&
+                mock.Object is IMockSlim { Slim: { Materialized: false } })
+                return;
+
+            if ((what == Moq.Reset.Calls || what == (Moq.Reset.Calls | Moq.Reset.State)) &&
                 mock.Object is IMockSlim { Slim: { } slim } &&
                 slim.TryResetCalls())
                 return;
@@ -47,25 +51,15 @@ namespace Moq
                 var setups = runtime.Behaviors.OfType<IMockBehaviorPipeline>().ToArray();
                 for (var i = 0; i < setups.Length; i++)
                     runtime.Behaviors.Remove(setups[i]);
+
+                PropertyBehavior.Clear(runtime);
             }
+
+            if ((what & Moq.Reset.State) != 0)
+                runtime.State.ClearCustom();
 
             if (what == Moq.Reset.All)
-            {
-                var behavior = runtime.Behavior;
-                var defaultValue = runtime.DefaultValue;
-                var callBase = runtime.CallBase;
-                var name = runtime.Name;
-
-                var state = new StateBag();
-                runtime.State.TryCopy<object[]>(".ctor", state);
-                runtime.State = state;
-
-                runtime.Behavior = behavior;
-                runtime.DefaultValue = defaultValue;
-                runtime.CallBase = callBase;
-                if (name != null)
-                    runtime.Name = name;
-            }
+                EventBehavior.Clear(runtime);
         }
     }
 }

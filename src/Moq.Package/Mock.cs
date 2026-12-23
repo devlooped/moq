@@ -77,7 +77,7 @@ namespace Moq
         /// Defaults to <see cref="global::Moq.Reset.Calls"/>.
         /// </summary>
         public static void Reset(IMock mock, global::Moq.Reset what = global::Moq.Reset.Calls)
-            => MockResetExtensions.Reset(mock, what);
+            => ResetExtensions.Reset(mock, what);
 
         /// <summary>
         /// Creates the mock instance by using the specified types to 

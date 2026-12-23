@@ -148,6 +148,7 @@ public class Tests
         var calc = new Mock<ICalculator>();
         Setup(() => calc.Object.Add(2, 3)).Returns(5);
         calc.Object.Mode = CalculatorMode.Scientific;
+        MockRuntime.Get(calc.Object).State.Set("custom", "val");
 
         Assert.Equal(5, calc.Object.Add(2, 3));
         Verify.Called(() => calc.Object.Add(2, 3), 1);
@@ -156,10 +157,16 @@ public class Tests
         Verify.NotCalled(() => calc.Object.Add(2, 3));
         Assert.Equal(5, calc.Object.Add(2, 3));
         Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode);
+        Assert.True(MockRuntime.Get(calc.Object).State.TryGetValue<string>("custom", out _));
 
-        Mock.Reset(calc);
-        Verify.NotCalled(() => calc.Object.Add(2, 3));
+        calc.Reset(Reset.State);
+        Assert.False(MockRuntime.Get(calc.Object).State.TryGetValue<string>("custom", out _));
         Assert.Equal(5, calc.Object.Add(2, 3));
+        Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode);
+
+        Mock.Reset(calc, Reset.Setups);
+        Assert.Equal(0, calc.Object.Add(2, 3));
+        Assert.Equal(default, calc.Object.Mode);
 
         Mock.Reset(calc, Reset.All);
         Verify.NotCalled(() => calc.Object.Add(2, 3));
