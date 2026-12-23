@@ -120,7 +120,9 @@ generation on a null candidate type; `Scenarios/RecursiveUnmockableReturns.cs` c
 
 `StaticMockFactory` derives from `Stunts.CompiledStuntFactory`. The generated module initializer
 registers factories keyed by the generator attribute, requesting assembly and set of mocked
-types. Stunts versions with `RegisterResolver` defer individual registrations until the
+types. `MockGenerator` also emits `MockFactoryInitializer.g.cs` with a `[ModuleInitializer]` that
+runs `Mock`'s static constructor when the assembly loads, so `MockFactory.Default` is initialized
+before callers invoke `MockInitializer.CreateRegistered` or `MockFactory.Default` directly. Stunts versions with `RegisterResolver` defer individual registrations until the
 first lookup. Stunts can register single-contract mocks with a public parameterless constructor
 through `Register<TContract, TStunt>` and preserve their metadata for trimming and Native AOT. A delegate
 mock is registered as the delegate bound to the generated instance, which is why `MockRuntime.Get`

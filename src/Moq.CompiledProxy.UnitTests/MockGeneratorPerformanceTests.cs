@@ -110,8 +110,9 @@ namespace Moq.CompiledProxy.UnitTests
                 Assert.Equal(expectedContracts, coldRegs.Length);
                 var shared = compilation.GetTypeByMetadataName("Stunts.StuntDispatch") != null;
                 Assert.Equal(shared ? 1 : 0, coldFiles.Count(f => f == "CompiledInterfaceMock.g.cs"));
-                // One source per proxy, the registrations and, when supported, one shared base.
-                Assert.Equal(expectedContracts + 1 + (shared ? 1 : 0), coldFiles.Length);
+                Assert.Equal(1, coldFiles.Count(f => f == "MockFactoryInitializer.g.cs"));
+                // One source per proxy, the registrations, the factory initializer and, when supported, one shared base.
+                Assert.Equal(expectedContracts + 2 + (shared ? 1 : 0), coldFiles.Length);
             }
             finally
             {
