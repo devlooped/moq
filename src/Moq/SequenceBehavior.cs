@@ -14,6 +14,8 @@ namespace Moq
         public List<CallbackBehavior> Callbacks { get; } = new();
 
         public ReturnsBehavior? Outcome { get; set; }
+
+        public List<IMockBehavior> PostBehaviors { get; } = new();
     }
 
     /// <summary>
@@ -62,25 +64,39 @@ namespace Moq
                 step = steps[nextIndex];
             }
 
-            // Build the execution chain for this step: callbacks -> outcome.
+            // Build the execution chain for this step: callbacks -> outcome -> post behaviors (e.g. event raise, state transition).
             var count = step.Callbacks.Count + (step.Outcome != null ? 1 : 0);
+            IMethodReturn result;
+
             if (count == 0)
-                return next().Invoke(mock, invocation, next);
-
-            var behaviors = new IMockBehavior[count];
-            for (var i = 0; i < step.Callbacks.Count; i++)
-                behaviors[i] = step.Callbacks[i];
-            if (step.Outcome != null)
-                behaviors[step.Callbacks.Count] = step.Outcome;
-
-            var pos = 0;
-            return behaviors[0].Execute(mock, invocation, () =>
             {
-                ++pos;
-                return pos < behaviors.Length
-                    ? behaviors[pos].Execute
-                    : next();
-            });
+                result = next().Invoke(mock, invocation, next);
+            }
+            else
+            {
+                var behaviors = new IMockBehavior[count];
+                for (var i = 0; i < step.Callbacks.Count; i++)
+                    behaviors[i] = step.Callbacks[i];
+                if (step.Outcome != null)
+                    behaviors[step.Callbacks.Count] = step.Outcome;
+
+                var pos = 0;
+                result = behaviors[0].Execute(mock, invocation, () =>
+                {
+                    ++pos;
+                    return pos < behaviors.Length
+                        ? behaviors[pos].Execute
+                        : next();
+                });
+            }
+
+            if (result.Exception == null && step.PostBehaviors.Count > 0)
+            {
+                for (var i = 0; i < step.PostBehaviors.Count; i++)
+                    step.PostBehaviors[i].Execute(mock, invocation, () => (_, inv, _) => result);
+            }
+
+            return result;
         }
     }
 

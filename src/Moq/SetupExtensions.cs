@@ -9,6 +9,14 @@ using Stunts;
 namespace Moq
 {
     /// <summary>
+    /// Marker interface for post-execution behaviors (such as event raising and state transitions)
+    /// that belong to a setup or a <see cref="SequenceStep"/>.
+    /// </summary>
+    interface IPostExecutionBehavior : IMockBehavior
+    {
+    }
+
+    /// <summary>
     /// Helpers for applying behaviors to setups.
     /// </summary>
     static class SetupExtensions
@@ -41,6 +49,12 @@ namespace Moq
                 else if (b is ReturnsBehavior rb)
                 {
                     firstStep.Outcome = rb;
+                    toRemove.Add(b);
+                }
+                else if (b is IPostExecutionBehavior)
+                {
+                    // Non-sequenced post-behaviors wrap next() in reverse insertion order so they unwind FIFO.
+                    firstStep.PostBehaviors.Insert(0, b);
                     toRemove.Add(b);
                 }
             }
@@ -181,6 +195,23 @@ namespace Moq
             var pipeline = setup.GetPipeline();
             // Callbacks run in the order they were added, before any other behaviors.
             pipeline.Behaviors.Insert(pipeline.Behaviors.OfType<CallbackBehavior>().Count(), new CallbackBehavior(callback, setsOutputs));
+        }
+
+        internal static void AddPostBehavior(this ISetup setup, IPostExecutionBehavior behavior)
+        {
+            if (setup is ISequencedSetup sequenced)
+            {
+                sequenced.Step.PostBehaviors.Add(behavior);
+                return;
+            }
+
+            var pipeline = setup.GetPipeline();
+            // Post behaviors run before ReturnsBehavior short-circuits the pipeline, wrapping next()
+            // so they observe the result and run after the return value is produced.
+            // Inserting at CallbackBehavior count wraps earlier post-behaviors inside later ones,
+            // so their post-actions unwind in FIFO registration order.
+            var insertIndex = pipeline.Behaviors.OfType<CallbackBehavior>().Count();
+            pipeline.Behaviors.Insert(insertIndex, behavior);
         }
 
         /// <summary>

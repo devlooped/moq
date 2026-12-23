@@ -114,6 +114,7 @@ namespace Moq.CompiledProxy.UnitTests
                         company.Department(3).Callback(() => { });
                         company.Department(4).Once();
                         company.Department(5).CallBase();
+                        company.Department(12).Raises("Changed");
                         _ = company.Department(6).Sdk;
                         company.Department(7);
                         company.Billing.Get().Returns(billing);
@@ -153,7 +154,7 @@ namespace Moq.CompiledProxy.UnitTests
                     {
                         var company = new Mock<ICompany>();
                         _ = company.Department(1).Object;
-                        company.Department(2).RaiseChanged();
+                        company.Department(2).Changed.Raise();
                         ConfigureBilling(company.Billing);
                     }
 

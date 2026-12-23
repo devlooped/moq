@@ -92,6 +92,13 @@ Namespace Global.Moq
             ResetExtensions.Reset(mock, what)
         End Sub
 
+        ''' <summary>
+        ''' Gets an event handle for the event named <paramref name="eventName"/> on <paramref name="mock"/>.
+        ''' </summary>
+        Public Shared Function [Event](mock As IMock, eventName As String) As MockEvent
+            Return MockEventExtensions.Event(mock, eventName)
+        End Function
+
         Friend Shared Function Create(Of T As Class)(ByVal behavior As MockBehavior, ByVal constructorArgs As Object(), ParamArray interfaces As Type()) As T
             Return DirectCast(MockInitializer.Create(Function() MockFactory.[Default].CreateMock(GetType(Mock).Assembly, GetType(T), interfaces, constructorArgs), behavior), T)
         End Function

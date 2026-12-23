@@ -319,7 +319,7 @@ public class Tests
         var raised = false;
         calc.Object.TurnedOn += (sender, args) => raised = true;
 
-        calc.RaiseTurnedOn();
+        calc.TurnedOn.Raise();
 
         Assert.True(raised);
     }

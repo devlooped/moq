@@ -176,6 +176,123 @@ namespace Moq.Sdk.Tests
             Assert.Equal(name, name2);
         }
 
+        [Fact]
+        public void TracksSubscribersWasSubscribedAndCallbacks()
+        {
+            var mock = new EventfulMock();
+            mock.Behaviors.Add(new EventBehavior());
+            mock.AddBehavior((m, n) => m.CreateReturn());
+
+            var runtime = MockRuntime.Get(mock);
+            Assert.False(EventBehavior.WasSubscribed(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(0, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+
+            var subscribed = 0;
+            var unsubscribed = 0;
+            EventBehavior.OnSubscribe(runtime, nameof(IEventful.Empty), () => subscribed++);
+            EventBehavior.OnUnsubscribe(runtime, nameof(IEventful.Empty), () => unsubscribed++);
+
+            EventHandler h1 = (_, __) => { };
+            EventHandler h2 = (_, __) => { };
+
+            // Removing a handler that was never subscribed is a no-op.
+            mock.Empty -= h1;
+            Assert.False(EventBehavior.WasSubscribed(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(0, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(0, unsubscribed);
+
+            mock.Empty += h1;
+            Assert.True(EventBehavior.WasSubscribed(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(1, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(1, subscribed);
+
+            // Subscribing the same handler again increments count.
+            mock.Empty += h1;
+            Assert.Equal(2, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(2, subscribed);
+
+            // Removing an unsubscribed handler does not decrement or fire OnUnsubscribe.
+            mock.Empty -= h2;
+            Assert.Equal(2, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(0, unsubscribed);
+
+            mock.Empty -= h1;
+            Assert.Equal(1, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(1, unsubscribed);
+
+            mock.Empty -= h1;
+            Assert.Equal(0, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+            Assert.True(EventBehavior.WasSubscribed(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(2, unsubscribed);
+
+            // Extra unsubscribe does not go negative or fire OnUnsubscribe.
+            mock.Empty -= h1;
+            Assert.Equal(0, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(2, unsubscribed);
+
+            // Clear resets WasSubscribed, counts, and callbacks.
+            EventBehavior.Clear(runtime);
+            Assert.False(EventBehavior.WasSubscribed(runtime, nameof(IEventful.Empty)));
+            Assert.Equal(0, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+
+            mock.Empty += h2;
+            Assert.Equal(2, subscribed);
+            Assert.Equal(1, EventBehavior.GetSubscriberCount(runtime, nameof(IEventful.Empty)));
+        }
+
+        [Fact]
+        public void RaiseEventAndRaiseDelegateInvokeDirectAndDynamicHandlers()
+        {
+            var mock = new EventfulMock();
+            mock.Behaviors.Add(new EventBehavior());
+            mock.AddBehavior((m, n) => m.CreateReturn());
+            var runtime = MockRuntime.Get(mock);
+
+            object? emptySender = null;
+            EventArgs? emptyArgs = null;
+            mock.Empty += (s, e) => { emptySender = s; emptyArgs = e; };
+            EventBehavior.RaiseEvent(runtime, nameof(IEventful.Empty));
+            Assert.Same(mock, emptySender);
+            Assert.Same(EventArgs.Empty, emptyArgs);
+
+            Args? typedArgs = null;
+            mock.WithArgs += (_, e) => typedArgs = e;
+            var expectedArgs = new Args();
+            EventBehavior.RaiseEvent(runtime, nameof(IEventful.WithArgs), mock, expectedArgs);
+            Assert.Same(expectedArgs, typedArgs);
+
+            string? propName = null;
+            mock.PropertyChanged += (_, e) => propName = e.PropertyName;
+            EventBehavior.RaiseEvent(runtime, nameof(IEventful.PropertyChanged), mock, new PropertyChangedEventArgs("Title"));
+            Assert.Equal("Title", propName);
+
+            int actionVal = 0;
+            mock.Action += v => actionVal = v;
+            EventBehavior.RaiseDelegate(runtime, nameof(IEventful.Action), 42);
+            Assert.Equal(42, actionVal);
+
+            int customId = 0;
+            string? customName = null;
+            mock.Custom += (i, n) => { customId = i; customName = n; };
+            EventBehavior.RaiseDelegate(runtime, nameof(IEventful.Custom), 7, "ok");
+            Assert.Equal(7, customId);
+            Assert.Equal("ok", customName);
+        }
+
+        [Fact]
+        public void RaiseUnwrapsSubscriberExceptionsFromDynamicInvoke()
+        {
+            var mock = new EventfulMock();
+            mock.Behaviors.Add(new EventBehavior());
+            mock.AddBehavior((m, n) => m.CreateReturn());
+            var runtime = MockRuntime.Get(mock);
+
+            mock.Custom += (_, _) => throw new InvalidOperationException("boom");
+
+            var ex = Assert.Throws<InvalidOperationException>(() => EventBehavior.RaiseDelegate(runtime, nameof(IEventful.Custom), 1, "x"));
+            Assert.Equal("boom", ex.Message);
+        }
+
         public class EventfulMock : FakeMock, IEventful
         {
             public event EventHandler Empty

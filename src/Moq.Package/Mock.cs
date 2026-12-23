@@ -80,6 +80,12 @@ namespace Moq
             => ResetExtensions.Reset(mock, what);
 
         /// <summary>
+        /// Gets an event handle for the event named <paramref name="eventName"/> on <paramref name="mock"/>.
+        /// </summary>
+        public static MockEvent Event(IMock mock, string eventName)
+            => MockEventExtensions.Event(mock, eventName);
+
+        /// <summary>
         /// Creates the mock instance by using the specified types to 
         /// lookup the mock type in the assembly defining this class.
         /// </summary>

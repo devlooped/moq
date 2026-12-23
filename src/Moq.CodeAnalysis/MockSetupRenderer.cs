@@ -67,7 +67,7 @@ namespace Moq.CodeAnalysis
         /// </summary>
         static readonly HashSet<string> fluentNames = new(StringComparer.Ordinal)
         {
-            "Get", "Set", "Returns", "ReturnsMany", "Then", "Callback", "Throws",
+            "Get", "Set", "Returns", "ReturnsMany", "Then", "Callback", "Throws", "Raises",
             "Once", "Never", "AtLeastOnce", "AtMostOnce", "Exactly", "AtLeast", "AtMost", "Between", "Occurs", "Verifiable",
         };
 
@@ -325,9 +325,9 @@ namespace Moq.CodeAnalysis
             };
         }
 
-        enum MemberKind { Method, Property }
+        enum MemberKind { Method, Property, Event }
 
-        enum RenderItemKind : byte { Method, Property, Indexer }
+        enum RenderItemKind : byte { Method, Property, Indexer, Event }
 
         readonly struct MethodPlan
         {
@@ -375,6 +375,18 @@ namespace Moq.CodeAnalysis
             public AttributeData? Obsolete { get; }
         }
 
+        readonly struct EventPlan
+        {
+            public EventPlan(IEventSymbol @event, AttributeData? obsolete)
+            {
+                Event = @event;
+                Obsolete = obsolete;
+            }
+
+            public IEventSymbol Event { get; }
+            public AttributeData? Obsolete { get; }
+        }
+
         /// <summary>
         /// The members of a declaring type to render as qualified members.
         /// </summary>
@@ -391,6 +403,7 @@ namespace Moq.CodeAnalysis
             public List<MethodPlan> Methods { get; } = new(1);
             public List<PropertyPlan> Properties { get; } = new(1);
             public List<IndexerPlan> Indexers { get; } = new(0);
+            public List<EventPlan> Events { get; } = new(0);
         }
 
         readonly struct RenderItem
@@ -510,8 +523,8 @@ namespace Moq.CodeAnalysis
                 var methods = new List<MethodPlan>();
                 var properties = new List<PropertyPlan>();
                 var indexersList = new List<IndexerPlan>();
+                var eventsList = new List<EventPlan>();
                 var items = new List<RenderItem>(candidates.Count);
-                List<(IEventSymbol Event, AttributeData? Obsolete)>? events = null;
                 // Members that an extension can't reach, always or on a mock that is also a setup, by declaring type.
                 SortedDictionary<string, MemberGroup>? unreachable = null;
 
@@ -522,7 +535,16 @@ namespace Moq.CodeAnalysis
 
                     if (member is IEventSymbol ev)
                     {
-                        (events ??= new List<(IEventSymbol, AttributeData?)>(2)).Add((ev, obsolete));
+                        var eventPlan = new EventPlan(ev, obsolete);
+                        var eventReserved = TryReserve(eventPlan);
+                        if (eventReserved)
+                        {
+                            items.Add(new RenderItem(RenderItemKind.Event, eventsList.Count));
+                            eventsList.Add(eventPlan);
+                        }
+
+                        if (!eventReserved || fluentNames.Contains(ev.Name))
+                            GetGroup(ref unreachable, ev).Events.Add(eventPlan);
                         continue;
                     }
 
@@ -600,22 +622,20 @@ namespace Moq.CodeAnalysis
                                 members = RendersIndexers ? (verify ? verifications : setups) : extensions;
                                 RenderIndexer(indexersList[item.Index]);
                                 break;
+                            case RenderItemKind.Event:
+                                if (!verify)
+                                {
+                                    members = setups;
+                                    RenderEvent(eventsList[item.Index]);
+                                }
+
+                                break;
                         }
                     }
                 }
 
                 if (unreachable != null)
                     RenderQualified(unreachable);
-
-                verify = false;
-                members = extensions;
-
-                // Events are rendered last since their raise methods are skipped if they collide with other members.
-                if (events != null)
-                {
-                    for (var i = 0; i < events.Count; i++)
-                        RenderRaise(events[i].Event, events[i].Obsolete);
-                }
 
                 if (extensions.Length == 0 && setups.Length == 0 && qualifiedMembers.Length == 0)
                 {
@@ -737,6 +757,11 @@ namespace Moq.CodeAnalysis
                             RenderProperty(group.Properties[i]);
                         for (var i = 0; i < group.Indexers.Count; i++)
                             RenderIndexer(group.Indexers[i]);
+                        if (!verify)
+                        {
+                            for (var i = 0; i < group.Events.Count; i++)
+                                RenderEvent(group.Events[i]);
+                        }
                     }
 
                     TrimBlankLines(members);
@@ -802,6 +827,16 @@ namespace Moq.CodeAnalysis
                     return false;
 
                 names[name] = MemberKind.Property;
+                return true;
+            }
+
+            bool TryReserve(EventPlan plan)
+            {
+                var name = plan.Event.Name;
+                if (reserved.Contains(name) || names.ContainsKey(name))
+                    return false;
+
+                names[name] = MemberKind.Event;
                 return true;
             }
 
@@ -1659,78 +1694,79 @@ namespace Moq.CodeAnalysis
                 sb.Append(']');
             }
 
-            void RenderRaise(IEventSymbol @event, AttributeData? obsolete)
+            void RenderEvent(EventPlan plan)
             {
-                var name = "Raise" + @event.Name;
-                if (@event.Type is not INamedTypeSymbol { DelegateInvokeMethod: { } invoke } handler ||
-                    reserved.Contains(name) || names.ContainsKey(name))
-                    return;
+                var @event = plan.Event;
+                var handleType = Alias(GetEventHandleType(@event));
+                var escapedName = Escape(@event.Name);
 
-                var invokeParams = invoke.Parameters;
-                for (var i = 0; i < invokeParams.Length; i++)
+                AppendDocs(@event, "Gets the event handle for <c>", "</c>.", plan.Obsolete);
+                AppendModifiers();
+                members.Append(handleType).Append(' ').Append(escapedName);
+                if (qualified)
                 {
-                    if (invokeParams[i].RefKind != RefKind.None || !IsSupported(invokeParams[i].Type))
-                        return;
+                    members.Append('(');
+                    AppendReceiverParameter(hasParameters: false);
+                    members.Append(')');
+                    members.Append('\n')
+                        .Append("                => new(").Append(self).Append(", \"").Append(@event.Name).Append("\");\n\n");
                 }
-
-                names[name] = MemberKind.Method;
-
-                // The delegate constraint on the handler type argument requires a non-nullable delegate.
-                var handlerType = ctx.FormatType(handler.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
-                var invocation = Factory + ".GetEventHandler<" + handlerType + ">(" + self + ", \"" + @event.Name + "\")?.Invoke";
-                var parameters = new string[invokeParams.Length];
-                var arguments = new string[invokeParams.Length];
-
-                for (var i = 0; i < invokeParams.Length; i++)
+                else
                 {
-                    var escaped = Escape(invokeParams[i].Name);
-                    arguments[i] = escaped;
-                    scratch.Clear();
-                    AppendRawParameter(scratch, invokeParams[i], escaped, withDefault: false);
-                    parameters[i] = scratch.ToString();
+                    members.Append(" => new(").Append(self).Append(", \"").Append(@event.Name).Append("\");\n\n");
                 }
+            }
 
-                if (invokeParams.Length == 2 && invokeParams[0].Type.SpecialType == SpecialType.System_Object)
+            string GetEventHandleType(IEventSymbol @event)
+            {
+                if (@event.Type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke })
                 {
-                    // Senders are nullable by convention, even for handlers from nullable-oblivious assemblies.
-                    parameters[0] = "object? " + arguments[0];
-
-                    if (ctx.FormatKey(invokeParams[1].Type) == "global::System.EventArgs")
+                    var invokeParams = invoke.Parameters;
+                    if (invokeParams.Length == 2 &&
+                        invokeParams[0].RefKind == RefKind.None &&
+                        invokeParams[0].Type.SpecialType == SpecialType.System_Object &&
+                        invokeParams[1].RefKind == RefKind.None &&
+                        IsSupported(invokeParams[1].Type))
                     {
-                        AppendDocs(@event, "Raises the <c>", "</c> event with the mock as the sender and empty event arguments.", obsolete);
-                        members.Append("            public static void ").Append(name).Append('(');
-                        AppendReceiverParameter(hasParameters: false);
-                        members.Append(")\n")
-                            .Append("                => ").Append(invocation).Append('(').Append(self).Append(".Object, global::System.EventArgs.Empty);\n\n");
+                        if (ctx.FormatKey(invokeParams[1].Type) == "global::System.EventArgs")
+                            return "global::Moq.MockEvent";
+
+                        return "global::Moq.MockEvent<" + ctx.FormatType(invokeParams[1].Type) + ">";
                     }
 
-                    AppendDocs(@event, "Raises the <c>", "</c> event with the mock as the sender.", obsolete);
-                    members.Append("            public static void ").Append(name).Append('(');
-                    AppendReceiverParameter(hasParameters: true);
-                    members.Append(parameters[1]).Append(")\n")
-                        .Append("                => ").Append(invocation).Append('(').Append(self).Append(".Object, ").Append(arguments[1]).Append(");\n\n");
+                    if (invokeParams.Length <= 4)
+                    {
+                        var allSupported = true;
+                        for (var i = 0; i < invokeParams.Length; i++)
+                        {
+                            if (invokeParams[i].RefKind != RefKind.None || !IsSupported(invokeParams[i].Type))
+                            {
+                                allSupported = false;
+                                break;
+                            }
+                        }
+
+                        if (allSupported)
+                        {
+                            if (invokeParams.Length == 0)
+                                return "global::Moq.MockDelegateEvent";
+
+                            scratch.Clear();
+                            scratch.Append("global::Moq.MockDelegateEvent<");
+                            for (var i = 0; i < invokeParams.Length; i++)
+                            {
+                                if (i > 0)
+                                    scratch.Append(", ");
+                                scratch.Append(ctx.FormatType(invokeParams[i].Type));
+                            }
+
+                            scratch.Append('>');
+                            return scratch.ToString();
+                        }
+                    }
                 }
 
-                AppendDocs(@event, "Raises the <c>", "</c> event.", obsolete);
-                members.Append("            public static void ").Append(name).Append('(');
-                AppendReceiverParameter(hasParameters: parameters.Length > 0);
-                for (var i = 0; i < parameters.Length; i++)
-                {
-                    if (i > 0)
-                        members.Append(", ");
-                    members.Append(parameters[i]);
-                }
-
-                members.Append(")\n")
-                    .Append("                => ").Append(invocation).Append('(');
-                for (var i = 0; i < arguments.Length; i++)
-                {
-                    if (i > 0)
-                        members.Append(", ");
-                    members.Append(arguments[i]);
-                }
-
-                members.Append(");\n\n");
+                return "global::Moq.MockEvent";
             }
 
             /// <summary>
@@ -2308,10 +2344,6 @@ namespace Moq.CodeAnalysis
                 case IPropertySymbol property:
                     for (var i = 0; i < property.Parameters.Length; i++)
                         (names ??= new HashSet<string>(StringComparer.Ordinal)).Add(property.Parameters[i].Name);
-                    break;
-                case IEventSymbol { Type: INamedTypeSymbol { DelegateInvokeMethod: { } invoke } }:
-                    for (var i = 0; i < invoke.Parameters.Length; i++)
-                        (names ??= new HashSet<string>(StringComparer.Ordinal)).Add(invoke.Parameters[i].Name);
                     break;
             }
         }

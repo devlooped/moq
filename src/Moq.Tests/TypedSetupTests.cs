@@ -805,10 +805,10 @@ namespace Moq.Tests
             object? sender = null;
             calculator.Object.TurnedOn += (s, e) => sender = s;
 
-            calculator.RaiseTurnedOn();
+            calculator.TurnedOn.Raise();
             Assert.Same(calculator.Object, sender);
 
-            calculator.RaiseTurnedOn(this, EventArgs.Empty);
+            calculator.TurnedOn.Raise(this, EventArgs.Empty);
             Assert.Same(this, sender);
         }
 
@@ -819,7 +819,7 @@ namespace Moq.Tests
             string? property = null;
             notify.Object.PropertyChanged += (s, e) => property = e.PropertyName;
 
-            notify.RaisePropertyChanged(new PropertyChangedEventArgs("Mode"));
+            notify.PropertyChanged.Raise(new PropertyChangedEventArgs("Mode"));
 
             Assert.Equal("Mode", property);
         }
