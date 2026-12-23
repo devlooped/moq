@@ -84,6 +84,14 @@ Namespace Global.Moq
             Verify.NoOtherCalls(mock)
         End Sub
 
+        ''' <summary>
+        ''' Resets the specified parts of <paramref name="mock"/>.
+        ''' Defaults to <see cref="Global.Moq.Reset.Calls"/>.
+        ''' </summary>
+        Public Shared Sub Reset(mock As IMock, Optional what As Global.Moq.Reset = Global.Moq.Reset.Calls)
+            MockResetExtensions.Reset(mock, what)
+        End Sub
+
         Friend Shared Function Create(Of T As Class)(ByVal behavior As MockBehavior, ByVal constructorArgs As Object(), ParamArray interfaces As Type()) As T
             Return DirectCast(MockInitializer.Create(Function() MockFactory.[Default].CreateMock(GetType(Mock).Assembly, GetType(T), interfaces, constructorArgs), behavior), T)
         End Function
