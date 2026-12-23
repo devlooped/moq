@@ -53,16 +53,24 @@ and the default value provider from its parent.
 If a child defines a method named `Once` that collides with a fluent operation,
 qualify it on the declaring contract, for example `IChild.Once(parent.Child).Returns(1)`.
 
-## Raise an event
+## Events
 
-For an `EventHandler` event named `TurnedOn`, subscribe on the object and
-raise the event from the wrapper.
+Each event on a mocked contract exposes a typed handle directly on the wrapper.
+Subscribe on `.Object`, inspect subscriptions with `Subscribers`, `WasSubscribed`,
+`OnSubscribe`, and `OnUnsubscribe`, raise imperatively with `.Raise(...)`, or raise
+automatically from a setup with `.Raises(...)`.
 
 ```csharp
 var calc = new Mock<ICalculator>();
 var fired = false;
 calc.Object.TurnedOn += (_, _) => fired = true;
-calc.RaiseTurnedOn();
 
+Assert.Equal(1, calc.TurnedOn.Subscribers);
+Assert.True(calc.TurnedOn.WasSubscribed);
+
+calc.TurnedOn.Raise();
 Assert.True(fired);
+
+calc.TurnOn().Raises(calc.TurnedOn);
+calc.Object.TurnOn();
 ```

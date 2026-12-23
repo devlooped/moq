@@ -142,7 +142,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 public interface IDevice { event EventHandler On; string Name { get; set; } void Run(); }
                 """;
 
-            Assert.Equal(new[] { "CS1929" }, Errors(source, "IDevice", "m.Verify.RaiseOn();"));
+            Assert.Equal(new[] { "CS9286" }, Errors(source, "IDevice", "_ = m.Verify.On;"));
             Assert.Equal(new[] { "CS0200" }, Errors(source, "IDevice", "m.Verify.Name = null!;"));
             Assert.Equal(new[] { "CS1929" }, Errors(source, "IDevice", "m.Verify.Run().Returns(1);"));
             Assert.Empty(Errors(source, "IDevice", "m.Verify.Run().Once();"));

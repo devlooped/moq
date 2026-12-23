@@ -312,7 +312,7 @@ namespace Moq.Discovery
 
         public static bool IsTerminalSetupInvocation(string name, int argCount) => name switch
         {
-            "Returns" or "ReturnsMany" or "Throws" or "Callback" => true,
+            "Returns" or "ReturnsMany" or "Throws" or "Callback" or "Raises" => true,
             "Then" or "Get" or "Verifiable" or "CallBase" => argCount == 0,
             "Set" => argCount == 1,
             "Once" or "Never" or "AtLeastOnce" or "AtMostOnce" => argCount is 0 or 1,
@@ -2506,13 +2506,22 @@ namespace Moq.Discovery
                     }
                 }
 
-                // 5. Look up original contract property on receiver.ContractType.
+                // 5. Look up original contract property or event on receiver.ContractType.
                 if (receiver.IsChild && !index.CanBeImplicitChild(receiver.ContractType))
                     return default;
 
                 var table = index.GetMembers(receiver.ContractType);
                 if (!table.Properties.TryGetValue(name, out var prop))
+                {
+                    if (!receiver.IsAmbient && !receiver.IsVerify && table.Events.Contains(name))
+                    {
+                        RecordSetupType(receiver.ContractType, isChild: receiver.IsChild);
+                        if (receiver.IsSetupChild && receiver.ProxyType != null)
+                            RecordProxyCandidate(receiver.SourceNode ?? accessNode, receiver.ProxyType);
+                    }
+
                     return default;
+                }
 
                 // Receiver was genuinely navigated!
                 RecordSetupType(receiver.ContractType, isChild: receiver.IsChild);
@@ -2720,15 +2729,14 @@ namespace Moq.Discovery
                 var table = index.GetMembers(receiver.ContractType);
                 var explicitTypeArgs = nameSyntax is GenericNameSyntax gen ? gen.TypeArgumentList.Arguments : default(SeparatedSyntaxList<TypeSyntax>);
 
-                // 4. Event raiser Raise<Event>(...) on the mocked contract (navigates receiver, returns void).
+                // 4. Dynamic event handle fallback: mock.Event("name") on a child setup materializes the child.
                 if (!receiver.IsAmbient &&
+                    !receiver.IsVerify &&
                     explicitTypeArgs.Count == 0 &&
-                    name.Length > 5 &&
-                    name.StartsWith("Raise", StringComparison.Ordinal) &&
-                    table.Events.Contains(name.Substring(5)) &&
+                    name == "Event" &&
+                    argumentList.Arguments.Count == 1 &&
                     !table.Methods.ContainsKey(name))
                 {
-                    RecordSetupType(receiver.ContractType, isChild: receiver.IsChild);
                     if (receiver.IsSetupChild && receiver.ProxyType != null)
                         RecordProxyCandidate(receiver.SourceNode ?? inv, receiver.ProxyType);
                     return default;

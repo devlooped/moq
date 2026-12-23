@@ -276,9 +276,6 @@ namespace Moq.CodeAnalysis.UnitTests
                     "IsOn",
                     "Item(Moq.Arg<string>)",
                     "Mode",
-                    "RaiseTurnedOn()",
-                    "RaiseTurnedOn(System.EventArgs)",
-                    "RaiseTurnedOn(object?, System.EventArgs)",
                     "Recall(Moq.Arg<string>)",
                     "Recall(System.Predicate<string>)",
                     "Store(Moq.AnyArgs)",
@@ -288,6 +285,7 @@ namespace Moq.CodeAnalysis.UnitTests
                     "Store(System.Predicate<string>, System.Predicate<int>)",
                     "TryAdd(ref Moq.Arg<int>, ref Moq.Arg<int>, out int?)",
                     "TurnOn()",
+                    "TurnedOn",
                 },
                 Members(output, "Sample.ICalculator"));
         }
@@ -351,7 +349,7 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Contains("x => _ = x[__arg0], (x, value) => x[__arg0] = value, global::Moq.Sdk.SetupFactory.Matcher(name));", source);
             Assert.Contains("() => mock.Object.TryAdd(ref __arg0, ref __arg1, out __arg2), global::Moq.Sdk.SetupFactory.Matcher(x), global::Moq.Sdk.SetupFactory.Matcher(y), global::Moq.Sdk.SetupFactory.Out<int?>());", source);
             Assert.Contains("public delegate bool TryAdd(ref int x, ref int y, out int? z);", source);
-            Assert.Contains("global::Moq.Sdk.SetupFactory.GetEventHandler<global::System.EventHandler>(mock, \"TurnedOn\")?.Invoke(mock.Object, global::System.EventArgs.Empty);", source);
+            Assert.Contains("public global::Moq.MockEvent TurnedOn => new(mock, \"TurnedOn\");", source);
         }
 
         [Fact]
@@ -392,9 +390,9 @@ namespace Moq.CodeAnalysis.UnitTests
                         calculator.Store("a", 1).Callback((name, value) => { });
                         calculator.Store(null!, v => v > 0).Callback((name, value) => { });
                         calculator.Recall("a").Returns((int?)null);
-                        calculator.RaiseTurnedOn();
-                        calculator.RaiseTurnedOn(System.EventArgs.Empty);
-                        calculator.RaiseTurnedOn(null, System.EventArgs.Empty);
+                        calculator.TurnedOn.Raise();
+                        calculator.TurnedOn.Raise(System.EventArgs.Empty);
+                        calculator.TurnedOn.Raise(null, System.EventArgs.Empty);
                     }
                 }
                 """), out var output);
@@ -881,7 +879,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 Usage("IC")), out var output);
 
             Assert.Equal(
-                new[] { "RaiseChanged(Moq.Arg<string>)", "RaiseChanged(System.Predicate<string>)", "Value" },
+                new[] { "Changed", "RaiseChanged(Moq.Arg<string>)", "RaiseChanged(System.Predicate<string>)", "Value" },
                 Members(output, "IC"));
         }
 
@@ -959,12 +957,12 @@ namespace Moq.CodeAnalysis.UnitTests
                 {
                     static void Run(Moq.IMock<IWorker> worker)
                     {
-                        worker.RaisePropertyChanged(new PropertyChangedEventArgs("Name"));
-                        worker.RaiseProgressed(50, "half");
-                        worker.RaiseCompleted(42);
-                        worker.RaiseCompleted(worker, 42);
-                        worker.RaiseLogged("hi");
-                        worker.RaiseRequested();
+                        worker.PropertyChanged.Raise(new PropertyChangedEventArgs("Name"));
+                        worker.Progressed.Raise(50, "half");
+                        worker.Completed.Raise(42);
+                        worker.Completed.Raise(worker, 42);
+                        worker.Logged.Raise("hi");
+                        worker.Requested.Raise();
                     }
                 }
                 """), out var output);
@@ -972,15 +970,55 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Equal(
                 new[]
                 {
-                    "RaiseCompleted(int)",
-                    "RaiseCompleted(object?, int)",
-                    "RaiseLogged(string)",
-                    "RaiseProgressed(int, string)",
-                    "RaisePropertyChanged(System.ComponentModel.PropertyChangedEventArgs)",
-                    "RaisePropertyChanged(object?, System.ComponentModel.PropertyChangedEventArgs)",
-                    "RaiseRequested()",
+                    "Completed",
+                    "Logged",
+                    "Progressed",
+                    "PropertyChanged",
+                    "Requested",
                 },
                 Members(output, "IWorker"));
+            Assert.Equal("Moq.MockEvent<int>", GeneratedMembers(output, "IWorker", "Completed").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
+            Assert.Equal("Moq.MockDelegateEvent<string>", GeneratedMembers(output, "IWorker", "Logged").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
+            Assert.Equal("Moq.MockDelegateEvent<int, string>", GeneratedMembers(output, "IWorker", "Progressed").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
+            Assert.Equal("Moq.MockEvent<System.ComponentModel.PropertyChangedEventArgs>", GeneratedMembers(output, "IWorker", "PropertyChanged").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
+            Assert.Equal("Moq.MockDelegateEvent", GeneratedMembers(output, "IWorker", "Requested").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
+            Assert.Empty(GeneratedDiagnostics(output));
+        }
+
+        [Fact]
+        public void EmitsQualifiedExtensionsForCollidingEventsAndFallbackForLargeDelegates()
+        {
+            new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
+                """
+                using System;
+                using Moq;
+
+                public delegate void FiveArgs(int a, int b, int c, int d, int e);
+
+                public interface IEventCollisions
+                {
+                    event EventHandler Once;
+                    event EventHandler Object;
+                    event EventHandler Raises;
+                    event FiveArgs Many;
+                }
+
+                static class Calls
+                {
+                    static void Run(IMock<IEventCollisions> mock)
+                    {
+                        mock.Once.Raise();
+                        mock.Raises.Raise();
+                        mock.Many.Raise(1, 2, 3, 4, 5);
+                        mock.Event(nameof(IEventCollisions.Object)).Raise();
+                    }
+                }
+                """), out var output);
+
+            Assert.Equal("Moq.MockEvent", GeneratedMembers(output, "IEventCollisions", "Many").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
+            Assert.Equal(
+                new[] { "Object", "Once", "Raises" },
+                GeneratorTester.MembersOf(output, "IEventCollisions").Select(x => x.Name).OrderBy(x => x, StringComparer.Ordinal));
             Assert.Empty(GeneratedDiagnostics(output));
         }
 
@@ -1061,7 +1099,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 Usage("Derived")), out var output);
 
             Assert.Equal(
-                new[] { "Abstract()", "RaiseChanged()", "RaiseChanged(System.EventArgs)", "RaiseChanged(object?, System.EventArgs)", "Value", "Virtual()" },
+                new[] { "Abstract()", "Changed", "Value", "Virtual()" },
                 Members(output, "Derived"));
             Assert.Equal(
                 "Moq.PropertyValue<System.Func<int>, int>",
@@ -1101,7 +1139,7 @@ namespace Moq.CodeAnalysis.UnitTests
                         concrete.Add(0, x => x > 0).Returns(42);
                         concrete.Mode.Returns(CalculatorMode.Scientific);
                         concrete.Item("a").Returns(1);
-                        concrete.RaiseTurnedOn();
+                        concrete.TurnedOn.Raise();
                     }
                 }
                 """), out var output);

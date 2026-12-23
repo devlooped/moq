@@ -162,6 +162,27 @@ Public Class Tests
         Assert.Equal(CalculatorMode.Standard, calc.Object.Mode)
     End Sub
 
+    <Fact>
+    Public Sub EventsAndRaises()
+        Dim calc = New Mock(Of ICalculator)()
+        Dim raised = 0
+
+        Assert.Equal(0, calc.Event(NameOf(ICalculator.TurnedOn)).Subscribers)
+        Assert.False(Mock.Event(calc, NameOf(ICalculator.TurnedOn)).WasSubscribed)
+
+        AddHandler calc.Object.TurnedOn, Sub(s, e) raised += 1
+
+        Assert.Equal(1, calc.Event(NameOf(ICalculator.TurnedOn)).Subscribers)
+        Assert.True(Mock.Event(calc, NameOf(ICalculator.TurnedOn)).WasSubscribed)
+
+        Mock.Event(calc, NameOf(ICalculator.TurnedOn)).Raise()
+        Assert.Equal(1, raised)
+
+        Setup(Sub() calc.Object.TurnOn()).Raises(NameOf(ICalculator.TurnedOn))
+        calc.Object.TurnOn()
+        Assert.Equal(2, raised)
+    End Sub
+
     Delegate Function TryParse(input As String, <Out> ByRef result As DateTimeOffset) As Boolean
 
     Private Class RealCalculator

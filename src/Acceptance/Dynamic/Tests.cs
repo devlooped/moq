@@ -175,6 +175,28 @@ public class Tests
         Verify.Called(calc).Object.Add(2, 3);
     }
 
+    [Fact]
+    public void EventsAndRaises()
+    {
+        var calc = new Mock<ICalculator>();
+        var raised = 0;
+
+        Assert.Equal(0, calc.Event(nameof(ICalculator.TurnedOn)).Subscribers);
+        Assert.False(Mock.Event(calc, nameof(ICalculator.TurnedOn)).WasSubscribed);
+
+        calc.Object.TurnedOn += (s, e) => raised++;
+
+        Assert.Equal(1, calc.Event(nameof(ICalculator.TurnedOn)).Subscribers);
+        Assert.True(Mock.Event(calc, nameof(ICalculator.TurnedOn)).WasSubscribed);
+
+        calc.Event(nameof(ICalculator.TurnedOn)).Raise();
+        Assert.Equal(1, raised);
+
+        Setup(() => calc.Object.TurnOn()).Raises(nameof(ICalculator.TurnedOn));
+        calc.Object.TurnOn();
+        Assert.Equal(2, raised);
+    }
+
     delegate bool TryParse(string input, out DateTimeOffset date);
 }
 
