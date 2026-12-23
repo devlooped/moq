@@ -37,6 +37,7 @@ namespace Moq.CodeAnalysis.UnitTests
             """;
 
         const string PriorityAttributeHintName = "MockSetupExtensions.OverloadResolutionPriorityAttribute.g.cs";
+        const string MockTypeExtensionsHintName = "MockSetupExtensions.MockTypeExtensions.g.cs";
 
         [Fact]
         public void ParallelDiscoveryMatchesSequentialDiscoveryAcrossFiles()
@@ -1303,6 +1304,91 @@ namespace Moq.CodeAnalysis.UnitTests
 
             Assert.Equal(10, result.GeneratedTrees.Length);
             Assert.Empty(GeneratedDiagnostics(output));
+        }
+
+        [Fact]
+        public void EmitsMockTypeExtensionsOnlyWhenUsed()
+        {
+            var withoutStaticMock = new MockSetupGenerator().Run(
+                GeneratorTester.CreateCompilation(Calculator, Usage("Sample.ICalculator")),
+                out _);
+
+            Assert.DoesNotContain(MockTypeExtensionsHintName, HintNames(withoutStaticMock));
+
+            var withStaticMock = new MockSetupGenerator().Run(
+                GeneratorTester.CreateCompilation(
+                    """
+                    using Moq;
+
+                    namespace Sample
+                    {
+                        public interface IMemory
+                        {
+                            int Recall();
+                        }
+
+                        public interface ICalc
+                        {
+                            IMemory Memory { get; }
+                            int Add(int x, int y);
+                        }
+
+                        public class MyService
+                        {
+                            public MyService(string name) => Name = name;
+                            public string Name { get; }
+                            public virtual int Run() => 0;
+                        }
+
+                        static class Usage
+                        {
+                            static void Run()
+                            {
+                                var calc = ICalc.Mock();
+                                calc.Add(1, 2).Returns(3);
+                                calc.Memory.Recall().Returns(42);
+                                calc.Verify.Memory.Recall().Once();
+
+                                var strict = ICalc.Mock(MockBehavior.Strict);
+                                strict.Add(2, 3).Returns(5);
+
+                                var svc = MyService.Mock("test");
+                                svc.Run().Returns(7);
+
+                                ICalc.Mock().Memory.Recall().Returns(99);
+                            }
+                        }
+                    }
+                    """),
+                out var output);
+
+            Assert.Contains(MockTypeExtensionsHintName, HintNames(withStaticMock));
+            Assert.Contains("MockSetupExtensions.Sample.ICalc.g.cs", HintNames(withStaticMock));
+            Assert.Contains("MockSetupExtensions.Sample.IMemory.g.cs", HintNames(withStaticMock));
+            Assert.Contains("MockSetupExtensions.Sample.MyService.g.cs", HintNames(withStaticMock));
+            Assert.Empty(GeneratedDiagnostics(output));
+
+            var csharp13Compilation = GeneratorTester.CreateCompilation(
+                LanguageVersion.CSharp13,
+                Calculator,
+                """
+                using Moq;
+                using Sample;
+
+                static class Usage
+                {
+                    static void Run()
+                    {
+                        _ = ICalculator.Mock();
+                    }
+                }
+                """);
+            var csharp13Result = GeneratorTester.CreateDriver(GeneratorTester.GetParseOptions(csharp13Compilation), new MockSetupGenerator())
+                .RunGenerators(csharp13Compilation)
+                .GetRunResult();
+
+            Assert.DoesNotContain(MockTypeExtensionsHintName, HintNames(csharp13Result));
+            Assert.Contains(csharp13Result.Diagnostics, d => d.Id == LanguageVersionNotSupported.Id);
         }
 
         [Fact]
