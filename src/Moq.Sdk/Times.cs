@@ -107,6 +107,21 @@ namespace Moq.Sdk
         }
 
         /// <summary>
+        /// Between <paramref name="min"/> and <paramref name="max"/> calls (inclusive) are expected.
+        /// </summary>
+        /// <param name="min">The minimum number of expected calls.</param>
+        /// <param name="max">The maximum number of expected calls.</param>
+        public static Times Between(int min, int max)
+        {
+            if (min < 0)
+                throw new ArgumentOutOfRangeException(nameof(min));
+            if (max < min)
+                throw new ArgumentOutOfRangeException(nameof(max));
+
+            return new Times(min, max);
+        }
+
+        /// <summary>
         /// Validates whether the given <paramref name="count"/> value satisfies this 
         /// occurrence constraint.
         /// </summary>

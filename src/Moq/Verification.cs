@@ -42,33 +42,81 @@ namespace Moq
         }
 
         /// <summary>Requires one or more matching calls.</summary>
-        public void AtLeastOnce() => Check(1, true);
+        public void AtLeastOnce() => Occurs(Times.AtLeastOnce);
+
+        /// <summary>Requires one or more matching calls, using a custom failure message.</summary>
+        public void AtLeastOnce(string? message) => Occurs(Times.AtLeastOnce, message);
 
         /// <summary>Requires one matching call.</summary>
-        public void Once() => Exactly(1);
+        public void Once() => Occurs(Times.Once);
+
+        /// <summary>Requires one matching call, using a custom failure message.</summary>
+        public void Once(string? message) => Occurs(Times.Once, message);
 
         /// <summary>Requires no matching calls.</summary>
-        public void Never() => Exactly(0);
+        public void Never() => Occurs(Times.Never);
+
+        /// <summary>Requires no matching calls, using a custom failure message.</summary>
+        public void Never(string? message) => Occurs(Times.Never, message);
+
+        /// <summary>Requires zero or one matching call.</summary>
+        public void AtMostOnce() => Occurs(Times.AtMostOnce);
+
+        /// <summary>Requires zero or one matching call, using a custom failure message.</summary>
+        public void AtMostOnce(string? message) => Occurs(Times.AtMostOnce, message);
 
         /// <summary>Counts matching calls on each distinct reachable mock once.</summary>
-        public void Exactly(int callCount) => Check(callCount, false);
+        public void Exactly(int callCount) => Occurs(Times.Exactly(callCount));
 
-        void Check(int count, bool minimum)
+        /// <summary>Counts matching calls on each distinct reachable mock once, using a custom failure message.</summary>
+        public void Exactly(int callCount, string? message) => Occurs(Times.Exactly(callCount), message);
+
+        /// <summary>Requires at least <paramref name="callCount"/> matching calls.</summary>
+        public void AtLeast(int callCount) => Occurs(Times.AtLeast(callCount));
+
+        /// <summary>Requires at least <paramref name="callCount"/> matching calls, using a custom failure message.</summary>
+        public void AtLeast(int callCount, string? message) => Occurs(Times.AtLeast(callCount), message);
+
+        /// <summary>Requires at most <paramref name="callCount"/> matching calls.</summary>
+        public void AtMost(int callCount) => Occurs(Times.AtMost(callCount));
+
+        /// <summary>Requires at most <paramref name="callCount"/> matching calls, using a custom failure message.</summary>
+        public void AtMost(int callCount, string? message) => Occurs(Times.AtMost(callCount), message);
+
+        /// <summary>Requires between <paramref name="min"/> and <paramref name="max"/> matching calls (inclusive).</summary>
+        public void Between(int min, int max) => Occurs(Times.Between(min, max));
+
+        /// <summary>Requires between <paramref name="min"/> and <paramref name="max"/> matching calls (inclusive), using a custom failure message.</summary>
+        public void Between(int min, int max, string? message) => Occurs(Times.Between(min, max), message);
+
+        /// <summary>Verifies that the matching call count satisfies <paramref name="times"/>.</summary>
+        public void Occurs(Times times, string? message = null)
         {
-            if (count < 0)
-                throw new ArgumentOutOfRangeException(nameof(count));
             if (parent == null)
                 throw new InvalidOperationException("Select a member to verify.");
 
             if (parent.parent != null || !TryCount(out var actual))
                 actual = CountHistory();
 
-            if (minimum ? actual < count : actual != count)
+            if (!times.Validate(actual))
             {
                 var path = name;
                 for (var step = parent; step.parent != null; step = step.parent)
                     path = step.name + "." + path;
-                throw new VerifyException(MockRuntime.Get(Target), Array.Empty<IMockSetup>(), $"Expected {(minimum ? "at least " : "")}{count} calls to {path}, found {actual}.");
+
+                var (from, to) = times;
+                var expected = from == to
+                    ? $"{from}"
+                    : to == int.MaxValue
+                        ? $"at least {from}"
+                        : from == 0
+                            ? $"at most {to}"
+                            : $"between {from} and {to}";
+
+                throw new VerifyException(
+                    MockRuntime.Get(Target),
+                    Array.Empty<IMockSetup>(),
+                    message ?? $"Expected {expected} calls to {path}, found {actual}.");
             }
         }
 

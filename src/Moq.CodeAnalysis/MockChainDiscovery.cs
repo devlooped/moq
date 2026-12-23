@@ -313,8 +313,11 @@ namespace Moq.Discovery
         public static bool IsTerminalSetupInvocation(string name, int argCount) => name switch
         {
             "Returns" or "Throws" or "Callback" => true,
-            "Get" or "Once" or "Never" or "AtLeastOnce" or "Verifiable" or "CallBase" => argCount == 0,
-            "Set" or "Exactly" => argCount == 1,
+            "Get" or "Verifiable" or "CallBase" => argCount == 0,
+            "Set" => argCount == 1,
+            "Once" or "Never" or "AtLeastOnce" or "AtMostOnce" => argCount is 0 or 1,
+            "Exactly" or "AtLeast" or "AtMost" or "Occurs" => argCount is 1 or 2,
+            "Between" => argCount is 2 or 3,
             _ => false,
         };
 
@@ -385,8 +388,11 @@ namespace Moq.Discovery
 
         public static bool IsRootVerifyTerminalInvocation(string name, int argCount) => name switch
         {
-            "Once" or "Never" or "AtLeastOnce" or "Get" => argCount == 0,
-            "Exactly" or "Set" => argCount == 1,
+            "Get" => argCount == 0,
+            "Set" => argCount == 1,
+            "Once" or "Never" or "AtLeastOnce" or "AtMostOnce" => argCount is 0 or 1,
+            "Exactly" or "AtLeast" or "AtMost" or "Occurs" => argCount is 1 or 2,
+            "Between" => argCount is 2 or 3,
             _ => false,
         };
 
