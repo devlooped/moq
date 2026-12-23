@@ -3,6 +3,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Moq.Sdk;
 
+#nullable enable
+
 namespace Moq
 {
     /// <summary>
@@ -27,6 +29,34 @@ namespace Moq
         public static Mock<T> Get<T>(object instance) where T : class => new Mock<T>(new MockView<T>((T)instance), created: false);
 
         /// <summary>
+        /// Creates a wrap mock around an existing <paramref name="target"/> instance.
+        /// Configured setups override the target; unconfigured loose-mode calls forward to it.
+        /// </summary>
+        [MockGenerator]
+        public static Mock<T> Wrap<T>(T target, params object[] constructorArgs) where T : class
+            => Wrap(MockBehavior.Loose, target, constructorArgs);
+
+        /// <summary>
+        /// Creates a wrap mock around an existing <paramref name="target"/> instance with the specified <paramref name="behavior"/>.
+        /// </summary>
+        [MockGenerator]
+        public static Mock<T> Wrap<T>(MockBehavior behavior, T target, params object[] constructorArgs) where T : class
+            => new Mock<T>(new MockView<T>(MockInitializer.Wrap(typeof(Mock).Assembly, behavior, target, constructorArgs)), created: true);
+
+        /// <summary>
+        /// Sets or clears the target instance that receives unconfigured loose-mode calls on <paramref name="mock"/>.
+        /// </summary>
+        public static void SetTarget<T>(IMock<T> mock, T? target) where T : class
+            => MockTargetExtensions.SetTarget(mock, target);
+
+        /// <summary>
+        /// Gets the target instance currently receiving unconfigured loose-mode calls on <paramref name="mock"/>,
+        /// or <see langword="null"/> if no target is attached.
+        /// </summary>
+        public static T? GetTarget<T>(IMock<T> mock) where T : class
+            => MockTargetExtensions.GetTarget(mock);
+
+        /// <summary>
         /// Creates the mock instance by using the specified types to 
         /// lookup the mock type in the assembly defining this class.
         /// </summary>
@@ -34,3 +64,4 @@ namespace Moq
             => MockInitializer.CreateRegistered<T>(typeof(Mock).Assembly, behavior, interfaces, constructorArgs);
     }
 }
+#nullable restore

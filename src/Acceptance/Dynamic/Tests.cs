@@ -92,6 +92,22 @@ public class Tests
         Assert.Throws<VerifyException>(() => Verify.Called(() => calc.Object.TurnOn()));
     }
 
+    [Fact]
+    public void WrapAndSetTarget()
+    {
+        var real = new Calculator();
+        var wrapped = Mock.Wrap<ICalculator>(real);
+        Setup(() => wrapped.Object.Add(2, 2)).Returns(5);
+
+        Assert.Same(real, wrapped.GetTarget());
+        Assert.Equal(5, wrapped.Object.Add(2, 2));
+        Assert.Equal(7, wrapped.Object.Add(3, 4));
+
+        Mock.SetTarget(wrapped, null);
+        Assert.Null(Mock.GetTarget(wrapped));
+        Assert.Equal(0, wrapped.Object.Add(3, 4));
+    }
+
     delegate bool TryParse(string input, out DateTimeOffset date);
 }
 

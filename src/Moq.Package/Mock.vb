@@ -30,6 +30,38 @@ Namespace Global.Moq
             Return New Mock(Of T)(New MockView(Of T)(DirectCast(instance, T)), False)
         End Function
 
+        ''' <summary>
+        ''' Creates a wrap mock around an existing <paramref name="target"/> instance.
+        ''' Configured setups override the target; unconfigured loose-mode calls forward to it.
+        ''' </summary>
+        <MockGenerator>
+        Public Shared Function Wrap(Of T As Class)(target As T, ParamArray constructorArgs As Object()) As Mock(Of T)
+            Return Wrap(MockBehavior.Loose, target, constructorArgs)
+        End Function
+
+        ''' <summary>
+        ''' Creates a wrap mock around an existing <paramref name="target"/> instance with the specified <paramref name="behavior"/>.
+        ''' </summary>
+        <MockGenerator>
+        Public Shared Function Wrap(Of T As Class)(behavior As MockBehavior, target As T, ParamArray constructorArgs As Object()) As Mock(Of T)
+            Return New Mock(Of T)(New MockView(Of T)(MockInitializer.Wrap(GetType(Mock).Assembly, behavior, target, constructorArgs)), True)
+        End Function
+
+        ''' <summary>
+        ''' Sets or clears the target instance that receives unconfigured loose-mode calls on <paramref name="mock"/>.
+        ''' </summary>
+        Public Shared Sub SetTarget(Of T As Class)(mock As IMock(Of T), target As T)
+            MockTargetExtensions.SetTarget(mock, target)
+        End Sub
+
+        ''' <summary>
+        ''' Gets the target instance currently receiving unconfigured loose-mode calls on <paramref name="mock"/>,
+        ''' or <see langword="Nothing"/> if no target is attached.
+        ''' </summary>
+        Public Shared Function GetTarget(Of T As Class)(mock As IMock(Of T)) As T
+            Return MockTargetExtensions.GetTarget(mock)
+        End Function
+
         Friend Shared Function Create(Of T As Class)(ByVal behavior As MockBehavior, ByVal constructorArgs As Object(), ParamArray interfaces As Type()) As T
             Return DirectCast(MockInitializer.Create(Function() MockFactory.[Default].CreateMock(GetType(Mock).Assembly, GetType(T), interfaces, constructorArgs), behavior), T)
         End Function
