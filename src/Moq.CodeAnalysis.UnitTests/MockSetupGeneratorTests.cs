@@ -1333,6 +1333,66 @@ namespace Moq.CodeAnalysis.UnitTests
                 TrackingNames.DistinctTypes, TrackingNames.Setups);
         }
 
+        [Fact]
+        public void DiscoversMockedTypesFromAssemblyGenerateMockAttribute()
+        {
+            var compilation = GeneratorTester.CreateCompilation(Calculator,
+                """
+                using Moq;
+
+                [assembly: GenerateMock<Sample.ICalculator>]
+                """);
+
+            var result = new MockSetupGenerator().Run(compilation, out var output);
+
+            Assert.Equal(new[] { "MockSetupExtensions.Sample.ICalculator.g.cs" }, SetupHintNames(result));
+            Assert.Empty(GeneratedDiagnostics(output));
+
+            new MockSetupGenerator().AssertIncremental(
+                compilation,
+                TrackingNames.MockedTypes, TrackingNames.DistinctTypes, TrackingNames.Setups);
+        }
+
+        [Fact]
+        public void DiscoversAllTypeArgumentsFromMultiInterfaceGenerateMockAttribute()
+        {
+            var interfaces = string.Join("\n", Enumerable.Range(0, 17).Select(i =>
+                $"public interface IMulti{i} {{ int Read{i}(int x); }}"));
+            var typeArgs = string.Join(", ", Enumerable.Range(0, 17).Select(i => $"IMulti{i}"));
+
+            var compilation = GeneratorTester.CreateCompilation(
+                $$"""
+                using Moq;
+                using Stunts;
+
+                [assembly: GenerateMock<{{typeArgs}}>]
+                [assembly: GenerateMock<SealedTarget, int>]
+                [assembly: Stunt<IStuntOnly>]
+                [assembly: Other.GenerateMock<IOtherOnly>]
+
+                {{interfaces}}
+                public sealed class SealedTarget { }
+                public interface IStuntOnly { void Run(); }
+                public interface IOtherOnly { void Run(); }
+
+                namespace Other
+                {
+                    [System.AttributeUsage(System.AttributeTargets.Assembly, AllowMultiple = true)]
+                    public sealed class GenerateMockAttribute<T> : System.Attribute where T : class { }
+                }
+                """);
+
+            var result = new MockSetupGenerator().Run(compilation, out var output);
+
+            var expected = Enumerable.Range(0, 17)
+                .Select(i => $"MockSetupExtensions.IMulti{i}.g.cs")
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray();
+
+            Assert.Equal(expected, SetupHintNames(result));
+            Assert.Empty(GeneratedDiagnostics(output));
+        }
+
         static string Usage(string type, string name = "Usage") =>
             $$"""
             static class {{name}}

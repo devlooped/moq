@@ -32,6 +32,7 @@ then restores with `nuget.local.config`, which maps the Stunts packages to that 
 
 - `MockNamingConvention`: namespace `Mocks`, suffix `Mock`.
 - `[MockGenerator]` as the attribute that marks generator methods and constructors.
+- `[assembly: GenerateMock<T>]` (with up to 16 additional interfaces `T1..T16`) as the registration attribute (`StuntGenerator.WithRegistrationAttribute`).
 - One additional processor after the Stunts ones, `CSharpMocked` (`ProcessorPhase.Fixup`), adds
   `global::Moq.Sdk.IMocked` to generated classes and records. It also adds lazy storage and a
   conditional dispatch to eligible expression-bodied methods on single-contract proxies.
@@ -189,11 +190,12 @@ without it because the mock generator needs the Stunts generator). Installing th
 
 ### Known limits
 
-- `[assembly: Stunt<T>]` asks for a stunt, and `MockGenerator` does not read it. Moq has no
-  registration attribute of its own (`StuntGenerator.WithRegistrationAttribute`), so a mock that no
-  generator call and no access through a mock names cannot be requested.
+- `[assembly: Stunt<T>]` asks for a stunt, and `MockGenerator` does not read it. Use
+  `[assembly: GenerateMock<T>]` (or `GenerateMock<T, T1, ..., T16>`, supporting up to 16
+  additional interfaces) to explicitly register compile-time mocks and typed setups for types that
+  no generator call and no access through a mock names.
 - A mock that was not generated throws the `NotSupportedException` of `CompiledStuntFactory`, whose
-  message suggests `[assembly: Stunt<...>]`. That does not generate a mock.
+  message suggests `[assembly: Stunt<...>]`. Use `[assembly: GenerateMock<...>]` instead.
 
 ## Recursive mocks
 
