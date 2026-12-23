@@ -38,6 +38,29 @@ namespace Moq.Sdk.Tests
         }
 
         [Fact]
+        public void ClearsPropertyValuesWithoutClearingCustomState()
+        {
+            var mock = new PropertiesMock();
+            mock.AddBehavior(new PropertyBehavior());
+            mock.AddBehavior((m, n) => m.CreateValueReturn(null, m.Arguments));
+
+            mock.Id = "foo";
+            var runtime = MockRuntime.Get(mock);
+            runtime.State.Set("_Id", "user-value");
+            runtime.State.Set("custom", "kept");
+
+            Assert.Equal("foo", mock.Id);
+
+            PropertyBehavior.Clear(runtime);
+
+            Assert.Null(mock.Id);
+            Assert.True(runtime.State.TryGetValue<string>("_Id", out var underscoreValue));
+            Assert.Equal("user-value", underscoreValue);
+            Assert.True(runtime.State.TryGetValue<string>("custom", out var customValue));
+            Assert.Equal("kept", customValue);
+        }
+
+        [Fact]
         public void ThrowsIfNullInvocation()
             => Assert.Throws<ArgumentNullException>(()
                 => new PropertyBehavior().Execute(null, m => throw new NotImplementedException()));

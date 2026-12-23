@@ -76,6 +76,22 @@ namespace Moq.Sdk
             return next(invocation);
         }
 
+        /// <summary>
+        /// Clears all event handler subscriptions stored by <see cref="EventBehavior"/> on <paramref name="runtime"/>.
+        /// </summary>
+        public static void Clear(IMockRuntime runtime)
+        {
+            if (runtime == null)
+                throw new ArgumentNullException(nameof(runtime));
+
+            runtime.State.RemoveWhere(IsEventKey);
+        }
+
+        internal static bool IsEventKey(object key)
+            => key is ValueTuple<object, Type> pair &&
+               pair.Item1 is string &&
+               pair.Item2 == typeof(Delegate);
+
         static void CombineDelegate(string name, Delegate handler, IMockRuntime mock)
         {
             var state = mock.State.GetOrAdd(name, () => handler);

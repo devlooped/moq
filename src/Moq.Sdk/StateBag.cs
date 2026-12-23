@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
+using Stunts;
 
 namespace Moq.Sdk
 {
@@ -229,26 +231,62 @@ namespace Moq.Sdk
         public bool TryUpdate<T>(object key, T newValue, T comparisonValue) => state.TryUpdate(Key<T>(key), newValue!, comparisonValue!);
 
         /// <summary>
-        /// Attempts to copy the raw entry (without evaluating lazy factories) for the given
-        /// <typeparamref name="T"/> and <paramref name="key"/> to <paramref name="destination"/>.
+        /// Creates a unique key for mock configuration or infrastructure state that is
+        /// preserved when clearing custom state.
         /// </summary>
-        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
-        public bool TryCopy<T>(object key, StateBag destination)
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static object CreateConfigKey(string name)
+            => new ConfigKey(name ?? throw new ArgumentNullException(nameof(name)));
+
+        /// <summary>
+        /// Clears custom user state while preserving mock configuration, infrastructure entries,
+        /// and built-in behavior state (such as auto-tracked property values and event subscriptions).
+        /// </summary>
+        public void ClearCustom() => RemoveWhere(IsCustomKey);
+
+        internal void RemoveWhere(Func<object, bool> predicate)
         {
-            if (destination == null)
-                throw new ArgumentNullException(nameof(destination));
+            foreach (var entry in state)
+            {
+                if (predicate(entry.Key))
+                    state.TryRemove(entry.Key, out _);
+            }
+        }
 
-            var k = Key<T>(key);
-            if (!state.TryGetValue(k, out var value))
-                return false;
+        static bool IsCustomKey(object rawKey)
+            => !IsProtectedKey(rawKey) &&
+               !PropertyBehavior.IsPropertyKey(rawKey) &&
+               !EventBehavior.IsEventKey(rawKey);
 
-            destination.state.AddOrUpdate(k, value, (_, __) => value);
-            return true;
+        static bool IsProtectedKey(object rawKey)
+        {
+            if (rawKey is ConfigKey || ReferenceEquals(rawKey, typeof(DefaultValueProvider)))
+                return true;
+
+            if (rawKey is ValueTuple<object, Type> pair)
+            {
+                if (pair.Item1 is ConfigKey)
+                    return true;
+
+                if (pair.Item1 is string name && name == ".ctor" && pair.Item2 == typeof(object[]))
+                    return true;
+            }
+
+            return false;
         }
 
         /// <summary>
         /// Gets the key to use depending on the received <typeparamref name="T"/>.
         /// </summary>
         object Key<T>(object key) => typeof(T) == typeof(object) ? key : (Key: key, Type: typeof(T));
+
+        sealed class ConfigKey
+        {
+            readonly string name;
+
+            public ConfigKey(string name) => this.name = name;
+
+            public override string ToString() => name;
+        }
     }
 }

@@ -18,6 +18,13 @@ namespace Moq.Tests
             int Next();
         }
 
+        sealed class CustomState
+        {
+            public CustomState(string value) => Value = value;
+
+            public string Value { get; }
+        }
+
         [Fact]
         public void DefaultResetClearsCallsAndInvokeCountsWhilePreservingSetupsSequenceStateAndConfig()
         {
@@ -64,17 +71,22 @@ namespace Moq.Tests
         }
 
         [Fact]
-        public void ResetSetupsRemovesSetupsWhilePreservingInvocationsStateAndConfig()
+        public void ResetSetupsRemovesSetupsAndStubPropertiesWhilePreservingInvocationsEventsStateAndConfig()
         {
             var loose = new Mock<ICalculator>();
+            loose.Sdk.Name = "loose-calc";
+            loose.DefaultValue.Register(() => 77);
             loose.Add(2, 3).Returns(5);
             loose.Object.Mode = CalculatorMode.Scientific;
             loose.Sdk.State.Set("custom", "kept");
+            loose.Sdk.State.Set("_Mode", "user-underscore");
+            loose.Sdk.State.Set(new CustomState("typed-kept"));
 
             var raised = 0;
             loose.Object.TurnedOn += (_, _) => raised++;
 
             Assert.Equal(5, loose.Object.Add(2, 3));
+            Assert.Equal(CalculatorMode.Scientific, loose.Object.Mode);
 
             loose.Reset(Reset.Setups);
 
@@ -82,15 +94,20 @@ namespace Moq.Tests
             loose.Verify.Add(2, 3).Once();
             Assert.Empty(loose.Sdk.Setups);
 
-            // Setup is gone: subsequent call returns loose default.
-            Assert.Equal(0, loose.Object.Add(2, 3));
+            // Setup and auto-tracked stub property value are cleared.
+            Assert.Equal(77, loose.Object.Add(2, 3));
+            Assert.Equal(default, loose.Object.Mode);
 
-            // Properties, events, and custom state are preserved.
-            Assert.Equal(CalculatorMode.Scientific, loose.Object.Mode);
+            // Events, custom state (including _Mode), and config are preserved.
             loose.Object.TurnedOn += Raise.Event();
             Assert.Equal(1, raised);
             Assert.True(loose.Sdk.State.TryGetValue<string>("custom", out var custom));
             Assert.Equal("kept", custom);
+            Assert.True(loose.Sdk.State.TryGetValue<string>("_Mode", out var underscoreMode));
+            Assert.Equal("user-underscore", underscoreMode);
+            Assert.True(loose.Sdk.State.TryGetValue<CustomState>(out var typedState));
+            Assert.Equal("typed-kept", typedState!.Value);
+            Assert.Equal("loose-calc", loose.Sdk.Name);
 
             // Strict mock throws after setups are removed, while preserving prior calls.
             var strict = new Mock<ICalculator>(MockBehavior.Strict);
@@ -104,7 +121,7 @@ namespace Moq.Tests
         }
 
         [Fact]
-        public void ResetCallsAndSetupsClearsBothWhilePreservingStateAndConfig()
+        public void ResetCallsAndSetupsClearsCallsSetupsAndStubPropertiesWhilePreservingEventsStateAndConfig()
         {
             var calc = new Mock<ICalculator>();
             calc.Sdk.Name = "calc";
@@ -123,14 +140,150 @@ namespace Moq.Tests
             Assert.Empty(calc.Sdk.Setups);
             calc.Verify.Add(2, 3).Never();
             Assert.Equal(0, calc.Object.Add(2, 3));
+            Assert.Equal(default, calc.Object.Mode);
 
-            // Transient state and config remain intact.
-            Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode);
+            // Events, custom state, and config remain intact.
             calc.Object.TurnedOn += Raise.Event();
             Assert.Equal(1, raised);
             Assert.True(calc.Sdk.State.TryGetValue<string>("custom", out var custom));
             Assert.Equal("kept", custom);
             Assert.Equal("calc", calc.Sdk.Name);
+        }
+
+        [Fact]
+        public void ResetStateClearsCustomStateWhilePreservingCallsSetupsPropertiesEventsAndConfig()
+        {
+            var calc = new Mock<ICalculator>();
+            calc.Sdk.Name = "calc";
+            calc.DefaultValue.Register(() => 88);
+            calc.Add(2, 3).Returns(5);
+            calc.Object.Mode = CalculatorMode.Scientific;
+            calc.Sdk.State.Set("custom", "val");
+            calc.Sdk.State.Set("_Mode", "user-mode");
+            calc.Sdk.State.Set("Name", "custom-name");
+            calc.Sdk.State.Set(new CustomState("typed"));
+
+            var raised = 0;
+            calc.Object.TurnedOn += (_, _) => raised++;
+
+            Assert.Equal(5, calc.Object.Add(2, 3));
+
+            calc.Reset(Reset.State);
+
+            // Custom state (keyed and type-keyed) is cleared.
+            Assert.False(calc.Sdk.State.TryGetValue<string>("custom", out _));
+            Assert.False(calc.Sdk.State.TryGetValue<string>("_Mode", out _));
+            Assert.False(calc.Sdk.State.TryGetValue<string>("Name", out _));
+            Assert.False(calc.Sdk.State.TryGetValue<CustomState>(out _));
+
+            // Recorded calls, setups, stub properties, events, and config are preserved.
+            calc.Verify.Add(2, 3).Once();
+            Assert.Equal(5, calc.Object.Add(2, 3));
+            Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode);
+            calc.Object.TurnedOn += Raise.Event();
+            Assert.Equal(1, raised);
+            Assert.Equal("calc", calc.Sdk.Name);
+            Assert.Equal(88, calc.Object.Add(9, 9));
+
+            // Strict behavior, CallBase, and attached target are also preserved.
+            var strict = new Mock<ICalculator>(MockBehavior.Strict);
+            strict.Sdk.State.Set("custom", "val");
+            strict.Reset(Reset.State);
+            Assert.Equal(MockBehavior.Strict, strict.Behavior);
+            Assert.False(strict.Sdk.State.TryGetValue<string>("custom", out _));
+            Assert.Throws<StrictMockException>(() => strict.Object.Add(1, 2));
+
+            var baseMock = new Mock<Calculator> { CallBase = true };
+            baseMock.Sdk.State.Set("custom", "val");
+            baseMock.Reset(Reset.State);
+            Assert.True(baseMock.CallBase);
+            Assert.Equal(5, baseMock.Object.Add(2, 3));
+
+            var real = new Calculator();
+            var wrapped = Mock.Wrap<ICalculator>(real);
+            wrapped.Sdk.State.Set("custom", "val");
+            wrapped.Reset(Reset.State);
+            Assert.Same(real, wrapped.GetTarget());
+            Assert.Equal(4, wrapped.Object.Add(2, 2));
+        }
+
+        [Fact]
+        public void ResetCallsAndStateClearsCallsAndCustomStateWhilePreservingSetupsPropertiesAndEvents()
+        {
+            var calc = new Mock<ICalculator>();
+            calc.Add(2, 3).Returns(5);
+            calc.Object.Mode = CalculatorMode.Scientific;
+            calc.Sdk.State.Set("custom", "val");
+            calc.Sdk.State.Set(new CustomState("typed"));
+
+            var raised = 0;
+            calc.Object.TurnedOn += (_, _) => raised++;
+
+            Assert.Equal(5, calc.Object.Add(2, 3));
+
+            calc.Reset(Reset.Calls | Reset.State);
+
+            Assert.Empty(calc.Sdk.Invocations);
+            calc.Verify.Add(2, 3).Never();
+            Assert.False(calc.Sdk.State.TryGetValue<string>("custom", out _));
+            Assert.False(calc.Sdk.State.TryGetValue<CustomState>(out _));
+
+            // Setups, stub properties, and event subscriptions are preserved.
+            Assert.Equal(5, calc.Object.Add(2, 3));
+            Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode);
+            calc.Object.TurnedOn += Raise.Event();
+            Assert.Equal(1, raised);
+        }
+
+        [Fact]
+        public void ResetSetupsAndStateClearsSetupsPropertiesAndCustomStateWhilePreservingCallsAndEvents()
+        {
+            var calc = new Mock<ICalculator>();
+            calc.Add(2, 3).Returns(5);
+            calc.Object.Mode = CalculatorMode.Scientific;
+            calc.Sdk.State.Set("custom", "val");
+            calc.Sdk.State.Set(new CustomState("typed"));
+
+            var raised = 0;
+            calc.Object.TurnedOn += (_, _) => raised++;
+
+            Assert.Equal(5, calc.Object.Add(2, 3));
+
+            calc.Reset(Reset.Setups | Reset.State);
+
+            // Setups, stub properties, and custom state are cleared.
+            Assert.Empty(calc.Sdk.Setups);
+            Assert.Equal(default, calc.Object.Mode);
+            Assert.False(calc.Sdk.State.TryGetValue<string>("custom", out _));
+            Assert.False(calc.Sdk.State.TryGetValue<CustomState>(out _));
+
+            // Recorded calls and event subscriptions are preserved.
+            calc.Verify.Add(2, 3).Once();
+            calc.Object.TurnedOn += Raise.Event();
+            Assert.Equal(1, raised);
+            Assert.Equal(0, calc.Object.Add(2, 3));
+        }
+
+        [Fact]
+        public void PropertyBehaviorDoesNotCollideWithUnderscoreCustomStateKey()
+        {
+            var calc = new Mock<ICalculator>();
+            calc.Object.Mode = CalculatorMode.Scientific;
+            calc.Sdk.State.Set("_Mode", "custom-value");
+
+            Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode);
+            Assert.True(calc.Sdk.State.TryGetValue<string>("_Mode", out var value));
+            Assert.Equal("custom-value", value);
+
+            calc.Reset(Reset.State);
+            Assert.False(calc.Sdk.State.TryGetValue<string>("_Mode", out _));
+            Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode);
+
+            calc.Sdk.State.Set("_Mode", "custom-value-2");
+            calc.Reset(Reset.Setups);
+            Assert.Equal(default, calc.Object.Mode);
+            Assert.True(calc.Sdk.State.TryGetValue<string>("_Mode", out value));
+            Assert.Equal("custom-value-2", value);
         }
 
         [Fact]
@@ -140,6 +293,7 @@ namespace Moq.Tests
             calc.Sdk.Name = "named-calc";
             calc.DefaultValue.Register(() => 77);
             calc.Sdk.State.Set("custom", "transient");
+            calc.Sdk.State.Set(new CustomState("transient-typed"));
             calc.Add(2, 3).Returns(5);
             calc.Object.Mode = CalculatorMode.Scientific;
 
@@ -162,6 +316,7 @@ namespace Moq.Tests
             calc.Object.TurnedOn += Raise.Event();
             Assert.Equal(1, raised);
             Assert.False(calc.Sdk.State.TryGetValue<string>("custom", out _));
+            Assert.False(calc.Sdk.State.TryGetValue<CustomState>(out _));
 
             // Configuration preserved: Name and DefaultValue provider (with registered default).
             Assert.Equal("named-calc", calc.Sdk.Name);
@@ -256,7 +411,7 @@ namespace Moq.Tests
         [Fact]
         public void ResetRejectsNullMock()
         {
-            Assert.Throws<ArgumentNullException>("mock", () => MockResetExtensions.Reset(null!));
+            Assert.Throws<ArgumentNullException>("mock", () => ResetExtensions.Reset(null!));
             Assert.Throws<ArgumentNullException>("mock", () => Mock.Reset(null!));
             Assert.Throws<ArgumentNullException>("mock", () => Mock.Reset(null!, Reset.All));
         }

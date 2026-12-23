@@ -86,6 +86,28 @@ public class MockResetTests
     }
 
     [Fact]
+    public void ResetStateAndCallsPlusStateDoNotMaterializeMockSlim()
+    {
+        var mock = new Mock<ISlimMath>();
+        var slim = Assert.IsAssignableFrom<IMockSlim>(mock.Object).Slim!;
+
+        mock.Double(2).Returns(4);
+        Assert.Equal(4, mock.Object.Double(2));
+        Assert.False(slim.Materialized);
+
+        mock.Reset(Reset.State);
+        Assert.False(slim.Materialized);
+        mock.Verify.Double(2).Once();
+        Assert.False(slim.Materialized);
+
+        mock.Reset(Reset.Calls | Reset.State);
+        Assert.False(slim.Materialized);
+        mock.Verify.Double(2).Never();
+        Assert.Equal(4, mock.Object.Double(2));
+        Assert.False(slim.Materialized);
+    }
+
+    [Fact]
     public void ResetAllOnMockSlimClearsCallsAndSetupsWhilePreservingBehavior()
     {
         var mock = new Mock<ISlimMath>(MockBehavior.Strict);

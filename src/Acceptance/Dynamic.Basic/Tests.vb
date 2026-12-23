@@ -136,6 +136,7 @@ Public Class Tests
         Dim calc = New Mock(Of ICalculator)()
         Setup(Function() calc.Object.Add(2, 3)).Returns(5)
         calc.Object.Mode = CalculatorMode.Scientific
+        MockRuntime.Get(calc.Object).State.Set("custom", "val")
 
         Assert.Equal(5, calc.Object.Add(2, 3))
         Verify.Called(Function() calc.Object.Add(2, 3), 1)
@@ -144,10 +145,16 @@ Public Class Tests
         Verify.NotCalled(Function() calc.Object.Add(2, 3))
         Assert.Equal(5, calc.Object.Add(2, 3))
         Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode)
+        Assert.True(MockRuntime.Get(calc.Object).State.Contains(Of String)("custom"))
 
-        Mock.Reset(calc)
-        Verify.NotCalled(Function() calc.Object.Add(2, 3))
+        Mock.Reset(calc, Reset.State)
+        Assert.False(MockRuntime.Get(calc.Object).State.Contains(Of String)("custom"))
         Assert.Equal(5, calc.Object.Add(2, 3))
+        Assert.Equal(CalculatorMode.Scientific, calc.Object.Mode)
+
+        Mock.Reset(calc, Reset.Setups)
+        Assert.Equal(0, calc.Object.Add(2, 3))
+        Assert.Equal(CalculatorMode.Standard, calc.Object.Mode)
 
         Mock.Reset(calc, Reset.All)
         Verify.NotCalled(Function() calc.Object.Add(2, 3))

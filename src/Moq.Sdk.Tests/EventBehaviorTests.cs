@@ -61,6 +61,29 @@ namespace Moq.Sdk.Tests
             Assert.Contains(handler, e.GetInvocationList());
         }
 
+        [Fact]
+        public void ClearsEventSubscriptionsWithoutClearingCustomState()
+        {
+            var mock = new EventfulMock();
+            mock.Behaviors.Add(new EventBehavior());
+            mock.AddBehavior((m, n) => m.CreateReturn());
+
+            var raised = 0;
+            mock.Empty += (_, __) => raised++;
+            var runtime = MockRuntime.Get(mock);
+            runtime.State.Set("custom", "kept");
+
+            EventBehavior.Clear(runtime);
+
+            Assert.False(runtime.State.TryGetValue<Delegate>(nameof(IEventful.Empty), out _));
+            CallContext<EventRaiser>.SetData(EventRaiser.Empty);
+            mock.Empty += null;
+            Assert.Equal(0, raised);
+
+            Assert.True(runtime.State.TryGetValue<string>("custom", out var custom));
+            Assert.Equal("kept", custom);
+        }
+
 
         [Fact]
         public void RaisesEventHandlerIfRaiserInContextOnAdd()

@@ -11,7 +11,8 @@ namespace Moq
     /// </summary>
     public static class Verify
     {
-        static readonly object originalRuntimeKey = new();
+        static readonly object verifyModeKey = StateBag.CreateConfigKey(nameof(Verify) + "." + nameof(VerifyMode));
+        static readonly object originalRuntimeKey = StateBag.CreateConfigKey(nameof(Verify) + ".OriginalRuntime");
 
         internal enum VerifyMode : byte
         {
@@ -25,7 +26,7 @@ namespace Moq
         /// Gets whether the given mock is being verified.
         /// </summary>
         internal static bool IsVerifying(IMockRuntime mock)
-            => mock.State.TryGetValue<VerifyMode>(typeof(Verify), out var mode) && mode != VerifyMode.None;
+            => mock.State.TryGetValue<VerifyMode>(verifyModeKey, out var mode) && mode != VerifyMode.None;
 
         /// <summary>
         /// Resolves the original runtime behind a verifier clone, or returns <paramref name="mock"/> itself.
@@ -83,7 +84,7 @@ namespace Moq
         /// </summary>
         internal static void VerifyTyped(IMockRuntime mock, IMockSetup setup)
         {
-            if (!mock.State.TryGetValue<VerifyMode>(typeof(Verify), out var mode))
+            if (!mock.State.TryGetValue<VerifyMode>(verifyModeKey, out var mode))
                 return;
 
             switch (mode)
@@ -365,7 +366,7 @@ namespace Moq
             // Sets up the right behaviors for a loose mock
             clone.Behavior = MockBehavior.Loose;
 
-            clone.State.Set(typeof(Verify), mode);
+            clone.State.Set(verifyModeKey, mode);
             clone.State.Set(originalRuntimeKey, runtime);
 
             // Delegate mocks are delegates bound to the mocked instance.

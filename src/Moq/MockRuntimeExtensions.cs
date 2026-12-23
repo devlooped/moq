@@ -17,9 +17,9 @@ namespace Moq
             public Verification<T> Verify => SetupFactory.Verify(mock);
         }
 
-        const string BehaviorKey = nameof(IMock) + "." + nameof(IMock.Behavior);
-        const string CallBaseKey = nameof(IMock) + "." + nameof(IMock.CallBase);
-        const string NameKey = "Name";
+        static readonly object BehaviorKey = StateBag.CreateConfigKey(nameof(IMock) + "." + nameof(IMock.Behavior));
+        static readonly object CallBaseKey = StateBag.CreateConfigKey(nameof(IMock) + "." + nameof(IMock.CallBase));
+        static readonly object NameKey = StateBag.CreateConfigKey("Name");
 
         extension(IMock mock)
         {

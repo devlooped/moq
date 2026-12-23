@@ -30,16 +30,44 @@ namespace Moq.Sdk
                 .Runtime.State;
 
             if (invocation.MethodBase.Name.StartsWith("get_", StringComparison.Ordinal) &&
-                state.TryGetValue<object>("_" + invocation.MethodBase.Name.Substring(4), out var value))
+                state.TryGetValue<object>(new PropertyKey(invocation.MethodBase.Name.Substring(4)), out var value))
                 return invocation.CreateValueReturn(value);
 
             if (invocation.MethodBase.Name.StartsWith("set_", StringComparison.Ordinal))
             {
-                state.Set("_" + invocation.MethodBase.Name.Substring(4), invocation.Arguments.GetValue(0));
+                state.Set<object>(new PropertyKey(invocation.MethodBase.Name.Substring(4)), invocation.Arguments.GetValue(0));
                 return invocation.CreateReturn();
             }
 
             return next(invocation);
+        }
+
+        /// <summary>
+        /// Clears all auto-tracked property values stored by <see cref="PropertyBehavior"/> on <paramref name="runtime"/>.
+        /// </summary>
+        public static void Clear(IMockRuntime runtime)
+        {
+            if (runtime == null)
+                throw new ArgumentNullException(nameof(runtime));
+
+            runtime.State.RemoveWhere(IsPropertyKey);
+        }
+
+        internal static bool IsPropertyKey(object key) => key is PropertyKey;
+
+        readonly struct PropertyKey : IEquatable<PropertyKey>
+        {
+            readonly string name;
+
+            public PropertyKey(string name) => this.name = name;
+
+            public bool Equals(PropertyKey other) => StringComparer.Ordinal.Equals(name, other.name);
+
+            public override bool Equals(object? obj) => obj is PropertyKey other && Equals(other);
+
+            public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(name);
+
+            public override string ToString() => name;
         }
     }
 }

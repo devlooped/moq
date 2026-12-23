@@ -89,7 +89,7 @@ Namespace Global.Moq
         ''' Defaults to <see cref="Global.Moq.Reset.Calls"/>.
         ''' </summary>
         Public Shared Sub Reset(mock As IMock, Optional what As Global.Moq.Reset = Global.Moq.Reset.Calls)
-            MockResetExtensions.Reset(mock, what)
+            ResetExtensions.Reset(mock, what)
         End Sub
 
         Friend Shared Function Create(Of T As Class)(ByVal behavior As MockBehavior, ByVal constructorArgs As Object(), ParamArray interfaces As Type()) As T
