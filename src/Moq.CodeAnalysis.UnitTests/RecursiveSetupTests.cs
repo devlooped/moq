@@ -217,7 +217,7 @@ namespace Moq.CodeAnalysis.UnitTests
 
                 namespace Sample
                 {
-                    public interface IChild { IChild Object { get; } string Sdk { get; } int Get(); int Get(int id); void Set(string value); int Once(); int Verify(string a, int b); void Behavior(ref int x); void Callback(); }
+                    public interface IChild { IChild Object { get; } string Sdk { get; } int Get(); int Get(int id); void Set(string value); int Once(); int Verify(string a, int b); void Behavior(ref int x); void Callback(); int Then(); }
                     public interface IValue { int Value { get; } }
                     public interface IMethod { int Value(); }
                     public interface IRoot : IValue, IMethod { IChild Child { get; } }
@@ -234,6 +234,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 Sample.IChild.Get(m.Child, id => id > 0).Returns(1);
                 Sample.IChild.Set(m.Child, "a").Callback(value => { });
                 Sample.IChild.Once(m.Child).Returns(1);
+                Sample.IChild.Then(m.Child).Returns(2);
                 Sample.IChild.Verify(m.Child, "a", Arg<int>.Any).Returns((a, b) => b);
                 Sample.IMethod.Value(m).Returns(1);
                 Sample.IChild.Once(m.Verify.Child).Never();
@@ -244,11 +245,13 @@ namespace Moq.CodeAnalysis.UnitTests
                 """;
 
             Assert.Empty(Errors(source, "Sample.IRoot", statements));
-            Assert.Empty(Errors(source, "Sample.IChild", "m.Once().Returns(1); m.Get().Returns(2);"));
+            Assert.Empty(Errors(source, "Sample.IChild", "m.Once().Returns(1); m.Get().Returns(2); m.Then().Returns(3);"));
 
             // The names bind to the setup of Child, which is why they need an alternative.
             Assert.Equal("Moq.IPropertySetup<System.Func<Sample.IChild>, Sample.IChild>", BoundTo(source, "Sample.IRoot", "m.Child.Get();"));
             Assert.Equal("Moq.OccurrenceExtension", BoundTo(source, "Sample.IRoot", "m.Child.Once();"));
+            Assert.Equal("Moq.SequenceExtension", BoundTo(source, "Sample.IRoot", "m.Child.Get().Then();"));
+            Assert.Contains("CS0121", Errors(source, "Sample.IRoot", "m.Child.Then();"));
             Assert.Equal("Moq.Verification", BoundTo(source, "Sample.IRoot", "m.Verify.Child.Once();"));
         }
 
