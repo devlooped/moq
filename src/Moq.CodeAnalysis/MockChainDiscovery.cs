@@ -312,7 +312,7 @@ namespace Moq.Discovery
 
         public static bool IsTerminalSetupInvocation(string name, int argCount) => name switch
         {
-            "Returns" or "Throws" or "Callback" => true,
+            "Returns" or "ReturnsMany" or "Throws" or "Callback" => true,
             "Then" or "Get" or "Verifiable" or "CallBase" => argCount == 0,
             "Set" => argCount == 1,
             "Once" or "Never" or "AtLeastOnce" or "AtMostOnce" => argCount is 0 or 1,

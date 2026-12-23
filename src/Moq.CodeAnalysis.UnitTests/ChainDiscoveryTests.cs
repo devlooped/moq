@@ -141,6 +141,9 @@ namespace Moq.CodeAnalysis.UnitTests
                         company.Verify.Department(31).Occurs(Moq.Sdk.Times.Between(1, 3), "custom");
                         company.Department(32).Then().Returns(dept);
                         company.Department(33).Returns(dept).Then().Returns(dept);
+                        company.Department(34).ReturnsMany(dept, dept);
+                        company.Department(35).ReturnsMany(new[] { dept });
+                        company.Billing.ReturnsMany(billing, billing);
                         _ = company.Department(10).Sdk;
                         company.Department(11);
                         company.Billing.Get().Returns(billing);
