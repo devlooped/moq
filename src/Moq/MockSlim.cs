@@ -9,15 +9,15 @@ namespace Moq
 {
     /// <summary>Storage provided by compiled interface mocks before the behavior pipeline is needed.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public interface ICompactMock
+    public interface IMockSlim
     {
         /// <summary>Gets the typed setup and call history for this mock.</summary>
-        CompactMock? Compact { get; }
+        MockSlim? Slim { get; }
     }
 
     /// <summary>Stores exact constant setups and ordered calls until a mock needs its full SDK runtime.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public sealed class CompactMock
+    public sealed class MockSlim
     {
         readonly Type contract;
         readonly MockBehavior behavior;
@@ -29,7 +29,7 @@ namespace Moq
         Call? lastCall;
 
         /// <summary>Initializes storage for a compiled interface mock.</summary>
-        internal CompactMock(object target, Type contract, MockBehavior behavior)
+        internal MockSlim(object target, Type contract, MockBehavior behavior)
         {
             Target = target;
             this.contract = contract;
@@ -156,9 +156,9 @@ namespace Moq
             }
         }
 
-        internal abstract class Call(CompactMock owner) : MockContext.DeferredCall
+        internal abstract class Call(MockSlim owner) : MockContext.DeferredCall
         {
-            internal readonly CompactMock Owner = owner;
+            internal readonly MockSlim Owner = owner;
             internal Call? NextCall;
             IMockSetup? captured;
 

@@ -9,7 +9,7 @@ namespace Moq.Sdk
     /// </summary>
     public static class MockContext
     {
-        // A compact call flows with the execution context just like the two SDK
+        // A deferred call flows with the execution context just like the two SDK
         // entries. Build their full representations only when a caller reads them.
         static readonly AsyncLocal<DeferredCall?> pending = new();
 

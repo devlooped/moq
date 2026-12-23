@@ -45,7 +45,7 @@ namespace Moq
             // Older Stunts packages emit the pipeline inline and don't expose StuntDispatch.
             context.RegisterSourceOutput(context.CompilationProvider.Select(static (compilation, _) =>
                 compilation.GetTypeByMetadataName("Stunts.StuntDispatch") != null &&
-                compilation.GetTypeByMetadataName("Moq.ICompactMock") != null),
+                compilation.GetTypeByMetadataName("Moq.IMockSlim") != null),
                 static (output, supported) =>
                 {
                     if (supported)

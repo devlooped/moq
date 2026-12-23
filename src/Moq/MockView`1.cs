@@ -28,7 +28,7 @@ namespace Moq
         public MockView(T instance)
         {
             Object = instance ?? throw new ArgumentNullException(nameof(instance));
-            if (instance is not ICompactMock { Compact: not null })
+            if (instance is not IMockSlim { Slim: not null })
                 initialized = MockRuntime.Get(instance);
         }
 

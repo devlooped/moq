@@ -42,7 +42,7 @@ public class WrapMockTests
     }
 
     [Fact]
-    public void SetTargetAttachesToCompactCompiledMock()
+    public void SetTargetAttachesToSlimCompiledMock()
     {
         var real = new OffsetCalculator(20);
         var mock = new Mock<ICalculator>();

@@ -134,8 +134,8 @@ type. `src/Acceptance/Compiled.Stunts` covers it against the packed Moq, in a pr
 Stunts directly: `Stunt.Of<T>()` is not available through the Moq dependency alone.
 
 Compiled mocks of a single interface can defer the behavior pipeline. During Moq construction,
-`MockInitializer.CreatePipeline` returns null and the generated constructor creates a `CompactMock`.
-After the first successful compact construction, `CreateRegistered<T>` remembers the requesting
+`MockInitializer.CreatePipeline` returns null and the generated constructor creates a `MockSlim`.
+After the first successful construction with `MockSlim`, `CreateRegistered<T>` remembers the requesting
 assembly weakly. For subsequent calls with the same static factory path and no arguments or
 additional interfaces, it passes the behavior in a synchronous thread-local scope. A request
 for the SDK runtime or the behavior list initializes the normal pipeline under the storage lock
@@ -279,7 +279,7 @@ from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)
   and enum results, the generated setup returns `IValueSetup<TDelegate, TResult>`. It extends
   `ISetup<TDelegate, TResult>` with an instance `Returns(TResult)` so the compiler can bind constants
   without searching the async and delegate overloads. Factories and handlers still use the
-  existing extension methods. Compact mocks keep exact scalar setups, constant
+  existing extension methods. `MockSlim` keeps exact scalar setups, constant
   returns and per-setup counts until a call needs the full pipeline. The setup stores its first
   call, and later calls have their own records. All calls retain the actual argument and their
   position in the invocation history. Reading the ambient call through `MockContext` or

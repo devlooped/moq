@@ -48,7 +48,7 @@ Assert.Equal(nameof(ICalculator.Add), call.MethodBase.Name);
 
 Use `Setups` to inspect configured behavior pipelines, `Behaviors` for the
 ordered behaviors that process invocations and `State` for per-mock data.
-Reading the SDK can initialize the full pipeline on a compact mock.
+Reading the SDK can initialize the full pipeline on a compiled interface mock.
 Keep setup capture first and preserve recording if the test uses verification.
 
 ## Customize creation

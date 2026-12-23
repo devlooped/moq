@@ -14,9 +14,9 @@ namespace Moq
             namespace Moq.Sdk
             {
                 [global::System.Runtime.CompilerServices.CompilerGenerated]
-                internal abstract class CompiledInterfaceMock : IStunt, IMocked, ICompactMock
+                internal abstract class CompiledInterfaceMock : IStunt, IMocked, IMockSlim
                 {
-                    protected readonly CompactMock? __compact;
+                    protected readonly MockSlim? __slim;
                     readonly BehaviorPipeline? initial;
                     IMockRuntime? runtime;
 
@@ -24,15 +24,15 @@ namespace Moq
                     {
                         this.initial = initial;
                         if (initial == null)
-                            __compact = MockInitializer.CreateCompact(this, contract);
+                            __slim = MockInitializer.CreateSlim(this, contract);
                         else
                             StuntDispatch.ExecuteConstructor(initial, this);
                     }
 
-                    protected BehaviorPipeline pipeline => initial ?? __compact!.Pipeline;
-                    IMockRuntime IMocked.Runtime => __compact?.Runtime ?? MockRuntime.GetOrCreate(this, ref runtime);
+                    protected BehaviorPipeline pipeline => initial ?? __slim!.Pipeline;
+                    IMockRuntime IMocked.Runtime => __slim?.Runtime ?? MockRuntime.GetOrCreate(this, ref runtime);
                     IList<IStuntBehavior> IStunt.Behaviors => pipeline.Behaviors;
-                    CompactMock? ICompactMock.Compact => __compact;
+                    MockSlim? IMockSlim.Slim => __slim;
 
                     public override bool Equals(object? obj) => StuntDispatch.ExecuteEquals(pipeline, this, obj);
                     public override int GetHashCode() => StuntDispatch.ExecuteGetHashCode(pipeline, this);
@@ -42,7 +42,7 @@ namespace Moq
 
                     protected TResult __MoqInvoke<TArg, TResult>(string name, int slot, TArg arg)
                     {
-                        if (__compact != null && __compact.TryInvoke<TArg, TResult>(name, arg, out var value))
+                        if (__slim != null && __slim.TryInvoke<TArg, TResult>(name, arg, out var value))
                             return value;
                         return StuntDispatch.Execute<TResult, TArg>(pipeline, this, __MoqMethods, slot, arg)!;
                     }
