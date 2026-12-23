@@ -18,7 +18,7 @@ namespace Moq
             if (mock == null)
                 throw new ArgumentNullException(nameof(mock));
 
-            if (target == null && mock.Object is ICompactMock { Compact: { Materialized: false } })
+            if (target == null && mock.Object is IMockSlim { Slim: { Materialized: false } })
                 return;
 
             MockInitializer.SetTarget(mock.Sdk, target);
@@ -33,7 +33,7 @@ namespace Moq
             if (mock == null)
                 throw new ArgumentNullException(nameof(mock));
 
-            if (mock.Object is ICompactMock { Compact: { Materialized: false } })
+            if (mock.Object is IMockSlim { Slim: { Materialized: false } })
                 return null;
 
             return MockInitializer.GetTarget(mock.Sdk) as T;

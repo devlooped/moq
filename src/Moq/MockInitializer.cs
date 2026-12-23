@@ -18,7 +18,7 @@ namespace Moq
     {
         // The compiled interface constructor runs synchronously, with no base
         // constructor callbacks. Bypass the ambient factory only after observing
-        // a compact constructor for this contract in the requesting assembly.
+        // a constructor that creates MockSlim for this contract in the requesting assembly.
         static class Compiled<T>
         {
             internal static volatile WeakReference<Assembly>? Assembly;
@@ -40,7 +40,7 @@ namespace Moq
             if (Compiled<T>.Assembly is not { } cached || !cached.TryGetTarget(out var known) || known != assembly)
             {
                 var instance = CreateWithPipeline<T>(assembly, behavior, interfaces, arguments);
-                if (instance is ICompactMock { Compact: not null })
+                if (instance is IMockSlim { Slim: not null })
                     Compiled<T>.Assembly = new WeakReference<Assembly>(assembly);
                 return instance;
             }
@@ -194,7 +194,7 @@ namespace Moq
             using (BehaviorPipelineFactory.UseAmbient(new PipelineFactory(behavior, fallback)))
             {
                 var mock = create();
-                if (mock is ICompactMock { Compact: not null })
+                if (mock is IMockSlim { Slim: not null })
                     return mock;
 
                 // Run-time proxies do not send their constructor through the pipeline, so nothing
@@ -216,7 +216,7 @@ namespace Moq
         }
 
         /// <summary>Creates the storage used by an interface proxy in the current construction scope.</summary>
-        public static CompactMock CreateCompact(object target, Type contract)
+        public static MockSlim CreateSlim(object target, Type contract)
             => new(target, contract, constructing == contract ? constructingBehavior : ((PipelineFactory)BehaviorPipelineFactory.Default).Behavior);
 
         internal static IEnumerable<IStuntBehavior> CreateBehaviors(DefaultValueProvider defaultValue)

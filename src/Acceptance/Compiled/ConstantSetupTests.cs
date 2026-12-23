@@ -15,7 +15,7 @@ public interface ILookup
 
 public interface IStorageNames
 {
-    int __compact(int __method0);
+    int __slim(int __method0);
     int __pipeline(int __result);
 }
 
@@ -88,11 +88,11 @@ public class ConstantSetupTests
     public void GeneratedStorageDoesNotShadowContractMembers()
     {
         var mock = new Mock<IStorageNames>();
-        mock.__compact(1).Returns(5);
+        mock.__slim(1).Returns(5);
         mock.__pipeline(2).Returns(6);
-        Assert.Equal(5, mock.Object.__compact(1));
+        Assert.Equal(5, mock.Object.__slim(1));
         Assert.Equal(6, mock.Object.__pipeline(2));
-        mock.Verify.__compact(1).Once();
+        mock.Verify.__slim(1).Once();
         mock.Verify.__pipeline(2).Once();
     }
 
@@ -111,7 +111,7 @@ public class ConstantSetupTests
     public void RetainsOrderAndIdentityWhenTheSdkIsRequested()
     {
         var mock = new Mock<ILookup>();
-        Assert.NotNull(Assert.IsAssignableFrom<ICompactMock>(mock.Object).Compact);
+        Assert.NotNull(Assert.IsAssignableFrom<IMockSlim>(mock.Object).Slim);
         var first = mock.Read(1).Returns(42);
         mock.Read("1").Returns(17);
         mock.Other(1).Returns(20);

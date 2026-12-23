@@ -12,13 +12,13 @@ namespace Moq
         readonly Verification? parent;
         readonly string name;
         readonly Func<IMockRuntime, object, MockSetup>? identify;
-        // A path uses the same target throughout. Resolve the proxy's compact
+        // A path uses the same target throughout. Resolve the proxy's slim
         // storage once, even when the caller verifies several different members.
         readonly object root;
 
         internal Verification(object root)
         {
-            this.root = (root as ICompactMock)?.Compact ?? root;
+            this.root = (root as IMockSlim)?.Slim ?? root;
             name = string.Empty;
         }
 
@@ -30,8 +30,8 @@ namespace Moq
             this.identify = identify;
         }
 
-        internal CompactMock? Compact => root as CompactMock;
-        object Target => Compact?.Target ?? root;
+        internal MockSlim? Slim => root as MockSlim;
+        object Target => Slim?.Target ?? root;
 
         internal virtual MockSetup Identify(IMockRuntime runtime, object target) => identify!(runtime, target);
 

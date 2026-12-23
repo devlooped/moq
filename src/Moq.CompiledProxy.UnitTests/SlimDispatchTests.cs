@@ -3,12 +3,12 @@ using Xunit;
 
 namespace Moq.CompiledProxy.UnitTests
 {
-    public class CompactDispatchTests
+    public class SlimDispatchTests
     {
         [Theory]
         [InlineData("")]
         [InlineData(": IParent")]
-        public void OrdinaryUnaryMethodsTryCompactDispatchBeforeThePipeline(string inheritance)
+        public void OrdinaryUnaryMethodsTrySlimDispatchBeforeThePipeline(string inheritance)
         {
             var compilation = CompiledProxyTester.CreateCompilation($$"""
                 using Moq;

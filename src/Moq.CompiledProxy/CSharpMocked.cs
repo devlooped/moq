@@ -163,10 +163,10 @@ namespace Moq.Processors
                 node = node.WithMembers(List(updated));
             }
 
-            return AddCompactStorage(node);
+            return AddSlimStorage(node);
         }
 
-        static TypeDeclarationSyntax AddCompactStorage(TypeDeclarationSyntax node)
+        static TypeDeclarationSyntax AddSlimStorage(TypeDeclarationSyntax node)
         {
             var bases = node.BaseList!.Types;
             if (node is not ClassDeclarationSyntax || bases.Count != 3 ||
@@ -184,9 +184,9 @@ namespace Moq.Processors
             {
                 switch (members[i])
                 {
-                    case MethodDeclarationSyntax { Identifier.ValueText: "__pipeline" or "__compact" }:
-                    case PropertyDeclarationSyntax { Identifier.ValueText: "__pipeline" or "__compact" }:
-                    case EventDeclarationSyntax { Identifier.ValueText: "__pipeline" or "__compact" }:
+                    case MethodDeclarationSyntax { Identifier.ValueText: "__pipeline" or "__slim" }:
+                    case PropertyDeclarationSyntax { Identifier.ValueText: "__pipeline" or "__slim" }:
+                    case EventDeclarationSyntax { Identifier.ValueText: "__pipeline" or "__slim" }:
                         return node;
                     case MethodDeclarationSyntax { Identifier.ValueText: "__MoqInvoke" or "__MoqMethods" }:
                     case PropertyDeclarationSyntax { Identifier.ValueText: "__MoqInvoke" or "__MoqMethods" }:
@@ -231,21 +231,21 @@ namespace Moq.Processors
             members[pipeline] = ParseMemberDeclaration(
                 $"        readonly BehaviorPipeline? __pipeline = global::Moq.MockInitializer.CreatePipeline<{node.Identifier}>(typeof({contract}));\n")!;
             var body = IfStatement(ParseExpression("this.__pipeline == null"),
-                ParseStatement($"this.__compact = global::Moq.MockInitializer.CreateCompact(this, typeof({contract}));"),
+                ParseStatement($"this.__slim = global::Moq.MockInitializer.CreateSlim(this, typeof({contract}));"),
                 ElseClause(Block(ExpressionStatement(ctorNode.ExpressionBody!.Expression))));
             members[constructor] = ctorNode.WithExpressionBody(null).WithSemicolonToken(default)
                 .WithBody(Block(body).WithTrailingTrivia(LineFeed));
             var propertyNode = (PropertyDeclarationSyntax)members[runtime];
             members[runtime] = propertyNode.WithExpressionBody(ArrowExpressionClause(
-                BinaryExpression(SyntaxKind.CoalesceExpression, ParseExpression("this.__compact?.Runtime"), propertyNode.ExpressionBody!.Expression)));
+                BinaryExpression(SyntaxKind.CoalesceExpression, ParseExpression("this.__slim?.Runtime"), propertyNode.ExpressionBody!.Expression)));
 
             AddConstantDispatch(members);
-            return ((ClassDeclarationSyntax)node).AddBaseListTypes(SimpleBaseType(ParseTypeName("global::Moq.ICompactMock")))
+            return ((ClassDeclarationSyntax)node).AddBaseListTypes(SimpleBaseType(ParseTypeName("global::Moq.IMockSlim")))
                 .WithMembers(List(members))
                 .AddMembers(
-                    ParseMemberDeclaration("        readonly global::Moq.CompactMock? __compact;\n")!,
-                    ParseMemberDeclaration("        global::Moq.CompactMock? global::Moq.ICompactMock.Compact => this.__compact;\n")!,
-                    ParseMemberDeclaration("        BehaviorPipeline pipeline => this.__pipeline ?? this.__compact!.Pipeline;\n")!);
+                    ParseMemberDeclaration("        readonly global::Moq.MockSlim? __slim;\n")!,
+                    ParseMemberDeclaration("        global::Moq.MockSlim? global::Moq.IMockSlim.Slim => this.__slim;\n")!,
+                    ParseMemberDeclaration("        BehaviorPipeline pipeline => this.__pipeline ?? this.__slim!.Pipeline;\n")!);
         }
 
         static ClassDeclarationSyntax ShareInterfaceProxy(ClassDeclarationSyntax node, MemberDeclarationSyntax[] members,
@@ -298,7 +298,7 @@ namespace Moq.Processors
                     continue;
 
                 // Newer Stunts checks for a direct target before StuntDispatch.Execute.
-                // Reading this.pipeline there would materialize every compact mock.
+                // Reading this.pipeline there would materialize every slim mock.
                 // Match the dispatch arm so Moq can check its setups first.
                 var expression = body.Expression;
                 if (expression is ConditionalExpressionSyntax { Condition: IsPatternExpressionSyntax route } conditional &&
@@ -328,7 +328,7 @@ namespace Moq.Processors
 
                 var result = parameter.Identifier.ValueText == "__result" ? "__value" : "__result";
                 var condition = ParseExpression(
-                    $"this.__compact?.TryInvoke<{parameter.Type}, {method.ReturnType}>(\"{method.Identifier.ValueText}\", {parameter.Identifier}, out var {result}) == true");
+                    $"this.__slim?.TryInvoke<{parameter.Type}, {method.ReturnType}>(\"{method.Identifier.ValueText}\", {parameter.Identifier}, out var {result}) == true");
                 var dispatch = ConditionalExpression(condition, IdentifierName(result), body.Expression);
                 members[i] = method.WithExpressionBody(body.WithExpression(dispatch));
             }

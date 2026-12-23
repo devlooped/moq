@@ -10,14 +10,14 @@ namespace Moq
     }
 
     // User-defined Equals may run arbitrary code. Only compare values with known
-    // object equality semantics while holding the compact mock's lock.
+    // object equality semantics while holding the MockSlim lock.
     static class ExactArgument<T>
     {
         internal static readonly bool Supported = typeof(T).IsPrimitive || typeof(T).IsEnum ||
             typeof(T) == typeof(string) || typeof(T) == typeof(decimal) || typeof(T) == typeof(Guid);
     }
 
-    abstract class UnarySetup(CompactMock owner) : CompactMock.Call(owner)
+    abstract class UnarySetup(MockSlim owner) : MockSlim.Call(owner)
     {
         internal UnarySetup? Next;
         internal abstract void Register(IMockRuntime runtime);
@@ -33,7 +33,7 @@ namespace Moq
         bool configured;
         TResult result = default!;
 
-        internal UnarySetup(CompactMock owner, UnaryMethod<TArg, TResult> method, TArg argument) : base(owner)
+        internal UnarySetup(MockSlim owner, UnaryMethod<TArg, TResult> method, TArg argument) : base(owner)
         {
             this.method = method;
             this.argument = argument;
@@ -60,7 +60,7 @@ namespace Moq
 
         // A setup can occupy one slot in the ordered call list. Keep the actual
         // argument even when it compares equal to the configured value.
-        internal CompactMock.Call RecordCall(TArg value)
+        internal MockSlim.Call RecordCall(TArg value)
         {
             if (Count++ != 0)
                 return new SubsequentCall(this, value);
@@ -71,7 +71,7 @@ namespace Moq
 
         protected override IMockSetup IdentifyCall(IMockRuntime runtime) => Identify(runtime, firstArgument);
 
-        sealed class SubsequentCall(UnarySetup<TArg, TResult> setup, TArg value) : CompactMock.Call(setup.Owner)
+        sealed class SubsequentCall(UnarySetup<TArg, TResult> setup, TArg value) : MockSlim.Call(setup.Owner)
         {
             protected override IMockSetup IdentifyCall(IMockRuntime runtime) => setup.Identify(runtime, value);
         }
@@ -120,7 +120,7 @@ namespace Moq
         {
             actual = 0;
             return argument.IsExact && ExactArgument<TArg>.Supported &&
-                Compact is { } state &&
+                Slim is { } state &&
                 state.TryCount<TArg, TResult>(method.Contract, method.Name, argument.GetValue(), out actual);
         }
     }
@@ -143,7 +143,7 @@ namespace Moq.Sdk
                 throw new ArgumentNullException(nameof(mock));
 
             if (argument.IsExact && ExactArgument<TArg>.Supported &&
-                mock.Object is ICompactMock { Compact: { } state } &&
+                mock.Object is IMockSlim { Slim: { } state } &&
                 state.TrySetup(this, argument.GetValue()) is { } setup)
                 return setup;
 
