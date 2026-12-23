@@ -4,16 +4,23 @@ $ErrorActionPreference = 'Stop'
 $api = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
 $hidden = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 
-# Lunet groups a type and its members on one metadata page. Only the type's
-# attributes decide whether to remove the page, including all its member UIDs.
-foreach ($page in $api.items) {
-    $type = $page.items[0]
-    foreach ($attribute in $type.attributes) {
+function Test-ApiItemHidden($Item) {
+    foreach ($attribute in $Item.attributes) {
         if ($attribute.type -eq 'System.ComponentModel.EditorBrowsableAttribute' -and
             $attribute.arguments[0].value -eq [int][ComponentModel.EditorBrowsableState]::Never) {
-            foreach ($item in $page.items) {
-                $hidden[$item.uid] = $item.name
-            }
+            return $true
+        }
+    }
+    return $false
+}
+
+# Lunet groups a type and its members on one metadata page. A hidden type
+# removes the entire page, while a hidden member removes only its own UID.
+foreach ($page in $api.items) {
+    $typeHidden = Test-ApiItemHidden $page.items[0]
+    foreach ($item in $page.items) {
+        if ($typeHidden -or (Test-ApiItemHidden $item)) {
+            $hidden[$item.uid] = $item.name
         }
     }
 }
@@ -22,6 +29,8 @@ if ($hidden.Count -eq 0) { return }
 
 $api.items = @($api.items.Where({ !$hidden.ContainsKey($_.items[0].uid) }))
 foreach ($page in $api.items) {
+    $page.items = @($page.items.Where({ !$hidden.ContainsKey($_.uid) }))
+
     # Lunet also prints inherited interfaces in the C# declaration.
     $type = $page.items[0]
     foreach ($interface in $type.implements) {
