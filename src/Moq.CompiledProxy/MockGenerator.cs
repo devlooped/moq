@@ -203,6 +203,7 @@ namespace Moq
             public List<(string Name, SyntaxList<AttributeListSyntax> Attributes)>? AttributedMethods;
             public List<(string Name, SyntaxList<AttributeListSyntax> Attributes)>? AttributedTypes;
             public List<BaseObjectCreationExpressionSyntax>? Creations;
+            public List<InvocationExpressionSyntax>? StaticMockCalls;
             public List<VariableDeclaratorSyntax>? FieldDeclarators;
             public List<VariableDeclaratorSyntax>? LocalDeclarators;
         }
@@ -442,6 +443,9 @@ namespace Moq
                         case BaseObjectCreationExpressionSyntax creation:
                             if (MayEverCreateGeneric(creation))
                                 (scan.Creations ??= new List<BaseObjectCreationExpressionSyntax>()).Add(creation);
+                            break;
+                        case InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: IdentifierNameSyntax { Identifier.ValueText: "Mock" } } } staticMockCall:
+                            (scan.StaticMockCalls ??= new List<InvocationExpressionSyntax>(2)).Add(staticMockCall);
                             break;
                         case VariableDeclaratorSyntax { Initializer.Value: InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax } declarator:
                             if (declarator.Parent?.Parent is BaseFieldDeclarationSyntax)
@@ -1208,6 +1212,27 @@ namespace Moq
                             continue;
 
                         (results ??= new List<(SyntaxNode, ImmutableArray<INamedTypeSymbol>)>()).Add((creation, builder.MoveToImmutable()));
+                    }
+                }
+
+                // 1b. Static C# 14 extension calls: T.Mock(...)
+                if (scan.StaticMockCalls is { Count: > 0 } staticMockCalls)
+                {
+                    for (var i = 0; i < staticMockCalls.Count; i++)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        var call = staticMockCalls[i];
+                        var receiverExpr = ((MemberAccessExpressionSyntax)call.Expression).Expression;
+                        semantic ??= GetModel(scan.Tree);
+                        var receiverSymbol = semantic.GetSymbolInfo(receiverExpr, cancellation).Symbol;
+                        if (receiverSymbol is INamedTypeSymbol named &&
+                            (named.TypeKind is TypeKind.Interface or TypeKind.Delegate || (named.TypeKind == TypeKind.Class && !named.IsSealed && !named.IsStatic)) &&
+                            named.TypeKind != TypeKind.Error &&
+                            ChainCompilationIndex.IsClosed(named) &&
+                            !HasPointerParameter(named))
+                        {
+                            (results ??= new List<(SyntaxNode, ImmutableArray<INamedTypeSymbol>)>()).Add((call, ImmutableArray.Create(named)));
+                        }
                     }
                 }
 

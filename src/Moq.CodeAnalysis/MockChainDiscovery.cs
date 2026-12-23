@@ -2562,6 +2562,17 @@ namespace Moq.Discovery
                 if (string.IsNullOrEmpty(name))
                     return default;
 
+                // Static C# 14 extension factory: T.Mock(...)
+                if (name == "Mock" &&
+                    nameSyntax is IdentifierNameSyntax &&
+                    inv.Expression is MemberAccessExpressionSyntax mockMa &&
+                    semantic.GetSymbolInfo(mockMa.Expression, cancellation).Symbol is INamedTypeSymbol staticMockedType &&
+                    index.CanMockRoot(staticMockedType))
+                {
+                    RecordSetupType(staticMockedType, isChild: false);
+                    return new ChainValue(staticMockedType, ChainMode.RootSetup, inv);
+                }
+
                 // Fast pre-filter: only bind invocations whose name is a known mock-returning or generator method.
                 if (!index.MockReturningMemberNames.Contains(name) &&
                     !index.GeneratorMethodNames.Contains(name))

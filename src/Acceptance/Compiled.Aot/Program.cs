@@ -36,6 +36,17 @@ if (lookup.Sdk.Invocations.Count != 1)
     throw new InvalidOperationException("The earlier call was lost when accessing the SDK.");
 lookup.Verify.Read(7).Once();
 
+var staticMock = ILookup.Mock();
+staticMock.Read(9).Returns(99);
+if (staticMock.Object.Read(9) != 99)
+    throw new InvalidOperationException("Static T.Mock() failed under AOT.");
+staticMock.Verify.Read(9).Once();
+
+var strictStaticMock = ILookup.Mock(MockBehavior.Strict);
+strictStaticMock.Read(1).Returns(11);
+if (strictStaticMock.Object.Read(1) != 11)
+    throw new InvalidOperationException("Static T.Mock(MockBehavior) failed under AOT.");
+
 static string Read(IRoot root) => root.Find(1).Name;
 
 public interface ILookup
