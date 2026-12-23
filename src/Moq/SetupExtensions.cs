@@ -152,6 +152,24 @@ namespace Moq
                 pipeline.Behaviors.Add(new ReturnsBehavior(exception));
         }
 
+        internal static void SetExceptionFactory(this ISetup setup, Func<IArgumentCollection, Exception> exceptionFactory)
+        {
+            if (setup is ISequencedSetup sequenced)
+            {
+                if (sequenced.Step.Outcome != null)
+                    sequenced.Step.Outcome.ExceptionGetter = exceptionFactory;
+                else
+                    sequenced.Step.Outcome = new ReturnsBehavior(exceptionFactory);
+                return;
+            }
+
+            var pipeline = setup.GetPipeline();
+            if (pipeline.Behaviors.OfType<ReturnsBehavior>().FirstOrDefault() is { } returns)
+                returns.ExceptionGetter = exceptionFactory;
+            else
+                pipeline.Behaviors.Add(new ReturnsBehavior(exceptionFactory));
+        }
+
         internal static void AddCallback(this ISetup setup, Action<IArgumentCollection> callback, bool setsOutputs = false)
         {
             if (setup is ISequencedSetup sequenced)
