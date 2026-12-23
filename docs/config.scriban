@@ -33,7 +33,7 @@ with api.dotnet
     menu_name = "api"
     menu_title = "<i class='bi bi-braces' aria-hidden='true'></i> API reference"
     config = "Release"
-    properties = { TargetFramework: "netstandard2.0" }
+    properties = { TargetFramework: "netstandard2.0", FilterLunetApi: "true" }
     external_apis = [
         { uid_prefix: "Stunts", url: "https://www.devlooped.com/stunts/api/" }
     ]

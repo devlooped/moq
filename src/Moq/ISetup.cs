@@ -34,7 +34,7 @@ namespace Moq
 
     /// <summary>
     /// A typed setup with a directly callable constant return. Factory and handler
-    /// overloads remain available through <see cref="ReturnsExtension"/>.
+    /// overloads remain available through the <c>Returns</c> extension methods.
     /// </summary>
     public interface IValueSetup<TDelegate, TResult> : ISetup<TDelegate, TResult>
     {

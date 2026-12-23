@@ -1,4 +1,15 @@
 <Project>
+  <ItemGroup Condition="'$(FilterLunetApi)' == 'true'">
+    <!-- Regenerate the API metadata when the filter changes so Lunet refreshes its cache. -->
+    <CustomAdditionalCompileInputs Include="$(MSBuildThisFileDirectory)../docs/filter-api.ps1" />
+  </ItemGroup>
+
+  <!-- Filter the extractor output before Lunet caches it and builds pages, menus and search. -->
+  <Target Name="FilterLunetApi" AfterTargets="CoreCompile" Condition="'$(FilterLunetApi)' == 'true'">
+    <Exec Condition="Exists('$(IntermediateOutputPath)$(AssemblyName).api.json')"
+          Command="pwsh -NoProfile -File &quot;$(MSBuildThisFileDirectory)../docs/filter-api.ps1&quot; &quot;$(IntermediateOutputPath)$(AssemblyName).api.json&quot;" />
+  </Target>
+
   <!-- Non-Windows is plain net10. net48 and net461 run on mono, which we do not use. -->
   <PropertyGroup Condition="'$(OS)' != 'Windows_NT'">
     <TargetFrameworks Condition="'$(TargetFrameworks)' == 'net48' or '$(TargetFrameworks)' == 'net461'">net10.0</TargetFrameworks>
