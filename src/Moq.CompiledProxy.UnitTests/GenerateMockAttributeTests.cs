@@ -103,5 +103,67 @@ namespace Moq.CompiledProxy.UnitTests
             Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
             Assert.Empty(CompiledProxyTester.GetRegisteredProxyTypes(result));
         }
+
+        [Fact]
+        public void EmitsModuleInitializerForMockFactoryWithoutCollidingWithUserPolyfill()
+        {
+            var compilation = CompiledProxyTester.CreateCompilation(
+                """
+                using Moq;
+
+                [assembly: GenerateMock<Domain.IService>]
+
+                namespace Domain
+                {
+                    public interface IService
+                    {
+                        void Run();
+                    }
+                }
+                """);
+
+            var driver = CompiledProxyTester.CreateDriver().RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+            var result = driver.GetRunResult();
+
+            Assert.Empty(diagnostics);
+            Assert.Empty(result.Diagnostics);
+            Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+
+            var initializer = result.GeneratedTrees
+                .Single(t => t.FilePath.EndsWith("MockFactoryInitializer.g.cs", StringComparison.Ordinal))
+                .ToString();
+
+            Assert.Contains("[global::System.Runtime.CompilerServices.ModuleInitializer]", initializer);
+            Assert.Contains("RunClassConstructor(typeof(global::Moq.Mock).TypeHandle)", initializer);
+
+#if NET5_0_OR_GREATER
+            Assert.DoesNotContain("class ModuleInitializerAttribute", initializer);
+#else
+            Assert.Contains("sealed partial class ModuleInitializerAttribute", initializer);
+
+            // When the consumer already defines ModuleInitializerAttribute (e.g. PolySharp),
+            // do not emit a duplicate definition.
+            var withPolyfill = compilation.AddSyntaxTrees(CompiledProxyTester.ParseText(
+                """
+                namespace System.Runtime.CompilerServices
+                {
+                    internal sealed class ModuleInitializerAttribute : System.Attribute { }
+                }
+                """,
+                "Polyfill.cs"));
+
+            var polyfillDriver = CompiledProxyTester.CreateDriver().RunGeneratorsAndUpdateCompilation(withPolyfill, out var polyfillOutput, out var polyfillDiagnostics);
+            var polyfillResult = polyfillDriver.GetRunResult();
+
+            Assert.Empty(polyfillDiagnostics);
+            Assert.Empty(polyfillResult.Diagnostics);
+            Assert.Empty(polyfillOutput.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+
+            var polyfillInitializer = polyfillResult.GeneratedTrees
+                .Single(t => t.FilePath.EndsWith("MockFactoryInitializer.g.cs", StringComparison.Ordinal))
+                .ToString();
+            Assert.DoesNotContain("class ModuleInitializerAttribute", polyfillInitializer);
+#endif
+        }
     }
 }
