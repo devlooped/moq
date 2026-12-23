@@ -22,6 +22,8 @@ namespace Moq
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         Exception? exception;
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        Func<IArgumentCollection, Exception>? exceptionGetter;
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         bool isNoOp;
 
         internal bool IsChild { get; set; }
@@ -47,6 +49,11 @@ namespace Moq
             Exception = exception;
         }
 
+        public ReturnsBehavior(Func<IArgumentCollection, Exception> exceptionFactory)
+        {
+            ExceptionGetter = exceptionFactory;
+        }
+
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         public object? Value
         {
@@ -56,6 +63,7 @@ namespace Moq
                 EnsureReplaceable();
                 this.value = value;
                 exception = null;
+                exceptionGetter = null;
                 isNoOp = false;
                 getter = _ => this.value;
             }
@@ -71,6 +79,7 @@ namespace Moq
                 EnsureReplaceable();
                 this.value = null;
                 exception = null;
+                exceptionGetter = null;
                 isNoOp = false;
                 getter = value;
             }
@@ -85,8 +94,24 @@ namespace Moq
                 EnsureReplaceable();
                 this.value = null;
                 getter = null;
+                exceptionGetter = null;
                 isNoOp = false;
                 exception = value;
+            }
+        }
+
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        public Func<IArgumentCollection, Exception>? ExceptionGetter
+        {
+            get => exceptionGetter;
+            set
+            {
+                EnsureReplaceable();
+                this.value = null;
+                getter = null;
+                exception = null;
+                isNoOp = false;
+                exceptionGetter = value;
             }
         }
 
@@ -96,16 +121,20 @@ namespace Moq
             value = null;
             getter = null;
             exception = null;
+            exceptionGetter = null;
             isNoOp = true;
         }
 
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-        object DebuggerValue => (object?)exception ?? value ?? (isNoOp ? "<void>" : "<function>");
+        object DebuggerValue => (object?)exception ?? (object?)exceptionGetter ?? value ?? (isNoOp ? "<void>" : "<function>");
 
         public IMethodReturn Execute(IMockRuntime mock, IMethodInvocation invocation, GetNextMockBehavior next)
         {
             if (exception != null)
                 return invocation.CreateExceptionReturn(exception);
+
+            if (exceptionGetter != null)
+                return invocation.CreateExceptionReturn(exceptionGetter(invocation.Arguments) ?? throw new InvalidOperationException("Exception factory returned null."));
 
             if (isNoOp)
                 return invocation.CreateValueReturn(null, invocation.Arguments);
