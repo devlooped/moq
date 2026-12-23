@@ -139,6 +139,8 @@ namespace Moq.CodeAnalysis.UnitTests
                         company.Verify.Department(29).Between(1, 3, "custom");
                         company.Verify.Department(30).Occurs(Moq.Sdk.Times.Once);
                         company.Verify.Department(31).Occurs(Moq.Sdk.Times.Between(1, 3), "custom");
+                        company.Department(32).Then().Returns(dept);
+                        company.Department(33).Returns(dept).Then().Returns(dept);
                         _ = company.Department(10).Sdk;
                         company.Department(11);
                         company.Billing.Get().Returns(billing);

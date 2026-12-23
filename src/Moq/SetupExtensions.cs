@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
@@ -15,6 +16,43 @@ namespace Moq
         internal static IMockRuntime GetRuntime(this ISetup setup) => MockRuntime.Get(setup.Sdk.Invocation.Target);
 
         internal static IMockBehaviorPipeline GetPipeline(this ISetup setup) => setup.GetRuntime().GetPipeline(setup.Sdk);
+
+        internal static (SequenceBehavior Sequence, SequenceStep NextStep) AdvanceSequence(this ISetup setup)
+        {
+            if (setup is ISequencedSetup sequenced)
+                return (sequenced.Sequence, sequenced.Sequence.AddStep());
+
+            var pipeline = setup.GetPipeline();
+            var existingSequence = pipeline.Behaviors.OfType<SequenceBehavior>().FirstOrDefault();
+            if (existingSequence != null)
+                return (existingSequence, existingSequence.AddStep());
+
+            // Move existing step behaviors into step 0 of the new sequence.
+            var firstStep = new SequenceStep();
+            var toRemove = new List<IMockBehavior>();
+            for (var i = 0; i < pipeline.Behaviors.Count; i++)
+            {
+                var b = pipeline.Behaviors[i];
+                if (b is CallbackBehavior cb)
+                {
+                    firstStep.Callbacks.Add(cb);
+                    toRemove.Add(b);
+                }
+                else if (b is ReturnsBehavior rb)
+                {
+                    firstStep.Outcome = rb;
+                    toRemove.Add(b);
+                }
+            }
+
+            for (var i = 0; i < toRemove.Count; i++)
+                pipeline.Behaviors.Remove(toRemove[i]);
+
+            var sequence = new SequenceBehavior(firstStep);
+            pipeline.Behaviors.Add(sequence);
+            var nextStep = sequence.AddStep();
+            return (sequence, nextStep);
+        }
 
         /// <summary>
         /// Applies a handler for the setup's capture path.
@@ -44,6 +82,15 @@ namespace Moq
 
         internal static void SetReturnValue(this ISetup setup, object? value)
         {
+            if (setup is ISequencedSetup sequenced)
+            {
+                if (sequenced.Step.Outcome != null)
+                    sequenced.Step.Outcome.Value = value;
+                else
+                    sequenced.Step.Outcome = new ReturnsBehavior(value);
+                return;
+            }
+
             var pipeline = setup.GetPipeline();
             if (pipeline.Behaviors.OfType<ReturnsBehavior>().FirstOrDefault() is { } returns)
                 returns.Value = value;
@@ -53,6 +100,15 @@ namespace Moq
 
         internal static void SetReturnValue(this ISetup setup, Func<IArgumentCollection, object?> getter)
         {
+            if (setup is ISequencedSetup sequenced)
+            {
+                if (sequenced.Step.Outcome != null)
+                    sequenced.Step.Outcome.ValueGetter = getter;
+                else
+                    sequenced.Step.Outcome = new ReturnsBehavior(getter);
+                return;
+            }
+
             var pipeline = setup.GetPipeline();
             if (pipeline.Behaviors.OfType<ReturnsBehavior>().FirstOrDefault() is { } returns)
                 returns.ValueGetter = getter;
@@ -62,6 +118,15 @@ namespace Moq
 
         internal static void SetException(this ISetup setup, Exception exception)
         {
+            if (setup is ISequencedSetup sequenced)
+            {
+                if (sequenced.Step.Outcome != null)
+                    sequenced.Step.Outcome.Exception = exception;
+                else
+                    sequenced.Step.Outcome = new ReturnsBehavior(exception);
+                return;
+            }
+
             var pipeline = setup.GetPipeline();
             if (pipeline.Behaviors.OfType<ReturnsBehavior>().FirstOrDefault() is { } returns)
                 returns.Exception = exception;
@@ -71,6 +136,12 @@ namespace Moq
 
         internal static void AddCallback(this ISetup setup, Action<IArgumentCollection> callback, bool setsOutputs = false)
         {
+            if (setup is ISequencedSetup sequenced)
+            {
+                sequenced.Step.Callbacks.Add(new CallbackBehavior(callback, setsOutputs));
+                return;
+            }
+
             var pipeline = setup.GetPipeline();
             // Callbacks run in the order they were added, before any other behaviors.
             pipeline.Behaviors.Insert(pipeline.Behaviors.OfType<CallbackBehavior>().Count(), new CallbackBehavior(callback, setsOutputs));
