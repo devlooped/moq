@@ -13,6 +13,19 @@ namespace Moq
     public static partial class ReturnsExtension
     {
         /// <summary>
+        /// Explicitly configures a void member to complete normally (no-op).
+        /// Useful in strict mode or before chaining <see cref="SequenceExtension.Then{TDelegate}(ISetup{TDelegate})"/>.
+        /// </summary>
+        public static ISetup<TDelegate> Returns<TDelegate>(this ISetup<TDelegate> setup)
+        {
+            if (setup == null)
+                throw new ArgumentNullException(nameof(setup));
+
+            setup.SetNoOpReturn();
+            return setup;
+        }
+
+        /// <summary>
         /// Sets the return value for a property or non-void method.
         /// </summary>
         [OverloadResolutionPriority(1)]

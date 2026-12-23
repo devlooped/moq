@@ -80,6 +80,24 @@ namespace Moq
                 setup.AddCallback(args => handler.InvokeWith(args), handler.HasRefOut());
         }
 
+        internal static void SetNoOpReturn(this ISetup setup)
+        {
+            if (setup is ISequencedSetup sequenced)
+            {
+                if (sequenced.Step.Outcome != null)
+                    sequenced.Step.Outcome.SetNoOp();
+                else
+                    sequenced.Step.Outcome = new ReturnsBehavior();
+                return;
+            }
+
+            var pipeline = setup.GetPipeline();
+            if (pipeline.Behaviors.OfType<ReturnsBehavior>().FirstOrDefault() is { } returns)
+                returns.SetNoOp();
+            else
+                pipeline.Behaviors.Add(new ReturnsBehavior());
+        }
+
         internal static void SetReturnValue(this ISetup setup, object? value)
         {
             if (setup is ISequencedSetup sequenced)
