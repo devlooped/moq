@@ -1,6 +1,7 @@
 using System;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Threading;
 using Stunts;
 
 namespace Moq.Sdk
@@ -14,6 +15,8 @@ namespace Moq.Sdk
     [DebuggerDisplay("{Setup}")]
     public class MockBehaviorPipeline : IMockBehaviorPipeline
     {
+        int invokeCount;
+
         /// <inheritdoc />
         public MockBehaviorPipeline(IMockSetup setup) => Setup = setup;
 
@@ -23,6 +26,25 @@ namespace Moq.Sdk
 
         /// <inheritdoc />
         public IMockSetup Setup { get; }
+
+        /// <summary>
+        /// Gets the number of times this setup pipeline has been matched and executed.
+        /// </summary>
+        public int InvokeCount => Volatile.Read(ref invokeCount);
+
+        /// <summary>
+        /// Resets <see cref="InvokeCount"/> to zero.
+        /// </summary>
+        public void ResetInvokeCount() => Interlocked.Exchange(ref invokeCount, 0);
+
+        /// <summary>
+        /// Adds <paramref name="delta"/> to <see cref="InvokeCount"/> (used when materializing deferred mocks).
+        /// </summary>
+        public void AddInvokeCount(int delta)
+        {
+            if (delta > 0)
+                Interlocked.Add(ref invokeCount, delta);
+        }
 
         /// <summary>
         /// Delegates to the <see cref="IMockSetup.AppliesTo(IMethodInvocation)"/> to determine 
@@ -48,6 +70,9 @@ namespace Moq.Sdk
             // we have matched a call, meaning the strict mode behavior, if configured at all, 
             // should always be skipped, since we consider this a successfull match.
             invocation.SkipBehavior<StrictMockBehavior>();
+
+            Interlocked.Increment(ref invokeCount);
+            MockRecordingBehavior.MarkMatched(mock, invocation);
 
             // Apply deferred captures now that the full setup match is confirmed.
             var matchers = Setup.Matchers;

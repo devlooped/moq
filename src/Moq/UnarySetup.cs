@@ -45,6 +45,9 @@ namespace Moq
             => ReturnsExtension.Returns<Func<TArg, TResult>, TResult>(this, value);
 
         internal int Count;
+        internal int VerifiedCount;
+
+        internal override bool IsVerified => VerifiedCount >= 1;
 
         public IMockSetup Sdk
         {
@@ -63,7 +66,7 @@ namespace Moq
         internal MockSlim.Call RecordCall(TArg value)
         {
             if (Count++ != 0)
-                return new SubsequentCall(this, value);
+                return new SubsequentCall(this, value, Count);
 
             firstArgument = value;
             return this;
@@ -71,8 +74,10 @@ namespace Moq
 
         protected override IMockSetup IdentifyCall(IMockRuntime runtime) => Identify(runtime, firstArgument);
 
-        sealed class SubsequentCall(UnarySetup<TArg, TResult> setup, TArg value) : MockSlim.Call(setup.Owner)
+        sealed class SubsequentCall(UnarySetup<TArg, TResult> setup, TArg value, int callNumber) : MockSlim.Call(setup.Owner)
         {
+            internal override bool IsVerified => setup.VerifiedCount >= callNumber;
+
             protected override IMockSetup IdentifyCall(IMockRuntime runtime) => setup.Identify(runtime, value);
         }
 
@@ -104,6 +109,8 @@ namespace Moq
         {
             setup = Identify(runtime, argument);
             var pipeline = runtime.GetPipeline(setup);
+            if (Count > 0 && pipeline is MockBehaviorPipeline mbp)
+                mbp.AddInvokeCount(Count);
             if (configured)
                 pipeline.Behaviors.Add(new ReturnsBehavior((object?)result));
         }
@@ -116,12 +123,13 @@ namespace Moq
         internal override MockSetup Identify(IMockRuntime runtime, object target)
             => SetupFactory.Identify(runtime, default(TResult), () => method.Invoke(target, argument.GetValue()), [argument.ToMatcher()]);
 
-        internal override bool TryCount(out int actual)
+        internal override bool TryCount(Times times, out int actual)
         {
             actual = 0;
-            return argument.IsExact && ExactArgument<TArg>.Supported &&
+            return !OrderedVerification.IsCollecting &&
+                argument.IsExact && ExactArgument<TArg>.Supported &&
                 Slim is { } state &&
-                state.TryCount<TArg, TResult>(method.Contract, method.Name, argument.GetValue(), out actual);
+                state.TryCount<TArg, TResult>(method.Contract, method.Name, argument.GetValue(), times, out actual);
         }
     }
 }

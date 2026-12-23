@@ -100,6 +100,37 @@ Public Class Tests
         Assert.Equal(0, wrapped.Object.Add(3, 4))
     End Sub
 
+    <Fact>
+    Public Sub VerifyAllNoOtherCallsAndInOrder()
+        Dim first = New Mock(Of ICalculator)()
+        Dim second = New Mock(Of ICalculator)()
+
+        Setup(Function() first.Object.Add(2, 3)).Returns(5)
+        Setup(Function() second.Object.Add(1, 1)).Returns(2)
+
+        Assert.Equal(5, first.Object.Add(2, 3))
+        Assert.Throws(Of VerifyException)(Sub() Mock.VerifyAll(second))
+
+        Assert.Equal(2, second.Object.Add(1, 1))
+        Mock.VerifyAll(first)
+        Mock.VerifyAll(second)
+
+        Assert.Throws(Of VerifyException)(Sub() Mock.VerifyNoOtherCalls(first))
+
+        Mock.VerifyInOrder(Sub()
+                               Verify.Called(Function() first.Object.Add(2, 3), 1)
+                               Verify.Called(Function() second.Object.Add(1, 1), 1)
+                           End Sub)
+
+        Mock.VerifyNoOtherCalls(first)
+        Mock.VerifyNoOtherCalls(second)
+
+        Assert.Throws(Of VerifyException)(Sub() Mock.VerifyInOrder(Sub()
+                                                                       Verify.Called(Function() second.Object.Add(1, 1), 1)
+                                                                       Verify.Called(Function() first.Object.Add(2, 3), 1)
+                                                                   End Sub))
+    End Sub
+
     Delegate Function TryParse(input As String, <Out> ByRef result As DateTimeOffset) As Boolean
 
     Private Class RealCalculator

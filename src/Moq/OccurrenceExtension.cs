@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using Moq.Sdk;
@@ -67,10 +68,30 @@ namespace Moq
 
             var runtime = setup.GetRuntime();
             if (!Verify.IsVerifying(runtime))
+            {
                 // Ensures the setup is registered with the mock so it's verified later.
                 runtime.GetPipeline(sdk);
-            else if (!times.Validate(runtime.Invocations.Count(sdk.AppliesTo)))
-                throw new VerifyException(runtime, sdk);
+            }
+            else
+            {
+                var target = Verify.GetOriginalRuntime(runtime);
+                var matching = target.Invocations.Where(sdk.AppliesTo).ToArray();
+                if (OrderedVerification.IsCollecting)
+                {
+                    var matches = new List<OrderedVerification.Match>(matching.Length);
+                    for (var i = 0; i < matching.Length; i++)
+                        matches.Add(new OrderedVerification.Match(target, matching[i], MockRecordingBehavior.GetSequenceNumber(target, matching[i])));
+                    OrderedVerification.Record(target, sdk.Invocation.MethodBase.Name, times, null, matches);
+                }
+                else
+                {
+                    if (!times.Validate(matching.Length))
+                        throw new VerifyException(runtime, sdk);
+
+                    for (var i = 0; i < matching.Length; i++)
+                        MockRecordingBehavior.MarkVerified(target, matching[i]);
+                }
+            }
 
             return setup;
         }

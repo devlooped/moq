@@ -100,6 +100,7 @@ namespace Moq
                     return false;
 
                 var call = setup.RecordCall(argument);
+                call.Sequence = MockRecordingBehavior.NextSequence();
                 if (lastCall == null)
                     firstCall = call;
                 else
@@ -110,7 +111,7 @@ namespace Moq
             }
         }
 
-        internal bool TryCount<TArg, TResult>(Type declaringType, string name, TArg argument, out int actual)
+        internal bool TryCount<TArg, TResult>(Type declaringType, string name, TArg argument, Times times, out int actual)
         {
             lock (this)
             {
@@ -119,7 +120,11 @@ namespace Moq
                     return false;
 
                 if (Find<TArg, TResult>(name, argument) is { } setup)
+                {
                     actual = setup.Count;
+                    if (times.Validate(actual))
+                        setup.VerifiedCount = actual;
+                }
                 return true;
             }
         }
@@ -160,7 +165,10 @@ namespace Moq
         {
             internal readonly MockSlim Owner = owner;
             internal Call? NextCall;
+            internal long Sequence;
             IMockSetup? captured;
+
+            internal virtual bool IsVerified => false;
 
             internal void MakeCurrent() => Publish();
             protected abstract IMockSetup IdentifyCall(IMockRuntime runtime);
@@ -168,7 +176,7 @@ namespace Moq
             internal void Record(IMockRuntime runtime)
             {
                 captured = IdentifyCall(runtime);
-                RecordInvocation(runtime, captured.Invocation);
+                MockRecordingBehavior.RecordInvocation(runtime, captured.Invocation, Sequence, matched: true, verified: IsVerified);
             }
 
             protected override IMockSetup Materialize()
