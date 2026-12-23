@@ -31,6 +31,7 @@ namespace Moq
             generator = new StuntGenerator()
                 .WithNamingConvention(new MockNamingConvention())
                 .WithGeneratorAttribute(typeof(MockGeneratorAttribute))
+                .WithRegistrationAttribute(typeof(GenerateMockAttribute<>))
                 .WithProcessor(new CSharpMocked())
                 .WithCandidateProvider(new MockCandidatesProvider(typeof(MockGeneratorAttribute)));
         }

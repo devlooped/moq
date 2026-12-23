@@ -58,7 +58,8 @@ namespace Moq.CodeAnalysis
     /// instance member of each distinct mocked <c>T</c>, which set up the member and 
     /// return a typed <c>ISetup</c>. Mocked types are discovered from generic invocations 
     /// of <c>[MockGenerator]</c> methods, object creations of <c>[MockGenerator]</c> types 
-    /// and constructors, <c>Get</c> invocations returning mocks (i.e. <c>Mock.Get(instance)</c>) 
+    /// and constructors, assembly-level <c>[assembly: GenerateMock&lt;...&gt;]</c> attributes,
+    /// <c>Get</c> invocations returning mocks (i.e. <c>Mock.Get(instance)</c>)
     /// and any reference to a closed <c>IMock&lt;T&gt;</c> or <c>Mock&lt;T&gt;</c>.
     /// </summary>
     [Generator(LanguageNames.CSharp)]
@@ -408,7 +409,36 @@ namespace Moq.CodeAnalysis
                 for (var i = 0; i < trees.Length; i++)
                     Discover(i);
 
-            return ImmutableArray.CreateRange(results);
+            var assemblyResult = DiscoverAssemblyAttributes(compilation, info, cancellation);
+            if (assemblyResult.Types.Length == 0)
+                return ImmutableArray.CreateRange(results);
+
+            var all = ImmutableArray.CreateBuilder<FileDiscoveryResult>(results.Length + 1);
+            all.AddRange(results);
+            all.Add(assemblyResult);
+            return all.MoveToImmutable();
+        }
+
+        static FileDiscoveryResult DiscoverAssemblyAttributes(Compilation compilation, SetupCompilationInfo info, CancellationToken cancellation)
+        {
+            HashSet<INamedTypeSymbol>? found = null;
+            var attributes = compilation.Assembly.GetAttributes();
+            for (var i = 0; i < attributes.Length; i++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var attrClass = attributes[i].AttributeClass;
+                if (IsGenerateMockAttribute(attrClass))
+                    AddTypes(attrClass!.TypeArguments, ref found);
+            }
+
+            if (found == null || found.Count == 0)
+                return FileDiscoveryResult.Empty;
+
+            var builder = ImmutableArray.CreateBuilder<MockedType>(found.Count);
+            foreach (var type in found)
+                builder.Add(new MockedType(DocumentationCommentId.CreateReferenceId(type), info.GetAssemblyDisplayName(type.ContainingAssembly)));
+
+            return new FileDiscoveryResult(new EquatableArray<MockedType>(builder.MoveToImmutable()), EquatableArray<AmbiguousPathInfo>.Empty);
         }
 
         static FileDiscoveryResult GetFileDiscovery(SemanticModel semantic, SetupCompilationInfo info, CancellationToken cancellation)
@@ -985,6 +1015,16 @@ namespace Moq.CodeAnalysis
         {
             Name: "MockGeneratorAttribute",
             ContainingNamespace: { Name: "Moq", ContainingNamespace.IsGlobalNamespace: true }
+        };
+
+        static bool IsGenerateMockAttribute(INamedTypeSymbol? type) => type is
+        {
+            Name: "GenerateMockAttribute",
+            ContainingType: null,
+            ContainingNamespace: { Name: "Moq", ContainingNamespace.IsGlobalNamespace: true },
+            IsGenericType: true,
+            IsUnboundGenericType: false,
+            TypeArguments.Length: > 0
         };
 
         static bool CanMock(INamedTypeSymbol type)
