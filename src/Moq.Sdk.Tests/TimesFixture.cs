@@ -119,6 +119,67 @@ namespace Moq.Sdk.Tests
             Assert.False(target.Validate(int.MaxValue));
         }
 
+        [Fact]
+        public void BetweenThrowsIfMinLessThanZero()
+        {
+            var ex = Assert.Throws<ArgumentOutOfRangeException>(() => Times.Between(-1, 2));
+            Assert.Equal("min", ex.ParamName);
+        }
+
+        [Fact]
+        public void BetweenThrowsIfMaxLessThanMin()
+        {
+            var ex = Assert.Throws<ArgumentOutOfRangeException>(() => Times.Between(3, 2));
+            Assert.Equal("max", ex.ParamName);
+        }
+
+        [Fact]
+        public void BetweenValidatesInclusiveRange()
+        {
+            var target = Times.Between(2, 4);
+
+            Assert.False(target.Validate(-1));
+            Assert.False(target.Validate(0));
+            Assert.False(target.Validate(1));
+            Assert.True(target.Validate(2));
+            Assert.True(target.Validate(3));
+            Assert.True(target.Validate(4));
+            Assert.False(target.Validate(5));
+            Assert.False(target.Validate(int.MaxValue));
+        }
+
+        [Fact]
+        public void BetweenAllowsEqualBoundsAndZero()
+        {
+            var zero = Times.Between(0, 0);
+            Assert.True(zero.Validate(0));
+            Assert.False(zero.Validate(1));
+
+            var exact = Times.Between(3, 3);
+            Assert.False(exact.Validate(2));
+            Assert.True(exact.Validate(3));
+            Assert.False(exact.Validate(4));
+
+            var fromZero = Times.Between(0, 2);
+            Assert.True(fromZero.Validate(0));
+            Assert.True(fromZero.Validate(1));
+            Assert.True(fromZero.Validate(2));
+            Assert.False(fromZero.Validate(3));
+        }
+
+        [Fact]
+        public void BetweenToStringMatchesExistingFormatting()
+        {
+            Assert.Equal("Never", Times.Between(0, 0).ToString());
+            Assert.Equal("Once", Times.Between(1, 1).ToString());
+            Assert.Equal("AtMostOnce", Times.Between(0, 1).ToString());
+            Assert.Equal("AtLeastOnce", Times.Between(1, int.MaxValue).ToString());
+            Assert.Equal("AtMost(3)", Times.Between(0, 3).ToString());
+            Assert.Equal("AtLeast(2)", Times.Between(2, int.MaxValue).ToString());
+            Assert.Equal("2..4", Times.Between(2, 4).ToString());
+            Assert.Equal("3..3", Times.Between(3, 3).ToString());
+        }
+
         public class Deconstruction
         {
             [Fact]
@@ -181,6 +242,14 @@ namespace Moq.Sdk.Tests
                 Assert.Equal(0, from);
                 Assert.Equal(0, to);
             }
+
+            [Fact]
+            public void Between_min_max_deconstructs_to_min_max()
+            {
+                var (from, to) = Times.Between(2, 5);
+                Assert.Equal(2, from);
+                Assert.Equal(5, to);
+            }
         }
 
         public class Equality
@@ -209,6 +278,20 @@ namespace Moq.Sdk.Tests
             public void Once_equals_Exactly_1()
             {
                 Assert.Equal(Times.Once, Times.Exactly(1));
+            }
+
+            [Fact]
+            public void Between_equality_matches_equivalent_ranges()
+            {
+                Assert.Equal(Times.Between(0, 0), Times.Never);
+                Assert.Equal(Times.Between(1, 1), Times.Once);
+                Assert.Equal(Times.Between(0, 1), Times.AtMostOnce);
+                Assert.Equal(Times.Between(1, int.MaxValue), Times.AtLeastOnce);
+                Assert.Equal(Times.Between(0, 3), Times.AtMost(3));
+                Assert.Equal(Times.Between(2, int.MaxValue), Times.AtLeast(2));
+                Assert.Equal(Times.Between(2, 4), Times.Between(2, 4));
+                Assert.Equal(Times.Between(2, 4).GetHashCode(), Times.Between(2, 4).GetHashCode());
+                Assert.NotEqual(Times.Between(2, 4), Times.Between(2, 5));
             }
         }
     }
