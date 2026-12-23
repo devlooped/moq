@@ -16,11 +16,13 @@ namespace Moq
     class ReturnsBehavior : IMockBehavior
     {
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-        Func<IArgumentCollection, object?> getter;
+        Func<IArgumentCollection, object?>? getter;
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         object? value;
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         Exception? exception;
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        bool isNoOp;
 
         internal bool IsChild { get; set; }
 
@@ -29,6 +31,8 @@ namespace Moq
             if (IsChild)
                 throw new InvalidOperationException("Cannot replace a recursive mock after navigating its setup.");
         }
+
+        public ReturnsBehavior() => isNoOp = true;
 
         public ReturnsBehavior(Func<IArgumentCollection, object?> valueGetter) => getter = valueGetter;
 
@@ -40,7 +44,6 @@ namespace Moq
 
         public ReturnsBehavior(Exception exception)
         {
-            getter = _ => null;
             Exception = exception;
         }
 
@@ -53,6 +56,7 @@ namespace Moq
                 EnsureReplaceable();
                 this.value = value;
                 exception = null;
+                isNoOp = false;
                 getter = _ => this.value;
             }
         }
@@ -60,13 +64,14 @@ namespace Moq
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         public Func<IArgumentCollection, object?> ValueGetter
         {
-            get => getter;
+            get => getter!;
             set
             {
                 // Clear previous constant value or exception, if any.
                 EnsureReplaceable();
                 this.value = null;
                 exception = null;
+                isNoOp = false;
                 getter = value;
             }
         }
@@ -79,16 +84,33 @@ namespace Moq
             {
                 EnsureReplaceable();
                 this.value = null;
+                getter = null;
+                isNoOp = false;
                 exception = value;
             }
         }
 
+        public void SetNoOp()
+        {
+            EnsureReplaceable();
+            value = null;
+            getter = null;
+            exception = null;
+            isNoOp = true;
+        }
+
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-        object DebuggerValue => (object?)exception ?? value ?? "<function>";
+        object DebuggerValue => (object?)exception ?? value ?? (isNoOp ? "<void>" : "<function>");
 
         public IMethodReturn Execute(IMockRuntime mock, IMethodInvocation invocation, GetNextMockBehavior next)
-            => exception != null ?
-                invocation.CreateExceptionReturn(exception) :
-                invocation.CreateValueReturn(getter(invocation.Arguments), invocation.Arguments);
+        {
+            if (exception != null)
+                return invocation.CreateExceptionReturn(exception);
+
+            if (isNoOp)
+                return invocation.CreateValueReturn(null, invocation.Arguments);
+
+            return invocation.CreateValueReturn(getter!(invocation.Arguments), invocation.Arguments);
+        }
     }
 }
