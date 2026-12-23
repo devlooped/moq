@@ -108,6 +108,40 @@ public class Tests
         Assert.Equal(0, wrapped.Object.Add(3, 4));
     }
 
+    [Fact]
+    public void VerifyAllNoOtherCallsAndInOrder()
+    {
+        var first = new Mock<ICalculator>();
+        var second = new Mock<ICalculator>();
+
+        Setup(() => first.Object.Add(2, 3)).Returns(5);
+        Setup(() => second.Object.Add(1, 1)).Returns(2);
+
+        Assert.Equal(5, first.Object.Add(2, 3));
+        Assert.Throws<VerifyException>(() => Mock.VerifyAll(second));
+
+        Assert.Equal(2, second.Object.Add(1, 1));
+        Mock.VerifyAll(first);
+        Mock.VerifyAll(second);
+
+        Assert.Throws<VerifyException>(() => Mock.VerifyNoOtherCalls(first));
+
+        Mock.VerifyInOrder(() =>
+        {
+            Verify.Called(() => first.Object.Add(2, 3), 1);
+            Verify.Called(() => second.Object.Add(1, 1), 1);
+        });
+
+        Mock.VerifyNoOtherCalls(first);
+        Mock.VerifyNoOtherCalls(second);
+
+        Assert.Throws<VerifyException>(() => Mock.VerifyInOrder(() =>
+        {
+            Verify.Called(() => second.Object.Add(1, 1), 1);
+            Verify.Called(() => first.Object.Add(2, 3), 1);
+        }));
+    }
+
     delegate bool TryParse(string input, out DateTimeOffset date);
 }
 

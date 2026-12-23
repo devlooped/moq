@@ -57,6 +57,22 @@ namespace Moq
             => MockTargetExtensions.GetTarget(mock);
 
         /// <summary>
+        /// Verifies that the calls asserted inside <paramref name="assertions"/> occurred in chronological order across all mocks.
+        /// </summary>
+        public static void VerifyInOrder(Action assertions) => Verify.InOrder(assertions);
+
+        /// <summary>
+        /// Verifies that every setup registered on <paramref name="mock"/> was invoked at least once
+        /// (and satisfies any explicit occurrence constraint).
+        /// </summary>
+        public static void VerifyAll(IMock mock) => Verify.All(mock);
+
+        /// <summary>
+        /// Fails if any recorded invocation on <paramref name="mock"/> was not matched by a prior verification.
+        /// </summary>
+        public static void VerifyNoOtherCalls(IMock mock) => Verify.NoOtherCalls(mock);
+
+        /// <summary>
         /// Creates the mock instance by using the specified types to 
         /// lookup the mock type in the assembly defining this class.
         /// </summary>

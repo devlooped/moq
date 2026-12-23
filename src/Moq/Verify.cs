@@ -11,6 +11,8 @@ namespace Moq
     /// </summary>
     public static class Verify
     {
+        static readonly object originalRuntimeKey = new();
+
         internal enum VerifyMode : byte
         {
             None = 0,
@@ -26,12 +28,34 @@ namespace Moq
             => mock.State.TryGetValue<VerifyMode>(typeof(Verify), out var mode) && mode != VerifyMode.None;
 
         /// <summary>
+        /// Resolves the original runtime behind a verifier clone, or returns <paramref name="mock"/> itself.
+        /// </summary>
+        internal static IMockRuntime GetOriginalRuntime(IMockRuntime mock)
+            => mock.State.TryGetValue<IMockRuntime>(originalRuntimeKey, out var original) && original != null
+                ? original
+                : mock;
+
+        /// <summary>
         /// Verifies that at least one recorded invocation on <paramref name="mock"/> matches <paramref name="setup"/>.
         /// </summary>
         internal static void VerifyCalled(IMockRuntime mock, IMockSetup setup)
         {
-            if (!mock.Invocations.Any(setup.AppliesTo))
+            var target = GetOriginalRuntime(mock);
+            var calls = target.Invocations.Where(setup.AppliesTo).ToArray();
+            if (OrderedVerification.IsCollecting)
+            {
+                var matches = new List<OrderedVerification.Match>(calls.Length);
+                for (var i = 0; i < calls.Length; i++)
+                    matches.Add(new OrderedVerification.Match(target, calls[i], MockRecordingBehavior.GetSequenceNumber(target, calls[i])));
+                OrderedVerification.Record(target, setup.Invocation.MethodBase.Name, Times.AtLeastOnce, null, matches);
+                return;
+            }
+
+            if (calls.Length == 0)
                 throw new VerifyException(mock, setup);
+
+            for (var i = 0; i < calls.Length; i++)
+                MockRecordingBehavior.MarkVerified(target, calls[i]);
         }
 
         /// <summary>
@@ -39,7 +63,18 @@ namespace Moq
         /// </summary>
         internal static void VerifyNotCalled(IMockRuntime mock, IMockSetup setup)
         {
-            if (mock.Invocations.Any(setup.AppliesTo))
+            var target = GetOriginalRuntime(mock);
+            var calls = target.Invocations.Where(setup.AppliesTo).ToArray();
+            if (OrderedVerification.IsCollecting)
+            {
+                var matches = new List<OrderedVerification.Match>(calls.Length);
+                for (var i = 0; i < calls.Length; i++)
+                    matches.Add(new OrderedVerification.Match(target, calls[i], MockRecordingBehavior.GetSequenceNumber(target, calls[i])));
+                OrderedVerification.Record(target, setup.Invocation.MethodBase.Name, Times.Never, null, matches);
+                return;
+            }
+
+            if (calls.Length > 0)
                 throw new VerifyException(mock, setup);
         }
 
@@ -111,9 +146,22 @@ namespace Moq
                 function();
                 var setup = SetupFactory.Current();
                 var mock = MockRuntime.Get((MockContext.CurrentInvocation ?? CallContext.ThrowUnexpectedNull<IMethodInvocation>()).Target);
-                var calls = mock.Invocations.Where(x => setup.AppliesTo(x));
-                if (!times.Validate(calls.Count()))
+                var calls = mock.Invocations.Where(x => setup.AppliesTo(x)).ToArray();
+
+                if (OrderedVerification.IsCollecting)
+                {
+                    var matches = new List<OrderedVerification.Match>(calls.Length);
+                    for (var i = 0; i < calls.Length; i++)
+                        matches.Add(new OrderedVerification.Match(mock, calls[i], MockRecordingBehavior.GetSequenceNumber(mock, calls[i])));
+                    OrderedVerification.Record(mock, setup.Invocation.MethodBase.Name, times, message, matches);
+                    return;
+                }
+
+                if (!times.Validate(calls.Length))
                     throw new VerifyException(mock, setup, message);
+
+                for (var i = 0; i < calls.Length; i++)
+                    MockRecordingBehavior.MarkVerified(mock, calls[i]);
             }
         }
 
@@ -158,9 +206,22 @@ namespace Moq
                 action();
                 var setup = SetupFactory.Current();
                 var mock = MockRuntime.Get((MockContext.CurrentInvocation ?? CallContext.ThrowUnexpectedNull<IMethodInvocation>()).Target);
-                var calls = mock.Invocations.Where(x => setup.AppliesTo(x));
-                if (!times.Validate(calls.Count()))
+                var calls = mock.Invocations.Where(x => setup.AppliesTo(x)).ToArray();
+
+                if (OrderedVerification.IsCollecting)
+                {
+                    var matches = new List<OrderedVerification.Match>(calls.Length);
+                    for (var i = 0; i < calls.Length; i++)
+                        matches.Add(new OrderedVerification.Match(mock, calls[i], MockRecordingBehavior.GetSequenceNumber(mock, calls[i])));
+                    OrderedVerification.Record(mock, setup.Invocation.MethodBase.Name, times, message, matches);
+                    return;
+                }
+
+                if (!times.Validate(calls.Length))
                     throw new VerifyException(mock, setup, message);
+
+                for (var i = 0; i < calls.Length; i++)
+                    MockRecordingBehavior.MarkVerified(mock, calls[i]);
             }
         }
 
@@ -207,7 +268,10 @@ namespace Moq
                 function();
                 var setup = SetupFactory.Current();
                 var mock = MockRuntime.Get((MockContext.CurrentInvocation ?? CallContext.ThrowUnexpectedNull<IMethodInvocation>()).Target);
-                calls.Invoke(mock.Invocations.Where(x => setup.AppliesTo(x)));
+                var matching = mock.Invocations.Where(x => setup.AppliesTo(x)).ToArray();
+                calls.Invoke(matching);
+                for (var i = 0; i < matching.Length; i++)
+                    MockRecordingBehavior.MarkVerified(mock, matching[i]);
             }
         }
 
@@ -224,9 +288,29 @@ namespace Moq
                 action();
                 var setup = SetupFactory.Current();
                 var mock = MockRuntime.Get((MockContext.CurrentInvocation ?? CallContext.ThrowUnexpectedNull<IMethodInvocation>()).Target);
-                calls.Invoke(mock.Invocations.Where(x => setup.AppliesTo(x)));
+                var matching = mock.Invocations.Where(x => setup.AppliesTo(x)).ToArray();
+                calls.Invoke(matching);
+                for (var i = 0; i < matching.Length; i++)
+                    MockRecordingBehavior.MarkVerified(mock, matching[i]);
             }
         }
+
+        /// <summary>
+        /// Verifies that the verification assertions inside <paramref name="assertions"/>
+        /// occurred in chronological order across one or more mocks.
+        /// </summary>
+        public static void InOrder(Action assertions) => OrderedVerification.Verify(assertions);
+
+        /// <summary>
+        /// Verifies that every setup registered on <paramref name="mock"/> was invoked at least once
+        /// (and satisfies any explicit occurrence constraint).
+        /// </summary>
+        public static void All(IMock mock) => MockVerificationExtensions.VerifyAll(mock);
+
+        /// <summary>
+        /// Fails if any recorded invocation on <paramref name="mock"/> was not matched by a prior verification.
+        /// </summary>
+        public static void NoOtherCalls(IMock mock) => MockVerificationExtensions.VerifyNoOtherCalls(mock);
 
         /// <summary>
         /// Gets the mock runtime after verifying that all setups that specified occurrence 
@@ -282,6 +366,7 @@ namespace Moq
             clone.Behavior = MockBehavior.Loose;
 
             clone.State.Set(typeof(Verify), mode);
+            clone.State.Set(originalRuntimeKey, runtime);
 
             // Delegate mocks are delegates bound to the mocked instance.
             var instance = typeof(Delegate).IsAssignableFrom(typeof(T)) ?

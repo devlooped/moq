@@ -62,6 +62,28 @@ Namespace Global.Moq
             Return MockTargetExtensions.GetTarget(mock)
         End Function
 
+        ''' <summary>
+        ''' Verifies that the calls asserted inside <paramref name="assertions"/> occurred in chronological order across all mocks.
+        ''' </summary>
+        Public Shared Sub VerifyInOrder(assertions As Action)
+            Verify.InOrder(assertions)
+        End Sub
+
+        ''' <summary>
+        ''' Verifies that every setup registered on <paramref name="mock"/> was invoked at least once
+        ''' (and satisfies any explicit occurrence constraint).
+        ''' </summary>
+        Public Shared Sub VerifyAll(mock As IMock)
+            Verify.All(mock)
+        End Sub
+
+        ''' <summary>
+        ''' Fails if any recorded invocation on <paramref name="mock"/> was not matched by a prior verification.
+        ''' </summary>
+        Public Shared Sub VerifyNoOtherCalls(mock As IMock)
+            Verify.NoOtherCalls(mock)
+        End Sub
+
         Friend Shared Function Create(Of T As Class)(ByVal behavior As MockBehavior, ByVal constructorArgs As Object(), ParamArray interfaces As Type()) As T
             Return DirectCast(MockInitializer.Create(Function() MockFactory.[Default].CreateMock(GetType(Mock).Assembly, GetType(T), interfaces, constructorArgs), behavior), T)
         End Function

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Moq.Sdk;
+using Stunts;
 
 namespace Moq
 {
@@ -35,7 +36,7 @@ namespace Moq
 
         internal virtual MockSetup Identify(IMockRuntime runtime, object target) => identify!(runtime, target);
 
-        internal virtual bool TryCount(out int actual)
+        internal virtual bool TryCount(Times times, out int actual)
         {
             actual = 0;
             return false;
@@ -95,15 +96,28 @@ namespace Moq
             if (parent == null)
                 throw new InvalidOperationException("Select a member to verify.");
 
-            if (parent.parent != null || !TryCount(out var actual))
-                actual = CountHistory();
+            if (OrderedVerification.IsCollecting)
+            {
+                var matches = CollectHistory();
+                OrderedVerification.Record(MockRuntime.Get(Target), BuildPath(), times, message, matches);
+                return;
+            }
+
+            int actual;
+            List<OrderedVerification.Match>? collected = null;
+            if (parent.parent == null && TryCount(times, out actual))
+            {
+                // Fast path for unmaterialized slim mocks (marks verified in MockSlim.TryCount only when times.Validate succeeds).
+            }
+            else
+            {
+                collected = CollectHistory();
+                actual = collected.Count;
+            }
 
             if (!times.Validate(actual))
             {
-                var path = name;
-                for (var step = parent; step.parent != null; step = step.parent)
-                    path = step.name + "." + path;
-
+                var path = BuildPath();
                 var (from, to) = times;
                 var expected = from == to
                     ? $"{from}"
@@ -118,22 +132,40 @@ namespace Moq
                     Array.Empty<IMockSetup>(),
                     message ?? $"Expected {expected} calls to {path}, found {actual}.");
             }
+
+            if (collected != null)
+            {
+                for (var i = 0; i < collected.Count; i++)
+                    collected[i].MarkVerified();
+            }
         }
 
-        int CountHistory()
+        string BuildPath()
+        {
+            var path = name;
+            for (var step = parent!; step.parent != null; step = step.parent)
+                path = step.name + "." + path;
+            return path;
+        }
+
+        List<OrderedVerification.Match> CollectHistory()
         {
             var steps = new Stack<Verification>();
             for (var step = this; step.parent != null; step = step.parent)
                 steps.Push(step);
 
             var rootTarget = Target;
-            var targets = new Dictionary<IMockRuntime, object>(RuntimeComparer.Instance) { [MockRuntime.Get(rootTarget)] = rootTarget };
-            var actual = 0;
+            var targets = new Dictionary<IMockRuntime, (object Target, List<(IMockRuntime Runtime, IMethodInvocation Invocation)>? Intermediates)>(RuntimeComparer.Instance)
+            {
+                [MockRuntime.Get(rootTarget)] = (rootTarget, null),
+            };
+            var matches = new List<OrderedVerification.Match>();
+
             foreach (var step in steps)
             {
                 if (targets.Count == 0)
                     break;
-                var children = new Dictionary<IMockRuntime, object>(RuntimeComparer.Instance);
+                var children = new Dictionary<IMockRuntime, (object Target, List<(IMockRuntime Runtime, IMethodInvocation Invocation)>? Intermediates)>(RuntimeComparer.Instance);
                 foreach (var target in targets)
                 {
                     var runtime = target.Key;
@@ -143,21 +175,37 @@ namespace Moq
                     if (!ReferenceEquals(step, this) && !MockRecordingBehavior.TracksReturns(runtime))
                         throw new InvalidOperationException("Return history is unavailable for " + step.name);
 
-                    var setup = step.Identify(runtime, target.Value);
+                    var setup = step.Identify(runtime, target.Value.Target);
                     foreach (var call in runtime.Invocations)
                     {
                         if (!setup.AppliesTo(call))
                             continue;
                         if (ReferenceEquals(step, this))
-                            actual++;
+                        {
+                            matches.Add(new OrderedVerification.Match(
+                                runtime,
+                                call,
+                                MockRecordingBehavior.GetSequenceNumber(runtime, call),
+                                target.Value.Intermediates));
+                        }
                         else if (MockRecordingBehavior.ReturnedMock(runtime, call) is { } child)
-                            children[MockRuntime.Get(child)] = child;
+                        {
+                            var childRuntime = MockRuntime.Get(child);
+                            if (!children.TryGetValue(childRuntime, out var entry))
+                            {
+                                entry = (child, new List<(IMockRuntime, IMethodInvocation)>());
+                                children[childRuntime] = entry;
+                            }
+                            if (target.Value.Intermediates != null)
+                                entry.Intermediates!.AddRange(target.Value.Intermediates);
+                            entry.Intermediates!.Add((runtime, call));
+                        }
                     }
                 }
                 targets = children;
             }
 
-            return actual;
+            return matches;
         }
 
         sealed class RuntimeComparer : IEqualityComparer<IMockRuntime>
