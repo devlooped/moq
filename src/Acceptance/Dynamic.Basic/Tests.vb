@@ -85,6 +85,68 @@ Public Class Tests
         Assert.Throws(Of VerifyException)(Sub() Verify.Called(Sub() calc.Object.TurnOn()))
     End Sub
 
+    <Fact>
+    Public Sub WrapAndSetTarget()
+        Dim real = New RealCalculator()
+        Dim wrapped = Mock.Wrap(Of ICalculator)(real)
+        Setup(Function() wrapped.Object.Add(2, 2)).Returns(5)
+
+        Assert.Same(real, wrapped.GetTarget())
+        Assert.Equal(5, wrapped.Object.Add(2, 2))
+        Assert.Equal(7, wrapped.Object.Add(3, 4))
+
+        Mock.SetTarget(wrapped, Nothing)
+        Assert.Null(Mock.GetTarget(wrapped))
+        Assert.Equal(0, wrapped.Object.Add(3, 4))
+    End Sub
+
     Delegate Function TryParse(input As String, <Out> ByRef result As DateTimeOffset) As Boolean
+
+    Private Class RealCalculator
+        Implements ICalculator
+
+        Public Event TurnedOn As EventHandler Implements ICalculator.TurnedOn
+        Public ReadOnly Property IsOn As Boolean Implements ICalculator.IsOn
+        Public Property Mode As CalculatorMode Implements ICalculator.Mode
+        Public Property Item(name As String) As Integer? Implements ICalculator.Item
+            Get
+                Return Nothing
+            End Get
+            Set(value As Integer?)
+            End Set
+        End Property
+        Public ReadOnly Property Memory As ICalculatorMemory Implements ICalculator.Memory
+            Get
+                Return Nothing
+            End Get
+        End Property
+
+        Public Function Add(x As Integer, y As Integer) As Integer Implements ICalculator.Add
+            Return x + y
+        End Function
+
+        Public Function Add(x As Integer, y As Integer, z As Integer) As Integer Implements ICalculator.Add
+            Return x + y + z
+        End Function
+
+        Public Function TryAdd(ByRef x As Integer, ByRef y As Integer, <Out> ByRef z As Integer) As Boolean Implements ICalculator.TryAdd
+            z = x + y
+            Return True
+        End Function
+
+        Public Sub TurnOn() Implements ICalculator.TurnOn
+            RaiseEvent TurnedOn(Me, EventArgs.Empty)
+        End Sub
+
+        Public Sub Store(name As String, value As Integer) Implements ICalculator.Store
+        End Sub
+
+        Public Function Recall(name As String) As Integer? Implements ICalculator.Recall
+            Return Nothing
+        End Function
+
+        Public Sub Clear(name As String) Implements ICalculator.Clear
+        End Sub
+    End Class
 
 End Class

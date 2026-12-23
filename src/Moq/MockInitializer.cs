@@ -64,6 +64,89 @@ namespace Moq
             => (T)Create(() => MockFactory.Default.CreateMock(assembly, typeof(T), interfaces, arguments), behavior);
 
         /// <summary>
+        /// Creates a wrap mock forwarding unconfigured loose-mode calls to <paramref name="target"/>.
+        /// </summary>
+        public static T Wrap<T>(Assembly assembly, MockBehavior behavior, T target, object[] arguments) where T : class
+        {
+            if (target == null)
+                throw new ArgumentNullException(nameof(target));
+
+            var proxy = CreateWithPipeline<T>(assembly, behavior, Array.Empty<Type>(), arguments);
+            SetTarget(MockRuntime.Get(proxy), target);
+            return proxy;
+        }
+
+        internal static void SetTarget(IMockRuntime runtime, object? target)
+        {
+            if (runtime == null)
+                throw new ArgumentNullException(nameof(runtime));
+
+            if (runtime.Behaviors.OfType<WrapTargetBehavior>().FirstOrDefault() is { } existing)
+            {
+                existing.SetTarget(target);
+                return;
+            }
+
+            if (target == null)
+                return;
+
+            // Insert right after EventBehavior (and before PropertyBehavior/DefaultEqualityBehavior/
+            // RecursiveMockBehavior/CallBaseBehavior/StrictMockBehavior/DefaultValueBehavior)
+            // so explicit setups override the target, calls are recorded, and unmatched loose calls forward to target.
+            var insertIndex = runtime.Behaviors.OfType<EventBehavior>().FirstOrDefault() is { } ev
+                ? runtime.Behaviors.IndexOf(ev) + 1
+                : runtime.Behaviors.Count;
+            runtime.Behaviors.Insert(insertIndex, new WrapTargetBehavior(target));
+        }
+
+        internal static object? GetTarget(IMockRuntime runtime)
+        {
+            if (runtime == null)
+                throw new ArgumentNullException(nameof(runtime));
+
+            return runtime.Behaviors.OfType<WrapTargetBehavior>().FirstOrDefault()?.Target;
+        }
+
+        sealed class WrapTargetBehavior : IStuntBehavior
+        {
+            volatile object? target;
+            volatile TargetBehavior? inner;
+
+            public WrapTargetBehavior(object target) => SetTarget(target);
+
+            public object? Target => target;
+
+            public void SetTarget(object? target)
+            {
+                if (target == null)
+                {
+                    inner = null;
+                    this.target = null;
+                }
+                else
+                {
+                    this.target = target;
+                    inner = new TargetBehavior(target);
+                }
+            }
+
+            public bool AppliesTo(IMethodInvocation invocation)
+                => !SetupScope.IsActive && inner is { } current && current.AppliesTo(invocation);
+
+            public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
+            {
+                var runtime = MockRuntime.Get(invocation.Target);
+                if (runtime.Behavior == MockBehavior.Strict)
+                    return next(invocation);
+
+                if (inner is not { } current)
+                    return next(invocation);
+
+                return current.Execute(invocation, next);
+            }
+        }
+
+        /// <summary>
         /// Clears any existing behavior (including any setups) and 
         /// adds the necessary behaviors to the <paramref name="mocked"/> so 
         /// that it behaves as specified by the <paramref name="behavior"/> 
