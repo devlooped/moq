@@ -582,5 +582,58 @@ namespace Moq.CompiledProxy.UnitTests
                     Directory.Delete(cacheDir, recursive: true);
             }
         }
+
+        [Fact]
+        public void DiscoversMockRepositoryOfWrapMultiInterfaceAndRecursiveChains()
+        {
+            var compilation = CompiledProxyTester.CreateCompilation(
+                """
+                using System;
+                using Moq;
+
+                namespace RepoDomain
+                {
+                    public interface IRepoOnlyService { int Compute(int value); }
+                    public interface IRepoWrapService { int Run(); }
+                    public interface IRepoInferredWrapService { int Run(); }
+                    public interface IRepoParent { IRepoChild Child { get; } }
+                    public interface IRepoChild { int Value { get; } int Ping(); }
+                    public sealed class RealWrap : IRepoWrapService { public int Run() => 1; }
+                    public sealed class RealInferredWrap : IRepoInferredWrapService { public int Run() => 2; }
+                }
+
+                class Usage
+                {
+                    readonly MockRepository fieldRepo = new();
+
+                    void Run()
+                    {
+                        var repo = new MockRepository();
+                        var service = repo.Of<RepoDomain.IRepoOnlyService>();
+                        var combo = repo.Of<RepoDomain.IRepoOnlyService, IDisposable>();
+                        var wrapped = repo.Wrap<RepoDomain.IRepoWrapService>(new RepoDomain.RealWrap());
+                        RepoDomain.IRepoInferredWrapService inferredTarget = new RepoDomain.RealInferredWrap();
+                        var inferredWrapped = fieldRepo.Wrap(inferredTarget);
+                        repo.Of<RepoDomain.IRepoParent>().Child.Value.Get().Returns(42);
+                        fieldRepo.Of<RepoDomain.IRepoParent>().Child.Ping().Returns(7);
+                    }
+                }
+                """);
+
+            var result = CompiledProxyTester.CreateDriver().RunGenerators(compilation).GetRunResult();
+
+            Assert.Empty(result.Diagnostics);
+            Assert.Equal(
+                new[]
+                {
+                    "global::RepoDomain.IRepoChild",
+                    "global::RepoDomain.IRepoInferredWrapService",
+                    "global::RepoDomain.IRepoOnlyService",
+                    "global::RepoDomain.IRepoParent",
+                    "global::RepoDomain.IRepoWrapService",
+                    "global::System.IDisposable",
+                },
+                CompiledProxyTester.GetRegisteredProxyTypes(result));
+        }
     }
 }

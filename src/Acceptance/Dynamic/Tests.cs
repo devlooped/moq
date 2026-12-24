@@ -197,6 +197,44 @@ public class Tests
         Assert.Equal(2, raised);
     }
 
+    [Fact]
+    public void RepositoryBatchOperations()
+    {
+        var repo = new MockRepository();
+        var calc = repo.Of<ICalculator>();
+        var wrapped = repo.Wrap<ICalculator>(new Calculator());
+        var external = new Mock<ICalculator>();
+        repo.Track(external);
+
+        Setup(() => calc.Object.Add(1, 2)).Returns(3);
+        Setup(() => wrapped.Object.Add(2, 2)).Returns(5);
+        Setup(() => external.Object.Add(3, 4)).Returns(7);
+
+        Assert.Equal(3, repo.Mocks.Count);
+        Assert.Throws<AggregateException>(() => repo.VerifyAll());
+
+        Assert.Equal(3, calc.Object.Add(1, 2));
+        Assert.Equal(5, wrapped.Object.Add(2, 2));
+        Assert.Equal(9, wrapped.Object.Add(4, 5));
+        Assert.Equal(7, external.Object.Add(3, 4));
+        repo.VerifyAll();
+
+        Assert.Throws<AggregateException>(() => repo.VerifyNoOtherCalls());
+
+        Verify.Called(() => calc.Object.Add(1, 2), 1);
+        Verify.Called(() => wrapped.Object.Add(2, 2), 1);
+        Verify.Called(() => wrapped.Object.Add(4, 5), 1);
+        Verify.Called(() => external.Object.Add(3, 4), 1);
+        repo.VerifyNoOtherCalls();
+
+        repo.Reset();
+        Verify.NotCalled(() => calc.Object.Add(1, 2));
+        Assert.Equal(3, calc.Object.Add(1, 2));
+
+        repo.Reset(Reset.All);
+        Assert.Equal(0, calc.Object.Add(1, 2));
+    }
+
     delegate bool TryParse(string input, out DateTimeOffset date);
 }
 

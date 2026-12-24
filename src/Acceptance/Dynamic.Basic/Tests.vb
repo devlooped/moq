@@ -183,6 +183,43 @@ Public Class Tests
         Assert.Equal(2, raised)
     End Sub
 
+    <Fact>
+    Public Sub RepositoryBatchOperations()
+        Dim repo = New MockRepository()
+        Dim calc = repo.[Of](Of ICalculator)()
+        Dim wrapped = repo.Wrap(Of ICalculator)(New RealCalculator())
+        Dim external = New Mock(Of ICalculator)()
+        repo.Track(external)
+
+        Setup(Function() calc.Object.Add(1, 2)).Returns(3)
+        Setup(Function() wrapped.Object.Add(2, 2)).Returns(5)
+        Setup(Function() external.Object.Add(3, 4)).Returns(7)
+
+        Assert.Equal(3, repo.Mocks.Count)
+        Assert.Throws(Of AggregateException)(Sub() repo.VerifyAll())
+
+        Assert.Equal(3, calc.Object.Add(1, 2))
+        Assert.Equal(5, wrapped.Object.Add(2, 2))
+        Assert.Equal(9, wrapped.Object.Add(4, 5))
+        Assert.Equal(7, external.Object.Add(3, 4))
+        repo.VerifyAll()
+
+        Assert.Throws(Of AggregateException)(Sub() repo.VerifyNoOtherCalls())
+
+        Verify.Called(Function() calc.Object.Add(1, 2), 1)
+        Verify.Called(Function() wrapped.Object.Add(2, 2), 1)
+        Verify.Called(Function() wrapped.Object.Add(4, 5), 1)
+        Verify.Called(Function() external.Object.Add(3, 4), 1)
+        repo.VerifyNoOtherCalls()
+
+        repo.Reset()
+        Verify.NotCalled(Function() calc.Object.Add(1, 2))
+        Assert.Equal(3, calc.Object.Add(1, 2))
+
+        repo.Reset(Reset.All)
+        Assert.Equal(0, calc.Object.Add(1, 2))
+    End Sub
+
     Delegate Function TryParse(input As String, <Out> ByRef result As DateTimeOffset) As Boolean
 
     Private Class RealCalculator
