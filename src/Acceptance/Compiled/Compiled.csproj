@@ -10,6 +10,7 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Moq" />
+    <PackageReference Include="Moq.Extensions" />
     <ProjectReference Include="..\Compiled.Fixture\Compiled.Fixture.csproj" />
   </ItemGroup>
 

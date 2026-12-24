@@ -47,10 +47,25 @@ namespace Moq.Sdk
         }
 
         /// <summary>
-        /// Delegates to the <see cref="IMockSetup.AppliesTo(IMethodInvocation)"/> to determine 
-        /// if the current behavior applies to the given invocation.
+        /// Delegates to any attached <see cref="ISetupCondition"/> and <see cref="IMockSetup.AppliesTo(IMethodInvocation)"/>
+        /// to determine if the current behavior applies to the given invocation.
         /// </summary>
-        public bool AppliesTo(IMethodInvocation invocation) => Setup.AppliesTo(invocation);
+        public bool AppliesTo(IMethodInvocation invocation)
+        {
+            if (invocation == null)
+                throw new ArgumentNullException(nameof(invocation));
+
+            if (Setup.State.TryGetValue<ISetupCondition>(out var condition) && condition != null)
+            {
+                if ((invocation.Target as IMocked)?.Runtime is not { } runtime ||
+                    !condition.AppliesTo(runtime, invocation))
+                {
+                    return false;
+                }
+            }
+
+            return Setup.AppliesTo(invocation);
+        }
 
         /// <summary>
         /// Executes the effective sub-pipeline that a <see cref="IMockBehavior"/> provides, 

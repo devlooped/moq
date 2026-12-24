@@ -134,8 +134,22 @@ namespace Moq.Sdk
 
         /// <inheritdoc />
         public bool Equals(IMockSetup? other)
-            => other != null && ReferenceEquals(Invocation.Target, other.Invocation.Target) &&
-                Invocation.MethodBase == other.Invocation.MethodBase && Matchers.SequenceEqual(other.Matchers);
+        {
+            if (other == null ||
+                !ReferenceEquals(Invocation.Target, other.Invocation.Target) ||
+                Invocation.MethodBase != other.Invocation.MethodBase ||
+                !Matchers.SequenceEqual(other.Matchers))
+            {
+                return false;
+            }
+
+            State.TryGetValue<ISetupCondition>(out var condition);
+            other.State.TryGetValue<ISetupCondition>(out var otherCondition);
+            if (condition == null)
+                return otherCondition == null;
+
+            return otherCondition != null && condition.Equals(otherCondition);
+        }
 
         /// <inheritdoc />
         public bool Equals(MockSetup other)
@@ -155,6 +169,12 @@ namespace Moq.Sdk
             {
                 hash.Add(matcher);
             }
+
+            if (State.TryGetValue<ISetupCondition>(out var condition) && condition != null)
+            {
+                hash.Add(condition);
+            }
+
             return hash.ToHashCode();
         }
 

@@ -68,6 +68,7 @@ namespace Moq.CodeAnalysis
         static readonly HashSet<string> fluentNames = new(StringComparer.Ordinal)
         {
             "Get", "Set", "Returns", "ReturnsMany", "Then", "Callback", "Throws", "Raises",
+            "TransitionsTo", "WhenState",
             "Once", "Never", "AtLeastOnce", "AtMostOnce", "Exactly", "AtLeast", "AtMost", "Between", "Occurs", "Verifiable",
         };
 

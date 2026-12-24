@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>Moq.Extensions</PackageId>
+    <Title>Moq.Extensions</Title>
+    <PackageTags>moq mocking mock extensions state-machine</PackageTags>
+    <Description>
+      Optional extensions and advanced mocking patterns for Moq, including state-machine mocking
+      (SetState, GetState, InState, WhenState, and TransitionsTo).
+    </Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Moq\Moq.csproj" Pack="false" />
+    <ProjectReference Include="..\Moq.Sdk\Moq.Sdk.csproj" Pack="false" />
+    <ProjectReference Include="..\Moq.Package\Moq.Package.msbuildproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NuGetizer" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeStyle" Pack="false" />
+  </ItemGroup>
+
+</Project>

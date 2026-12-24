@@ -42,8 +42,14 @@ namespace Moq
             // We need this to skip the StrictBehavior in the CallBaseBehavior
             if (SetupScope.IsActive)
             {
-                MockRuntime.Get(invocation.Target)
-                    .GetPipeline(MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>());
+                var setup = MockContext.CurrentSetup ?? CallContext.ThrowUnexpectedNull<IMockSetup>();
+                if (SetupFactory.GetActiveCondition(moq) is { } condition &&
+                    !setup.State.Contains<ISetupCondition>())
+                {
+                    setup.State.Set(condition);
+                }
+
+                moq.GetPipeline(setup);
             }
 
             return next(invocation);
