@@ -1605,5 +1605,62 @@ namespace Moq.CodeAnalysis.UnitTests
         static Diagnostic[] GeneratedDiagnostics(Compilation output) => output.GetDiagnostics()
             .Where(diagnostic => diagnostic.Location.SourceTree?.FilePath.EndsWith(".g.cs") == true)
             .ToArray();
+
+        [Fact]
+        public void DiscoversMockRepositoryOfWrapMultiInterfaceAndRecursiveChains()
+        {
+            var compilation = GeneratorTester.CreateCompilation(
+                """
+                using System;
+                using Moq;
+
+                namespace RepoDomain
+                {
+                    public interface IRepoOnlyService { int Compute(int value); }
+                    public interface IRepoWrapService { int Run(); }
+                    public interface IRepoInferredWrapService { int Run(); }
+                    public interface IRepoParent { IRepoChild Child { get; } }
+                    public interface IRepoChild { int Value { get; } int Ping(); }
+                    public sealed class RealWrap : IRepoWrapService { public int Run() => 1; }
+                    public sealed class RealInferredWrap : IRepoInferredWrapService { public int Run() => 2; }
+                }
+
+                class Usage
+                {
+                    readonly MockRepository fieldRepo = new();
+
+                    void Run()
+                    {
+                        var repo = new MockRepository();
+                        var service = repo.Of<RepoDomain.IRepoOnlyService>();
+                        service.Compute(1).Returns(2);
+
+                        var combo = repo.Of<RepoDomain.IRepoOnlyService, IDisposable>();
+                        combo.As<IDisposable>().Dispose();
+
+                        var wrapped = repo.Wrap<RepoDomain.IRepoWrapService>(new RepoDomain.RealWrap());
+                        wrapped.Run().Returns(3);
+
+                        RepoDomain.IRepoInferredWrapService inferredTarget = new RepoDomain.RealInferredWrap();
+                        var inferredWrapped = fieldRepo.Wrap(inferredTarget);
+                        inferredWrapped.Run().Returns(4);
+
+                        repo.Of<RepoDomain.IRepoParent>().Child.Value.Get().Returns(42);
+                        fieldRepo.Of<RepoDomain.IRepoParent>().Child.Ping().Returns(7);
+                    }
+                }
+                """);
+
+            var result = new MockSetupGenerator().Run(compilation, out var output);
+
+            Assert.Empty(GeneratedDiagnostics(output));
+            Assert.NotEmpty(GeneratedMembers(output, "RepoDomain.IRepoOnlyService", "Compute"));
+            Assert.NotEmpty(GeneratedMembers(output, "System.IDisposable", "Dispose"));
+            Assert.NotEmpty(GeneratedMembers(output, "RepoDomain.IRepoWrapService", "Run"));
+            Assert.NotEmpty(GeneratedMembers(output, "RepoDomain.IRepoInferredWrapService", "Run"));
+            Assert.NotEmpty(GeneratedMembers(output, "RepoDomain.IRepoParent", "Child"));
+            Assert.NotEmpty(GeneratedMembers(output, "RepoDomain.IRepoChild", "Value"));
+            Assert.NotEmpty(GeneratedMembers(output, "RepoDomain.IRepoChild", "Ping"));
+        }
     }
 }

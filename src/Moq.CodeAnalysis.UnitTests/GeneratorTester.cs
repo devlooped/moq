@@ -26,6 +26,7 @@ namespace Moq.CodeAnalysis.UnitTests
             File.ReadAllText(Path.Combine("Moq", "Mock.Overloads.cs")),
             File.ReadAllText(Path.Combine("Moq", "Mock`1.cs")),
             File.ReadAllText(Path.Combine("Moq", "Mock`1.Overloads.cs")),
+            File.ReadAllText(Path.Combine("Moq", "MockRepository.cs")),
         ];
 
         public static ISymbol[] MembersOf(Compilation output, string receiver, string? name = null)
