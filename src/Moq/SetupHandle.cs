@@ -13,6 +13,14 @@ namespace Moq
     }
 
     [DebuggerDisplay("{Sdk}")]
+    class UntypedSetupHandle(IMockSetup setup, bool IsTyped = true) : ISetup, ITypedSetup
+    {
+        public IMockSetup Sdk => setup;
+
+        public bool IsTyped { get; } = IsTyped;
+    }
+
+    [DebuggerDisplay("{Sdk}")]
     class SetupHandle<TDelegate>(IMockSetup setup, bool IsTyped = true) : ISetupRef<TDelegate>, ITypedSetup
     {
         public IMockSetup Sdk => setup;

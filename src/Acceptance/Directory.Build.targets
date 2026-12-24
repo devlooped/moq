@@ -6,5 +6,6 @@
     <!-- The packages just packed from this repository, restored from ../../bin. -->
     <PackageVersion Include="Moq" Version="$(Version)" />
     <PackageVersion Include="Moq.DynamicProxy" Version="$(Version)" />
+    <PackageVersion Include="Moq.Extensions" Version="$(Version)" />
   </ItemGroup>
 </Project>

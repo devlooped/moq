@@ -314,7 +314,7 @@ namespace Moq.Discovery
         {
             "Returns" or "ReturnsMany" or "Throws" or "Callback" or "Raises" => true,
             "Then" or "Get" or "Verifiable" or "CallBase" => argCount == 0,
-            "Set" => argCount == 1,
+            "Set" or "TransitionsTo" or "WhenState" => argCount == 1,
             "Once" or "Never" or "AtLeastOnce" or "AtMostOnce" => argCount is 0 or 1,
             "Exactly" or "AtLeast" or "AtMost" or "Occurs" => argCount is 1 or 2,
             "Between" => argCount is 2 or 3,

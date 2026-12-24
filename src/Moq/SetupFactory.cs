@@ -40,6 +40,9 @@ namespace Moq.Sdk
         [ThreadStatic]
         static CaptureFrame? activeCapture;
 
+        [ThreadStatic]
+        static ConditionScope? activeCondition;
+
         /// <summary>
         /// The mode of the <see cref="Begin"/> scope in the running execution context.
         /// </summary>
@@ -150,6 +153,174 @@ namespace Moq.Sdk
             => MockRuntime.Get(mock.Object).State.TryGetValue<Delegate>(name, out var handler) ? handler as TDelegate : null;
 
         /// <summary>
+        /// Begins a thread-local scope that attaches <paramref name="condition"/> to setups
+        /// registered on <paramref name="runtime"/> until the returned handle is disposed.
+        /// </summary>
+        public static IDisposable BeginCondition(IMockRuntime runtime, ISetupCondition condition)
+        {
+            if (runtime == null)
+                throw new ArgumentNullException(nameof(runtime));
+            if (condition == null)
+                throw new ArgumentNullException(nameof(condition));
+
+            return new ConditionScope(runtime, condition);
+        }
+
+        /// <summary>
+        /// Attaches a post-execution behavior to <paramref name="setup"/> so it runs after the setup
+        /// produces a result (both standalone and within <c>.Then()</c> chains).
+        /// </summary>
+        public static void AddPostBehavior(ISetup setup, IMockBehavior behavior)
+        {
+            if (setup == null)
+                throw new ArgumentNullException(nameof(setup));
+            if (behavior == null)
+                throw new ArgumentNullException(nameof(behavior));
+
+            var post = behavior is IPostExecutionBehavior postBehavior
+                ? postBehavior
+                : new PostExecutionBehaviorAdapter(behavior);
+            setup.AddPostBehavior(post);
+        }
+
+        /// <summary>
+        /// Attaches <paramref name="condition"/> to <paramref name="setup"/>, rekeying its pipeline
+        /// so multiple setups for the same member and arguments can coexist under distinct conditions.
+        /// </summary>
+        public static ISetup<TDelegate, TResult> WithCondition<TDelegate, TResult>(ISetup<TDelegate, TResult> setup, ISetupCondition condition)
+        {
+            if (setup == null)
+                throw new ArgumentNullException(nameof(setup));
+            if (condition == null)
+                throw new ArgumentNullException(nameof(condition));
+
+            var (newSetup, isTyped) = RekeyWithCondition(setup, condition);
+            var handle = new SetupHandle<TDelegate, TResult>(newSetup, isTyped);
+            if (setup is ISequencedSetup sequenced)
+                return new SequencedSetupHandle<TDelegate, TResult>(handle, sequenced.Sequence, sequenced.Step);
+
+            return handle;
+        }
+
+        /// <summary>
+        /// Attaches <paramref name="condition"/> to <paramref name="setup"/>, rekeying its pipeline
+        /// so multiple setups for the same member and arguments can coexist under distinct conditions.
+        /// </summary>
+        public static ISetup<TDelegate> WithCondition<TDelegate>(ISetup<TDelegate> setup, ISetupCondition condition)
+        {
+            if (setup == null)
+                throw new ArgumentNullException(nameof(setup));
+            if (condition == null)
+                throw new ArgumentNullException(nameof(condition));
+
+            var (newSetup, isTyped) = RekeyWithCondition(setup, condition);
+            var handle = new SetupHandle<TDelegate>(newSetup, isTyped);
+            if (setup is ISequencedSetup sequenced)
+                return new SequencedSetupHandle<TDelegate>(handle, sequenced.Sequence, sequenced.Step);
+
+            return handle;
+        }
+
+        /// <summary>
+        /// Attaches <paramref name="condition"/> to <paramref name="setup"/>, rekeying its pipeline
+        /// so multiple setups for the same member and arguments can coexist under distinct conditions.
+        /// </summary>
+        public static ISetup WithCondition(ISetup setup, ISetupCondition condition)
+        {
+            if (setup == null)
+                throw new ArgumentNullException(nameof(setup));
+            if (condition == null)
+                throw new ArgumentNullException(nameof(condition));
+
+            var (newSetup, isTyped) = RekeyWithCondition(setup, condition);
+            var handle = new UntypedSetupHandle(newSetup, isTyped);
+            if (setup is ISequencedSetup sequenced)
+                return new SequencedSetupHandle(handle, sequenced.Sequence, sequenced.Step);
+
+            return handle;
+        }
+
+        internal static ISetupCondition? GetActiveCondition(IMockRuntime runtime)
+        {
+            for (var scope = activeCondition; scope != null; scope = scope.Previous)
+            {
+                if (ReferenceEquals(scope.Runtime, runtime))
+                    return scope.Condition;
+            }
+
+            if (runtime.State.TryGetValue<ISetupCondition>(out var stateCondition))
+                return stateCondition;
+
+            return null;
+        }
+
+        static (IMockSetup Setup, bool IsTyped) RekeyWithCondition(ISetup setup, ISetupCondition condition)
+        {
+            var oldSetup = setup.Sdk;
+            var isTyped = setup is not ITypedSetup typed || typed.IsTyped;
+            var runtime = MockRuntime.Get(oldSetup.Invocation.Target);
+
+            lock (runtime)
+            {
+                if (oldSetup.State.TryGetValue<ISetupCondition>(out var existingCondition) &&
+                    existingCondition != null &&
+                    existingCondition.Equals(condition))
+                {
+                    return (oldSetup, isTyped);
+                }
+
+                IMockBehaviorPipeline? oldPipeline = null;
+                foreach (var candidate in runtime.Setups)
+                {
+                    if (candidate.Setup.Equals(oldSetup))
+                    {
+                        oldPipeline = candidate;
+                        break;
+                    }
+                }
+
+                var newSetup = new MockSetup(oldSetup.Invocation, oldSetup.Matchers)
+                {
+                    Occurrence = oldSetup.Occurrence,
+                };
+                newSetup.State.Set(condition);
+
+                var ownedOldPipeline = oldPipeline != null && ReferenceEquals(oldPipeline.Setup, oldSetup);
+
+                if (ownedOldPipeline)
+                    runtime.Behaviors.Remove(oldPipeline!);
+
+                var newPipeline = runtime.GetPipeline(newSetup);
+
+                if (ownedOldPipeline)
+                {
+                    if (oldPipeline is MockBehaviorPipeline oldMbp &&
+                        oldMbp.InvokeCount > 0 &&
+                        newPipeline is MockBehaviorPipeline newMbp)
+                    {
+                        newMbp.AddInvokeCount(oldMbp.InvokeCount);
+                    }
+
+                    foreach (var behavior in oldPipeline!.Behaviors)
+                    {
+                        if (behavior is ReturnsBehavior)
+                        {
+                            for (var i = newPipeline.Behaviors.Count - 1; i >= 0; i--)
+                            {
+                                if (newPipeline.Behaviors[i] is ReturnsBehavior)
+                                    newPipeline.Behaviors.RemoveAt(i);
+                            }
+                        }
+
+                        newPipeline.Behaviors.Add(behavior);
+                    }
+                }
+
+                return (newSetup, isTyped);
+            }
+        }
+
+        /// <summary>
         /// Whether an isolated typed setup capture on the current thread targets <paramref name="invocation"/>.
         /// </summary>
         internal static bool CanCapture(IMethodInvocation invocation)
@@ -210,10 +381,17 @@ namespace Moq.Sdk
             var runtime = mock.Sdk;
             var setup = Identify(runtime, defaultResult, invoke, matchers);
             if (Moq.Verify.IsVerifying(runtime))
+            {
                 Moq.Verify.VerifyTyped(runtime, setup);
+            }
             else
+            {
+                if (GetActiveCondition(runtime) is { } condition)
+                    setup.State.Set(condition);
+
                 lock (runtime)
                     runtime.GetPipeline(setup);
+            }
 
             return setup;
         }
@@ -361,6 +539,40 @@ namespace Moq.Sdk
                 scope.Dispose();
                 MockSetup.TakeMatchers();
             }
+        }
+
+        sealed class ConditionScope : IDisposable
+        {
+            bool disposed;
+
+            public ConditionScope(IMockRuntime runtime, ISetupCondition condition)
+            {
+                Runtime = runtime;
+                Condition = condition;
+                Previous = activeCondition;
+                activeCondition = this;
+            }
+
+            public IMockRuntime Runtime { get; }
+
+            public ISetupCondition Condition { get; }
+
+            public ConditionScope? Previous { get; }
+
+            public void Dispose()
+            {
+                if (disposed)
+                    return;
+
+                disposed = true;
+                activeCondition = Previous;
+            }
+        }
+
+        sealed class PostExecutionBehaviorAdapter(IMockBehavior inner) : IPostExecutionBehavior
+        {
+            public IMethodReturn Execute(IMockRuntime mock, IMethodInvocation invocation, GetNextMockBehavior next)
+                => inner.Execute(mock, invocation, next);
         }
     }
 }
