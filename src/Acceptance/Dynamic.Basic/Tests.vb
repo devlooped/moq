@@ -12,6 +12,14 @@ Imports Xunit
 ''' </summary>
 Public Class Tests
     <Fact>
+    Public Sub ConfiguresMockInline()
+        Dim calc = Mock.[Of](Of ICalculator)(Sub(m) Setup(Function() m.Object.Add(2, 3)).Returns(5), MockBehavior.Strict)
+
+        Assert.Equal(5, calc.Add(2, 3))
+        Assert.Throws(Of StrictMockException)(Sub() calc.Add(3, 2))
+    End Sub
+
+    <Fact>
     Public Sub StubProperties()
         Dim calc = Mock.[Of](Of ICalculator)()
         calc.Mode = CalculatorMode.Scientific

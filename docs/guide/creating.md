@@ -4,19 +4,33 @@ title: Creating mocks
 
 # Creating mocks
 
-Use `new Mock<T>()` — or the C# 14 static extension `T.Mock()` — when the test
-will configure or verify calls. Pass its `Object` property to code that expects
-`T`. If you only need an instance, use `Mock.Of<T>()`. You can recover the
-wrapper later with `Mock.Get(...)`.
+Use `new Mock<T>()` or the C# 14 static extension `T.Mock()` to keep a wrapper
+for setup and verification. Pass its `Object` property to code that expects
+`T`. To get a `T` directly, use `Mock.Of<T>()`.
+
+## Configure a mock inline
+
+Pass an action to `Mock.Of<T>` to set up the mock where you need the instance.
+The action runs once and receives an `IMock<T>` with the usual
+[typed setups](setups.md). Assigning `IsOn` configures its read-only getter.
 
 ```csharp
-var calc = ICalculator.Mock(); // equivalent to new Mock<ICalculator>()
+ICalculator calculator = Mock.Of<ICalculator>(m =>
+{
+    m.IsOn = true;
+    m.Add(2, 3).Returns(5);
+});
 
-ICalculator calculator = Mock.Of<ICalculator>();
-var wrapper = Mock.Get(calculator);
-wrapper.Add(2, 3).Returns(5);
-
+Assert.True(calculator.IsOn);
 Assert.Equal(5, calculator.Add(2, 3));
+Mock.Get(calculator).Verify.Add(2, 3).Once();
+```
+
+Use `Mock.Get(instance)` to recover the wrapper later. The factory uses
+`Mock.DefaultBehavior` unless you pass a behavior after the action.
+
+```csharp
+var strict = Mock.Of<ICalculator>(m => m.TurnOn(), MockBehavior.Strict);
 ```
 
 ## Loose and strict mocks

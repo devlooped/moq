@@ -28,6 +28,22 @@ namespace Moq
         }
 
         /// <summary>
+        /// Creates a mock, invokes <paramref name="configure"/> once, and returns the mocked object.
+        /// Uses <see cref="DefaultBehavior"/> when <paramref name="behavior"/> is omitted.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="configure"/> is null.</exception>
+        [MockGenerator]
+        public static T Of<T>(Action<IMock<T>> configure, MockBehavior? behavior = null) where T : class
+        {
+            if (configure == null)
+                throw new ArgumentNullException(nameof(configure));
+
+            var mock = new Mock<T>(behavior ?? DefaultBehavior);
+            configure(mock);
+            return mock.Object;
+        }
+
+        /// <summary>
         /// Gets the configuration and introspection for the given mocked instance.
         /// </summary>
         /// <exception cref="ArgumentException">The <paramref name="instance"/> is not a mock.</exception>
