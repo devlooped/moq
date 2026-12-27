@@ -23,6 +23,21 @@ namespace Moq.Tests
         }
 
         [Fact]
+        public void InlineSetupRequiresConfigureAction()
+        {
+            Assert.Throws<ArgumentNullException>("configure", () => Mock.Of<ICalculator>(configure: null!));
+        }
+
+        [Fact]
+        public void InlineSetupPropagatesConfigurationFailure()
+        {
+            var failure = new InvalidOperationException();
+
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() =>
+                Mock.Of<ICalculator>(_ => throw failure)));
+        }
+
+        [Fact]
         public void CreatesStrictMock()
         {
             var calculator = new Mock<ICalculator>(MockBehavior.Strict);

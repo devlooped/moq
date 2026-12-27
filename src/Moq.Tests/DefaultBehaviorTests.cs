@@ -45,6 +45,10 @@ namespace Moq.Tests
                 Assert.Equal(5, direct.Add(2, 3));
                 Assert.Throws<StrictMockException>(() => direct.TurnOn());
 
+                var configured = Mock.Of<ICalculator>(m => m.Add(2, 3).Returns(5));
+                Assert.Equal(5, configured.Add(2, 3));
+                Assert.Throws<StrictMockException>(() => configured.TurnOn());
+
                 var multiDirect = Mock.Of<ICalculator, IDisposable>();
                 Assert.Equal(MockBehavior.Strict, Mock.Get(multiDirect).Behavior);
                 Assert.IsAssignableFrom<IDisposable>(multiDirect);
@@ -95,6 +99,10 @@ namespace Moq.Tests
                 var direct = Mock.Of<ICalculator>(MockBehavior.Loose);
                 Assert.Equal(MockBehavior.Loose, Mock.Get(direct).Behavior);
                 Assert.Equal(0, direct.Add(1, 2));
+
+                var configured = Mock.Of<ICalculator>(m => m.IsOn = true, MockBehavior.Loose);
+                Assert.True(configured.IsOn);
+                Assert.Equal(0, configured.Add(1, 2));
 
                 var multiDirect = Mock.Of<ICalculator, IDisposable>(MockBehavior.Loose);
                 Assert.Equal(MockBehavior.Loose, Mock.Get(multiDirect).Behavior);

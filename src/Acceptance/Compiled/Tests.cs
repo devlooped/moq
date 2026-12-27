@@ -21,6 +21,33 @@ public class Tests
     }
 
     [Fact]
+    public void ConfiguresMockInline()
+    {
+        var calls = 0;
+        var context = Mock.Of<ICommandProviderContext>(m =>
+        {
+            calls++;
+            m.ProviderId = "test.provider";
+            m.SupportsPinning = true;
+            m.CanExecute(command => command.Length > 0).Returns(true);
+        }, MockBehavior.Strict);
+
+        Assert.Equal(1, calls);
+        Assert.Equal("test.provider", context.ProviderId);
+        Assert.True(context.SupportsPinning);
+        Assert.True(context.CanExecute("open"));
+        Assert.Throws<StrictMockException>(() => context.CanExecute(""));
+    }
+
+    [Fact]
+    public void ConfiguresRecursiveMockInArgument()
+    {
+        static string Read(ICommandProviderContext context) => context.Provider.GetName();
+
+        Assert.Equal("test", Read(Mock.Of<ICommandProviderContext>(m => m.Provider.GetName().Returns("test"))));
+    }
+
+    [Fact]
     public void OpeningExampleWithInlinePredicates()
     {
         var calc = new Mock<ICalculator>();
@@ -375,6 +402,19 @@ public class TrackingCalculator : Calculator
         BaseAddCalls++;
         return base.Add(x, y);
     }
+}
+
+public interface ICommandProviderContext
+{
+    string ProviderId { get; }
+    bool SupportsPinning { get; }
+    ICommandProvider Provider { get; }
+    bool CanExecute(string command);
+}
+
+public interface ICommandProvider
+{
+    string GetName();
 }
 
 public interface IEnvironment

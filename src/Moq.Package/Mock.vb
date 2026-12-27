@@ -29,6 +29,20 @@ Namespace Global.Moq
         End Property
 
         ''' <summary>
+        ''' Creates a mock, invokes <paramref name="configure"/> once, and returns the mocked object.
+        ''' Uses <see cref="DefaultBehavior"/> when <paramref name="behavior"/> is omitted.
+        ''' </summary>
+        ''' <exception cref="ArgumentNullException"><paramref name="configure"/> is Nothing.</exception>
+        <MockGenerator>
+        Public Shared Function [Of](Of T As Class)(configure As Action(Of IMock(Of T)), Optional behavior As MockBehavior? = Nothing) As T
+            If configure Is Nothing Then Throw New ArgumentNullException(NameOf(configure))
+
+            Dim mock = New Mock(Of T)(If(behavior, DefaultBehavior))
+            configure(mock)
+            Return mock.Object
+        End Function
+
+        ''' <summary>
         ''' Gets the configuration and introspection for the given mocked instance.
         ''' </summary>
         ''' <exception cref="ArgumentException">The <paramref name="instance"/> is not a mock.</exception>
