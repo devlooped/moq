@@ -12,6 +12,7 @@ on:
       - docs/**
       - src/Moq/**
       - src/Moq.Sdk/**
+      - src/Moq.Extensions/**
       - global.json
       - src/Directory.*
       - .github/workflows/site.yml
@@ -20,6 +21,7 @@ on:
       - docs/**
       - src/Moq/**
       - src/Moq.Sdk/**
+      - src/Moq.Extensions/**
       - global.json
       - src/Directory.*
       - .github/workflows/site.yml

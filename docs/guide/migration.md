@@ -23,28 +23,37 @@ With C# 14 the preview generates members on the setup and verification receivers
 
 ```csharp
 var calc = new Mock<ICalculator>();
-calc.Add(0, Arg<int>.Any).Returns(42);
+calc.Add(0, Arg.Any()).Returns(42);
 Assert.Equal(42, calc.Object.Add(0, 7));
 calc.Verify.Add(0, 7).Once();
 ```
 
 | Moq 4 | Moq 5 typed setup |
 | --- | --- |
-| `It.Is<int>(n => n > 0)` | `Arg<int>.Is(n => n > 0)` |
+| `It.IsAny<int>()` | `Arg.Any()` or `Arg<int>.Any` |
+| `It.Is<int>(n => n > 0)` | `n => n > 0` or `Arg<int>.Is(n => n > 0)` |
+| `It.IsInRange(1, 5, Range.Inclusive)` | `Arg.IsInRange(1, 5)` |
+| `It.IsRegex("^[a-z]+$")` | `Arg.Matches("^[a-z]+$")` |
 | `calc.SetupGet(c => c.IsOn).Returns(true)` | `calc.IsOn = true` |
 | `calc.SetupSet(c => c.Mode = mode)` | `calc.Mode.Set(mode)` |
 | `calc.Setup(c => c.Memory.Recall()).Returns(42)` | `calc.Memory.Recall().Returns(42)` |
+| `calc.SetupSequence(c => c.Add(1, 2)).Returns(3).Returns(6)` | `calc.Add(1, 2).ReturnsMany(3, 6)` or `.Returns(3).Then().Returns(6)` |
+| `calc.Raise(c => c.TurnedOn += null, EventArgs.Empty)` | `calc.TurnedOn.Raise()` |
 | `calc.Verify(c => c.TurnOn(), Times.Never())` | `calc.Verify.TurnOn().Never()` |
+| `calc.VerifyAll()` / `calc.VerifyNoOtherCalls()` | `calc.VerifyAll()` / `calc.VerifyNoOtherCalls()` |
+| `MockSequence` + `InSequence(...)` | `Verify.InOrder(() => { ... })` |
+| `calc.Reset()` | `calc.Reset(Reset.All)` *(default `Reset()` clears calls only)* |
+| `new MockRepository(MockBehavior.Strict)` | `new MockRepository(MockBehavior.Strict)` |
 
-Review tests that rely on protected members, ordered calls across mocks,
-generic type matchers or LINQ to Mocks individually. The preview has no direct
-typed replacement for these patterns. See the [migration coverage matrix](https://github.com/devlooped/moq/blob/main/docs/setup-migration.md).
+Review tests that rely on protected members, generic type matchers, or LINQ to
+Mocks individually. The preview has no direct typed replacement for these
+patterns. See the [migration coverage matrix](https://github.com/devlooped/moq/blob/main/docs/setup-migration.md).
 
 ## Lambda setups in Moq 5
 
 For older C# projects, import `using static Moq.Syntax;` and invoke a member
 on the actual object inside the setup lambda. Use `Any<T>()` with these
-lambdas. Keep `Arg<T>.Any` for typed setups.
+lambdas. Keep `Arg.Any()` and `Arg<T>.Any` for typed setups.
 
 ```csharp
 var calc = new Mock<ICalculator>();

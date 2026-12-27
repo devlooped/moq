@@ -39,7 +39,8 @@ with api.dotnet
     ]
     projects = [
         { name: "Moq", path: "../src/Moq/Moq.csproj" },
-        { name: "Moq.Sdk", path: "../src/Moq.Sdk/Moq.Sdk.csproj" }
+        { name: "Moq.Sdk", path: "../src/Moq.Sdk/Moq.Sdk.csproj" },
+        { name: "Moq.Extensions", path: "../src/Moq.Extensions/Moq.Extensions.csproj" }
     ]
 end
 

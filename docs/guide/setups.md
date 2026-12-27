@@ -21,19 +21,49 @@ Assert.Equal(0, calc.Object.Add(0, 10));
 
 | Input | Matches |
 | --- | --- |
-| `7` or `Arg<int>.Equal(7)` | Exactly seven |
-| `Arg<int>.Any` | Every integer, including zero |
-| `Arg<int>.Not(7)` | Any integer except seven |
-| `n => n > 0` | Positive integers on inputs that support inline predicates |
-| `Arg<string?>.Equal(null)` | A null string, even when there is a predicate overload |
-| `Arg<T>.From(matcher)` | A compatible SDK argument matcher |
+| `7`, `Arg.Is(7)`, or `Arg<int>.Equal(7)` | Exactly seven |
+| `Arg.Any()` or `Arg<int>.Any` | Every value (`Arg.Any()` infers the parameter type) |
+| `Arg.AnyArgs()` | Every parameter of a non-generic, non-overloaded method |
+| `Arg<int>.Not(7)` or `Arg.Not(matcher)` | Any value not matching the inner value or matcher |
+| `n => n > 0` or `Arg.Is<int>(n => n > 0)` | Values satisfying a predicate |
+| `Arg.IsNull()` / `Arg.IsNotNull()` | Null or non-null values (type inferred) |
+| `Arg.IsOfType<TDerived>()` | Non-null instances assignable to `TDerived` |
+| `Arg.IsSameAs(instance)` | Exact reference equality (`ReferenceEquals`) |
+| `Arg.IsInRange(min, max)` | Inclusive range `[min, max]` |
+| `Arg.IsIn(1, 2, 3)` / `Arg.IsNotIn(1, 2)` | Membership or non-membership in a set |
+| `Arg.StartsWith(...)` / `EndsWith(...)` / `Contains(...)` / `Matches(pattern)` | Non-null strings matching prefix, suffix, substring, or regex |
+| `Arg.HasCount(n)` / `Arg.IsEmpty()` / `Arg.SequenceEquals(expected)` | Collections by count, emptiness, or element sequence |
+| `Arg.Contains<TCollection, TElement>(item)` | Collections containing `item` |
+| `Arg<T>.From(matcher)` or `Arg.Matches<T>(matcher)` | A compatible SDK `IArgumentMatcher` |
 
 Use `Arg<T>.Is(...)` when a delegate overload would make an inline predicate
-ambiguous. With optional parameters, omission and bare `default` match the
-declared default. Pass `0` or `Arg<int>.Equal(default)` to explicitly match zero.
+ambiguous, and `Arg.IsNull()` or `Arg<string?>.Equal(null)` for a null string
+when a predicate overload exists. With optional parameters, omission and bare
+`default` match the declared default. Pass `0` or `Arg<int>.Equal(default)` to
+explicitly match zero.
 
 For `params`, give one descriptor per element to match length and order,
 or use a single `Arg<T[]>` to match the entire array.
+
+### Capture matched arguments
+
+Use `Arg.Capture<T>()` to record arguments only after the full setup matches
+(so partial argument matches on other setups never leak values):
+
+```csharp
+var calc = new Mock<ICalculator>();
+var right = Arg.Capture<int>(n => n > 0);
+calc.Add(1, right).Returns(10);
+
+calc.Object.Add(99, 5); // first argument does not match — not captured
+calc.Object.Add(1, 7);  // full setup matches — captured
+
+Assert.True(right.HasValue);
+Assert.Equal(7, right.Latest);
+Assert.Equal([7], right.Values);
+```
+
+Call `right.Clear()` to reset captured values.
 
 ## Return a result or throw
 
@@ -43,7 +73,7 @@ observe calls separately from the return value.
 ```csharp
 var calc = new Mock<ICalculator>();
 var calls = 0;
-calc.Add(Arg<int>.Any, Arg<int>.Any)
+calc.Add(Arg.Any(), Arg.Any())
     .Callback(() => calls++)
     .Returns((x, y) => x + y);
 
@@ -51,9 +81,59 @@ Assert.Equal(7, calc.Object.Add(3, 4));
 Assert.Equal(1, calls);
 ```
 
-For a failure path, use `calc.TurnOn().Throws(new InvalidOperationException())`.
-For a method returning `Task<int>`, configure the task directly with
-`.Returns(Task.FromResult(42))` or `.Returns(Task.FromException<int>(error))`.
+For void methods, call `.Returns()` to configure an explicit no-op (useful on
+strict mocks or inside `.Then()` chains):
+
+```csharp
+var calc = new Mock<ICalculator>(MockBehavior.Strict);
+calc.TurnOn().Returns();
+calc.Object.TurnOn();
+```
+
+For failure paths, pass an exception instance, a type parameter, or a factory
+that computes the exception per call (including from the invocation arguments).
+Async methods returning `Task`, `Task<T>`, `ValueTask`, or `ValueTask<T>` return
+a faulted task instead of throwing synchronously:
+
+```csharp
+calc.TurnOn().Throws<InvalidOperationException>();
+calc.Add(Arg.Any(), 0).Throws((x, _) => new DivideByZeroException($"Cannot process {x}"));
+```
+
+For a method returning `Task<int>`, `.Returns(42)` wraps the value automatically,
+or you can return a `Task<int>` directly with `.Returns(Task.FromResult(42))`.
+
+## Chain sequential responses
+
+Use `.Then()` to configure distinct outcomes across successive invocations of
+the same setup. Once the last step is reached, subsequent calls repeat it:
+
+```csharp
+var calc = new Mock<ICalculator>();
+calc.Add(1, 2)
+    .Returns(3)
+    .Then().Returns(6)
+    .Then().Throws<InvalidOperationException>();
+
+Assert.Equal(3, calc.Object.Add(1, 2));
+Assert.Equal(6, calc.Object.Add(1, 2));
+Assert.Throws<InvalidOperationException>(() => calc.Object.Add(1, 2));
+```
+
+For simple value sequences (sync, `Task<T>`, or `ValueTask<T>`), use
+`ReturnsMany(...)`:
+
+```csharp
+calc.Add(1, 2).ReturnsMany(3, 6, 9);
+
+Assert.Equal(3, calc.Object.Add(1, 2));
+Assert.Equal(6, calc.Object.Add(1, 2));
+Assert.Equal(9, calc.Object.Add(1, 2));
+Assert.Equal(9, calc.Object.Add(1, 2)); // last value repeats
+```
+
+`ReturnsMany(...)` accepts either `params T[]` or `IEnumerable<T>` and composes
+with `.Then()`.
 
 ## Pass arguments by reference
 
