@@ -4,14 +4,17 @@ title: Creating mocks
 
 # Creating mocks
 
-Use `new Mock<T>()` when the test will configure or verify calls. Pass its
-`Object` property to code that expects `T`. If you only need an instance, use
-`Mock.Of<T>()`. You can recover the wrapper later.
+Use `new Mock<T>()` — or the C# 14 static extension `T.Mock()` — when the test
+will configure or verify calls. Pass its `Object` property to code that expects
+`T`. If you only need an instance, use `Mock.Of<T>()`. You can recover the
+wrapper later with `Mock.Get(...)`.
 
 ```csharp
+var calc = ICalculator.Mock(); // equivalent to new Mock<ICalculator>()
+
 ICalculator calculator = Mock.Of<ICalculator>();
-var calc = Mock.Get(calculator);
-calc.Add(2, 3).Returns(5);
+var wrapper = Mock.Get(calculator);
+wrapper.Add(2, 3).Returns(5);
 
 Assert.Equal(5, calculator.Add(2, 3));
 ```
@@ -22,7 +25,7 @@ A loose mock supplies defaults for unconfigured members, such as zero for an
 `int`. Use a strict mock when an unexpected call should fail immediately.
 
 ```csharp
-var calc = new Mock<ICalculator>(MockBehavior.Strict);
+var calc = ICalculator.Mock(MockBehavior.Strict);
 calc.Add(2, 3).Returns(5);
 calc.TurnOn();
 
@@ -33,6 +36,17 @@ Assert.Equal(5, calc.Object.Add(2, 3));
 The bare `calc.TurnOn()` setup permits the call. A call to `calc.Object.Add(3, 2)`
 would throw `StrictMockException`. Strictness checks calls as they happen.
 Use [verification](verification.md) to catch a call that never happened.
+
+To change the default behavior globally for all parameterless factories
+(`new Mock<T>()`, `T.Mock()`, `Mock.Of<T>()`, `Mock.Wrap<T>()`, and
+`new MockRepository()`), set `Mock.DefaultBehavior`:
+
+```csharp
+Mock.DefaultBehavior = MockBehavior.Strict;
+
+var strict = new Mock<ICalculator>();                  // uses Strict
+var loose = new Mock<ICalculator>(MockBehavior.Loose); // explicit override
+```
 
 ## Classes and additional interfaces
 
@@ -65,5 +79,61 @@ lifetime.Dispose();
 ((IDisposable)calc.Object).Dispose();
 lifetime.Verify.Dispose().Once();
 ```
+
+## Wrap an existing instance
+
+Use `Mock.Wrap(...)` to create a mock that forwards unconfigured loose calls to
+a real implementation while letting explicit setups override specific members
+and recording every invocation.
+
+```csharp
+var real = new RealCalculator();
+var calc = Mock.Wrap<ICalculator>(real);
+calc.Add(2, 3).Returns(99);
+
+Assert.Equal(99, calc.Object.Add(2, 3)); // setup overrides target
+Assert.Equal(7, calc.Object.Add(3, 4));  // unconfigured call forwards to real
+calc.Verify.Add(3, 4).Once();
+```
+
+You can attach, swap, or detach a target on any mock with `calc.SetTarget(target)`
+(or `calc.SetTarget(null)` to stop forwarding) and inspect the current target with
+`calc.GetTarget()`.
+
+## Manage mocks with `MockRepository`
+
+Use `MockRepository` to create, track, verify, and reset a group of mocks
+together. Register mocks with `repo.Of<T>()` (or `repo.Of<T, T1..T3>()`),
+`repo.Wrap<T>(target)`, or `repo.Track(existing)`:
+
+```csharp
+var repo = new MockRepository(MockBehavior.Loose);
+var calc = repo.Of<ICalculator>();
+calc.Add(2, 3).Returns(5);
+
+Assert.Equal(5, calc.Object.Add(2, 3));
+
+repo.VerifyAll();
+calc.Verify.Add(2, 3).Once();
+repo.VerifyNoOtherCalls();
+repo.Reset(Reset.Calls);
+```
+
+Batch `VerifyAll()` and `VerifyNoOtherCalls()` evaluate every tracked mock and
+gather all failures into a single `AggregateException`.
+
+## Reset a mock
+
+Call `mock.Reset(...)` to clear parts of a mock between phases of a test without
+recreating it. `Reset` is a `[Flags]` enum that defaults to `Reset.Calls`.
+
+| Flag | Clears | Preserves |
+| --- | --- | --- |
+| `Reset.Calls` *(default)* | Recorded invocations and setup call counts | Setups, stubbed property values, event subscriptions, custom state, configuration |
+| `Reset.Setups` | Configured setups and auto-tracked property values | Recorded invocations, event subscriptions, custom state, configuration |
+| `Reset.State` | Custom entries in `mock.Sdk.State` (including state-machine state) | Recorded invocations, setups, event subscriptions, configuration |
+| `Reset.All` | Calls, setups, property values, event subscriptions, and custom state | `Behavior`, `DefaultValue`, `CallBase`, `Name`, and attached target |
+
+Flags combine freely, for example `calc.Reset(Reset.Calls | Reset.State)`.
 
 See [how Moq generates proxies](generation.md) for the requirements on the test project.

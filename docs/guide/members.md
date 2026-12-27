@@ -63,14 +63,24 @@ automatically from a setup with `.Raises(...)`.
 ```csharp
 var calc = new Mock<ICalculator>();
 var fired = false;
+var subscriptions = 0;
+
+calc.TurnedOn.OnSubscribe(() => subscriptions++);
 calc.Object.TurnedOn += (_, _) => fired = true;
 
+Assert.Equal(1, subscriptions);
 Assert.Equal(1, calc.TurnedOn.Subscribers);
 Assert.True(calc.TurnedOn.WasSubscribed);
 
 calc.TurnedOn.Raise();
 Assert.True(fired);
 
+// Automatically raise after a setup succeeds
 calc.TurnOn().Raises(calc.TurnedOn);
 calc.Object.TurnOn();
 ```
+
+For generic `EventHandler<TEventArgs>` or custom delegate events, `.Raise(...)`
+and `.Raises(...)` accept the typed payload directly — or a factory that computes
+the event payload from the invocation arguments. If an event name collides with a
+member on `IMock`, access it via `mock.Event("EventName")`.

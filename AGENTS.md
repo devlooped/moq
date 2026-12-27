@@ -4,7 +4,7 @@
 
 The Lunet site lives in `docs/`. The [build instructions](readme.md#building-the-documentation)
 cover local preview. The guide documents generated members and the `Mock` classes shipped
-as source. Lunet builds the API reference from the Moq and Moq.Sdk projects.
+as source. Lunet builds the API reference from the Moq, Moq.Sdk and Moq.Extensions projects.
 
 The header and favicon use `docs/img/moq.svg`. When changing the logo, export a 512px
 PNG to `docs/img/moq.png` for social previews and copy it to `src/icon.png`. The shared

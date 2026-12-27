@@ -32,7 +32,7 @@ calc.Add(0, x => x > 0).Returns(42);
 calc.Add(Arg<int>.Any, Arg<int>.Any).Returns((x, y) => x + y);
 calc.Mode = CalculatorMode.Scientific;
 calc.TurnOn().Throws(new InvalidOperationException());
-calc.RaiseTurnedOn();
+calc.TurnedOn.Raise();
 
 // Navigate directly through an intermediate mock.
 calc.Memory.Recall().Returns(42);
@@ -66,8 +66,9 @@ collection expression or a value requiring another user-defined conversion can b
 passed to `Get().Returns(...)`. Use an explicitly typed constructor for a constant.
 Target-typed `new()` would construct the setup wrapper.
 
-Start verification at the root and finish with `.Once()`, `.Never()`, `.Exactly(n)` or
-`.AtLeastOnce()`. A path follows the children returned by recorded calls. A shared child
+Start verification at the root and finish with `.Once()`, `.Never()`, `.Exactly(n)`,
+`.AtLeastOnce()`, `.AtMostOnce()`, `.AtLeast(n)`, `.AtMost(n)`, `.Between(min, max)` or
+`.Occurs(times)`. A path follows the children returned by recorded calls. A shared child
 counts once per step, and a missing path has zero calls. See [setup migration coverage](docs/setup-migration.md)
 for earlier language versions and scenarios that still use syntax setups.
 

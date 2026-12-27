@@ -5,8 +5,8 @@
 
 .DESCRIPTION
     Runs Lunet, which must be installed: dotnet tool install -g lunet.
-    The site is written to .lunet/build/www. The API reference builds src/Moq and
-    src/Moq.Sdk, so the .NET SDK of the repository must be installed too.
+    The site is written to .lunet/build/www. The API reference builds src/Moq,
+    src/Moq.Sdk, and src/Moq.Extensions, so the .NET SDK of the repository must be installed too.
 
 .EXAMPLE
     pwsh build.ps1
