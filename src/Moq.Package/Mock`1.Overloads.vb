@@ -12,7 +12,7 @@ Namespace Global.Moq
 
         <MockGenerator>
         Public Sub New(ParamArray constructorArgs As Object())
-            Me.New(MockBehavior.Loose, constructorArgs)
+            Me.New(MockInitializer.DefaultBehavior, constructorArgs)
         End Sub
 
         <MockGenerator>
@@ -29,7 +29,7 @@ Namespace Global.Moq
 
         <MockGenerator>
         Public Sub New(ParamArray constructorArgs As Object())
-            Me.New(MockBehavior.Loose, constructorArgs)
+            Me.New(MockInitializer.DefaultBehavior, constructorArgs)
         End Sub
 
         <MockGenerator>
@@ -46,7 +46,7 @@ Namespace Global.Moq
 
         <MockGenerator>
         Public Sub New(ParamArray constructorArgs As Object())
-            Me.New(MockBehavior.Loose, constructorArgs)
+            Me.New(MockInitializer.DefaultBehavior, constructorArgs)
         End Sub
 
         <MockGenerator>
@@ -63,7 +63,7 @@ Namespace Global.Moq
 
         <MockGenerator>
         Public Sub New(ParamArray constructorArgs As Object())
-            Me.New(MockBehavior.Loose, constructorArgs)
+            Me.New(MockInitializer.DefaultBehavior, constructorArgs)
         End Sub
 
         <MockGenerator>
@@ -80,7 +80,7 @@ Namespace Global.Moq
 
         <MockGenerator>
         Public Sub New(ParamArray constructorArgs As Object())
-            Me.New(MockBehavior.Loose, constructorArgs)
+            Me.New(MockInitializer.DefaultBehavior, constructorArgs)
         End Sub
 
         <MockGenerator>
@@ -97,7 +97,7 @@ Namespace Global.Moq
 
         <MockGenerator>
         Public Sub New(ParamArray constructorArgs As Object())
-            Me.New(MockBehavior.Loose, constructorArgs)
+            Me.New(MockInitializer.DefaultBehavior, constructorArgs)
         End Sub
 
         <MockGenerator>
@@ -114,7 +114,7 @@ Namespace Global.Moq
 
         <MockGenerator>
         Public Sub New(ParamArray constructorArgs As Object())
-            Me.New(MockBehavior.Loose, constructorArgs)
+            Me.New(MockInitializer.DefaultBehavior, constructorArgs)
         End Sub
 
         <MockGenerator>
@@ -131,7 +131,7 @@ Namespace Global.Moq
 
         <MockGenerator>
         Public Sub New(ParamArray constructorArgs As Object())
-            Me.New(MockBehavior.Loose, constructorArgs)
+            Me.New(MockInitializer.DefaultBehavior, constructorArgs)
         End Sub
 
         <MockGenerator>

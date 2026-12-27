@@ -19,10 +19,10 @@ namespace Moq
         readonly List<IMock> mocks = new List<IMock>();
 
         /// <summary>
-        /// Creates a repository using <see cref="MockBehavior.Default"/> for mocks it creates.
+        /// Creates a repository using <see cref="Mock.DefaultBehavior"/> for mocks it creates.
         /// </summary>
         public MockRepository()
-            : this(MockBehavior.Default)
+            : this(MockInitializer.DefaultBehavior)
         {
         }
 

@@ -37,7 +37,7 @@ namespace Moq
         /// <param name="constructorArgs">Optional constructor arguments for a mocked class.</param>
         [MockGenerator]
         public Mock(params object[] constructorArgs)
-            : this(MockBehavior.Loose, constructorArgs) { }
+            : this(MockInitializer.DefaultBehavior, constructorArgs) { }
 
         /// <summary>
         /// Creates a mock that inherits or implements the type <typeparamref name="T"/>.

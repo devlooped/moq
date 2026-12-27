@@ -220,6 +220,49 @@ Public Class Tests
         Assert.Equal(0, calc.Object.Add(1, 2))
     End Sub
 
+    <Fact>
+    Public Sub DefaultBehavior()
+        Dim original = Mock.DefaultBehavior
+        Try
+            Assert.Equal(MockBehavior.Loose, Mock.DefaultBehavior)
+            Mock.DefaultBehavior = MockBehavior.Strict
+
+            Dim calc = New Mock(Of ICalculator)()
+            Assert.Equal(MockBehavior.Strict, calc.Behavior)
+            Setup(Function() calc.Object.Add(1, 2)).Returns(3)
+            Assert.Equal(3, calc.Object.Add(1, 2))
+            Assert.Throws(Of StrictMockException)(Sub() calc.Object.TurnOn())
+
+            Dim direct = Mock.[Of](Of ICalculator)()
+            Assert.Equal(MockBehavior.Strict, Mock.Get(direct).Behavior)
+            Assert.Throws(Of StrictMockException)(Sub() direct.TurnOn())
+
+            Dim wrapped = Mock.Wrap(Of ICalculator)(New RealCalculator())
+            Assert.Equal(MockBehavior.Strict, wrapped.Behavior)
+            Assert.Throws(Of StrictMockException)(Sub() wrapped.Object.Add(3, 4))
+
+            Dim repo = New MockRepository()
+            Assert.Equal(MockBehavior.Strict, repo.Behavior)
+            Dim repoMock = repo.[Of](Of ICalculator)()
+            Assert.Throws(Of StrictMockException)(Sub() repoMock.Object.TurnOn())
+
+            Dim looseMock = New Mock(Of ICalculator)(MockBehavior.Loose)
+            Assert.Equal(0, looseMock.Object.Add(1, 2))
+
+            Dim looseDirect = Mock.[Of](Of ICalculator)(MockBehavior.Loose)
+            Assert.Equal(0, looseDirect.Add(1, 2))
+
+            Dim looseWrapped = Mock.Wrap(Of ICalculator)(MockBehavior.Loose, New RealCalculator())
+            Assert.Equal(7, looseWrapped.Object.Add(3, 4))
+
+            Dim looseRepo = New MockRepository(MockBehavior.Loose)
+            Assert.Equal(MockBehavior.Loose, looseRepo.Behavior)
+            Assert.Equal(0, looseRepo.[Of](Of ICalculator)().Object.Add(1, 2))
+        Finally
+            Mock.DefaultBehavior = original
+        End Try
+    End Sub
+
     Delegate Function TryParse(input As String, <Out> ByRef result As DateTimeOffset) As Boolean
 
     Private Class RealCalculator
