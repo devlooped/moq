@@ -15,6 +15,19 @@ namespace Moq
     partial class Mock
     {
         /// <summary>
+        /// Gets or sets the default <see cref="MockBehavior"/> used when creating mocks
+        /// without specifying an explicit behavior. Defaults to <see cref="MockBehavior.Loose"/>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The value is not a valid <see cref="MockBehavior"/> value.
+        /// </exception>
+        public static MockBehavior DefaultBehavior
+        {
+            get => MockInitializer.DefaultBehavior;
+            set => MockInitializer.DefaultBehavior = value;
+        }
+
+        /// <summary>
         /// Gets the configuration and introspection for the given mocked instance.
         /// </summary>
         /// <exception cref="ArgumentException">The <paramref name="instance"/> is not a mock.</exception>
@@ -29,12 +42,12 @@ namespace Moq
         public static Mock<T> Get<T>(object instance) where T : class => new Mock<T>(new MockView<T>((T)instance), created: false);
 
         /// <summary>
-        /// Creates a wrap mock around an existing <paramref name="target"/> instance.
+        /// Creates a wrap mock around an existing <paramref name="target"/> instance using <see cref="DefaultBehavior"/>.
         /// Configured setups override the target; unconfigured loose-mode calls forward to it.
         /// </summary>
         [MockGenerator]
         public static Mock<T> Wrap<T>(T target, params object[] constructorArgs) where T : class
-            => Wrap(MockBehavior.Loose, target, constructorArgs);
+            => Wrap(MockInitializer.DefaultBehavior, target, constructorArgs);
 
         /// <summary>
         /// Creates a wrap mock around an existing <paramref name="target"/> instance with the specified <paramref name="behavior"/>.

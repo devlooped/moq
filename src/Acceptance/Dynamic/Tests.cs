@@ -235,6 +235,53 @@ public class Tests
         Assert.Equal(0, calc.Object.Add(1, 2));
     }
 
+    [Fact]
+    public void DefaultBehavior()
+    {
+        var original = Mock.DefaultBehavior;
+        try
+        {
+            Assert.Equal(MockBehavior.Loose, Mock.DefaultBehavior);
+            Mock.DefaultBehavior = MockBehavior.Strict;
+
+            var mock = new Mock<ICalculator>();
+            Assert.Equal(MockBehavior.Strict, mock.Behavior);
+            Setup(() => mock.Object.Add(1, 2)).Returns(3);
+            Assert.Equal(3, mock.Object.Add(1, 2));
+            Assert.Throws<StrictMockException>(() => mock.Object.TurnOn());
+
+            var direct = Mock.Of<ICalculator>();
+            Assert.Equal(MockBehavior.Strict, Mock.Get(direct).Behavior);
+            Assert.Throws<StrictMockException>(() => direct.TurnOn());
+
+            var wrapped = Mock.Wrap<ICalculator>(new Calculator());
+            Assert.Equal(MockBehavior.Strict, wrapped.Behavior);
+            Assert.Throws<StrictMockException>(() => wrapped.Object.Add(3, 4));
+
+            var repo = new MockRepository();
+            Assert.Equal(MockBehavior.Strict, repo.Behavior);
+            var repoMock = repo.Of<ICalculator>();
+            Assert.Throws<StrictMockException>(() => repoMock.Object.TurnOn());
+
+            var looseMock = new Mock<ICalculator>(MockBehavior.Loose);
+            Assert.Equal(0, looseMock.Object.Add(1, 2));
+
+            var looseDirect = Mock.Of<ICalculator>(MockBehavior.Loose);
+            Assert.Equal(0, looseDirect.Add(1, 2));
+
+            var looseWrapped = Mock.Wrap<ICalculator>(MockBehavior.Loose, new Calculator());
+            Assert.Equal(7, looseWrapped.Object.Add(3, 4));
+
+            var looseRepo = new MockRepository(MockBehavior.Loose);
+            Assert.Equal(MockBehavior.Loose, looseRepo.Behavior);
+            Assert.Equal(0, looseRepo.Of<ICalculator>().Object.Add(1, 2));
+        }
+        finally
+        {
+            Mock.DefaultBehavior = original;
+        }
+    }
+
     delegate bool TryParse(string input, out DateTimeOffset date);
 }
 

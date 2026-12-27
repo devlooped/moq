@@ -19,10 +19,10 @@ Namespace Global.Moq
         Private ReadOnly trackedMocks As New List(Of IMock)()
 
         ''' <summary>
-        ''' Creates a repository using <see cref="MockBehavior.Default"/> for mocks it creates.
+        ''' Creates a repository using <see cref="Global.Moq.Mock.DefaultBehavior"/> for mocks it creates.
         ''' </summary>
         Public Sub New()
-            Me.New(MockBehavior.Default)
+            Me.New(MockInitializer.DefaultBehavior)
         End Sub
 
         ''' <summary>

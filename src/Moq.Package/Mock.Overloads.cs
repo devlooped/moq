@@ -13,39 +13,39 @@ namespace Moq
         /// </summary>
         [MockGenerator]
         [CompilerGenerated]
-        public static T Of<T>(params object[] constructorArgs) where T : class => Create<T>(MockBehavior.Loose, constructorArgs);
+        public static T Of<T>(params object[] constructorArgs) where T : class => Create<T>(MockInitializer.DefaultBehavior, constructorArgs);
 
         [MockGenerator]
         [CompilerGenerated]
-        public static T Of<T, T1>(params object[] constructorArgs) where T : class => Create<T>(MockBehavior.Loose, constructorArgs, typeof(T1));
+        public static T Of<T, T1>(params object[] constructorArgs) where T : class => Create<T>(MockInitializer.DefaultBehavior, constructorArgs, typeof(T1));
 
         [MockGenerator]
         [CompilerGenerated]
-        public static T Of<T, T1, T2>(params object[] constructorArgs) where T : class => Create<T>(MockBehavior.Loose, constructorArgs, typeof(T1), typeof(T2));
+        public static T Of<T, T1, T2>(params object[] constructorArgs) where T : class => Create<T>(MockInitializer.DefaultBehavior, constructorArgs, typeof(T1), typeof(T2));
 
         [MockGenerator]
         [CompilerGenerated]
-        public static T Of<T, T1, T2, T3>(params object[] constructorArgs) where T : class => Create<T>(MockBehavior.Loose, constructorArgs, typeof(T1), typeof(T2), typeof(T3));
+        public static T Of<T, T1, T2, T3>(params object[] constructorArgs) where T : class => Create<T>(MockInitializer.DefaultBehavior, constructorArgs, typeof(T1), typeof(T2), typeof(T3));
 
         [MockGenerator]
         [CompilerGenerated]
-        public static T Of<T, T1, T2, T3, T4>(params object[] constructorArgs) where T : class => Create<T>(MockBehavior.Loose, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4));
+        public static T Of<T, T1, T2, T3, T4>(params object[] constructorArgs) where T : class => Create<T>(MockInitializer.DefaultBehavior, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4));
 
         [MockGenerator]
         [CompilerGenerated]
-        public static T Of<T, T1, T2, T3, T4, T5>(params object[] constructorArgs) where T : class => Create<T>(MockBehavior.Loose, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5));
+        public static T Of<T, T1, T2, T3, T4, T5>(params object[] constructorArgs) where T : class => Create<T>(MockInitializer.DefaultBehavior, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5));
 
         [MockGenerator]
         [CompilerGenerated]
-        public static T Of<T, T1, T2, T3, T4, T5, T6>(params object[] constructorArgs) where T : class => Create<T>(MockBehavior.Loose, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6));
+        public static T Of<T, T1, T2, T3, T4, T5, T6>(params object[] constructorArgs) where T : class => Create<T>(MockInitializer.DefaultBehavior, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6));
 
         [MockGenerator]
         [CompilerGenerated]
-        public static T Of<T, T1, T2, T3, T4, T5, T6, T7>(params object[] constructorArgs) where T : class => Create<T>(MockBehavior.Loose, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7));
+        public static T Of<T, T1, T2, T3, T4, T5, T6, T7>(params object[] constructorArgs) where T : class => Create<T>(MockInitializer.DefaultBehavior, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7));
 
         [MockGenerator]
         [CompilerGenerated]
-        public static T Of<T, T1, T2, T3, T4, T5, T6, T7, T8>(params object[] constructorArgs) where T : class => Create<T>(MockBehavior.Loose, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8));
+        public static T Of<T, T1, T2, T3, T4, T5, T6, T7, T8>(params object[] constructorArgs) where T : class => Create<T>(MockInitializer.DefaultBehavior, constructorArgs, typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8));
 
         /// <summary>
         /// Creates a mock that inherits or implements the type <typeparamref name="T"/>.

@@ -13,6 +13,22 @@ Namespace Global.Moq
     Partial Friend Class Mock
 
         ''' <summary>
+        ''' Gets or sets the default <see cref="MockBehavior"/> used when creating mocks
+        ''' without specifying an explicit behavior. Defaults to <see cref="MockBehavior.Loose"/>.
+        ''' </summary>
+        ''' <exception cref="ArgumentOutOfRangeException">
+        ''' The value is not a valid <see cref="MockBehavior"/> value.
+        ''' </exception>
+        Public Shared Property DefaultBehavior As MockBehavior
+            Get
+                Return MockInitializer.DefaultBehavior
+            End Get
+            Set(value As MockBehavior)
+                MockInitializer.DefaultBehavior = value
+            End Set
+        End Property
+
+        ''' <summary>
         ''' Gets the configuration and introspection for the given mocked instance.
         ''' </summary>
         ''' <exception cref="ArgumentException">The <paramref name="instance"/> is not a mock.</exception>
@@ -31,12 +47,12 @@ Namespace Global.Moq
         End Function
 
         ''' <summary>
-        ''' Creates a wrap mock around an existing <paramref name="target"/> instance.
+        ''' Creates a wrap mock around an existing <paramref name="target"/> instance using <see cref="DefaultBehavior"/>.
         ''' Configured setups override the target; unconfigured loose-mode calls forward to it.
         ''' </summary>
         <MockGenerator>
         Public Shared Function Wrap(Of T As Class)(target As T, ParamArray constructorArgs As Object()) As Mock(Of T)
-            Return Wrap(MockBehavior.Loose, target, constructorArgs)
+            Return Wrap(MockInitializer.DefaultBehavior, target, constructorArgs)
         End Function
 
         ''' <summary>

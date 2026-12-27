@@ -33,7 +33,7 @@ Namespace Global.Moq
         ''' <param name="constructorArgs">Optional constructor arguments for a mocked class.</param>
         <MockGenerator>
         Public Sub New(ParamArray constructorArgs As Object())
-            Me.New(MockBehavior.Loose, constructorArgs)
+            Me.New(MockInitializer.DefaultBehavior, constructorArgs)
         End Sub
 
         ''' <summary>

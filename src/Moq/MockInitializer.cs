@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using Moq.Sdk;
 using Stunts;
 
@@ -16,6 +17,27 @@ namespace Moq
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class MockInitializer
     {
+        static int defaultBehavior = (int)MockBehavior.Loose;
+
+        /// <summary>
+        /// Gets or sets the default <see cref="MockBehavior"/> used when creating mocks
+        /// without specifying an explicit behavior. Defaults to <see cref="MockBehavior.Loose"/>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The value is not a valid <see cref="MockBehavior"/> value.
+        /// </exception>
+        public static MockBehavior DefaultBehavior
+        {
+            get => (MockBehavior)Volatile.Read(ref defaultBehavior);
+            set
+            {
+                if (value != MockBehavior.Loose && value != MockBehavior.Strict)
+                    throw new ArgumentOutOfRangeException(nameof(value));
+
+                Volatile.Write(ref defaultBehavior, (int)value);
+            }
+        }
+
         // The compiled interface constructor runs synchronously, with no base
         // constructor callbacks. Bypass the ambient factory only after observing
         // a constructor that creates MockSlim for this contract in the requesting assembly.
