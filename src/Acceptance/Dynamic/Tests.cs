@@ -282,6 +282,27 @@ public class Tests
         }
     }
 
+    [Fact]
+    public void Diagnostics()
+    {
+        var calc = new Mock<ICalculator>();
+        Setup(() => calc.Object.Add(2, 3)).Returns(5);
+        Setup(() => calc.Object.Add(4, 5)).Returns(9);
+
+        Assert.Equal(5, calc.Object.Add(2, 3));
+        calc.Object.TurnOn();
+        Verify.Called(() => calc.Object.Add(2, 3), 1);
+
+        var diagnostics = MockRuntime.Get(calc.Object).GetDiagnostics();
+
+        Assert.Equal(2, diagnostics.TotalSetups);
+        Assert.Equal(1, diagnostics.ExercisedSetups);
+        Assert.Single(diagnostics.UnusedSetups);
+        Assert.Equal(nameof(ICalculator.TurnOn), Assert.Single(diagnostics.UnmatchedCalls).MethodBase.Name);
+        Assert.Equal(nameof(ICalculator.TurnOn), Assert.Single(diagnostics.UnverifiedCalls).MethodBase.Name);
+        Assert.Contains("Setups: 1/2 exercised (1 unused)", diagnostics.ToString(), StringComparison.Ordinal);
+    }
+
     delegate bool TryParse(string input, out DateTimeOffset date);
 }
 

@@ -263,6 +263,26 @@ Public Class Tests
         End Try
     End Sub
 
+    <Fact>
+    Public Sub Diagnostics()
+        Dim calc = New Mock(Of ICalculator)()
+        Setup(Function() calc.Object.Add(2, 3)).Returns(5)
+        Setup(Function() calc.Object.Add(4, 5)).Returns(9)
+
+        Assert.Equal(5, calc.Object.Add(2, 3))
+        calc.Object.TurnOn()
+        Verify.Called(Function() calc.Object.Add(2, 3), 1)
+
+        Dim diagnostics = MockRuntime.Get(calc.Object).GetDiagnostics()
+
+        Assert.Equal(2, diagnostics.TotalSetups)
+        Assert.Equal(1, diagnostics.ExercisedSetups)
+        Assert.Single(diagnostics.UnusedSetups)
+        Assert.Equal(NameOf(ICalculator.TurnOn), Assert.Single(diagnostics.UnmatchedCalls).MethodBase.Name)
+        Assert.Equal(NameOf(ICalculator.TurnOn), Assert.Single(diagnostics.UnverifiedCalls).MethodBase.Name)
+        Assert.Contains("Setups: 1/2 exercised (1 unused)", diagnostics.ToString(), StringComparison.Ordinal)
+    End Sub
+
     Delegate Function TryParse(input As String, <Out> ByRef result As DateTimeOffset) As Boolean
 
     Private Class RealCalculator
