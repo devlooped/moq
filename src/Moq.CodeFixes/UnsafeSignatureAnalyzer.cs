@@ -200,9 +200,8 @@ namespace Moq.CodeFixes
                 case Accessibility.ProtectedOrInternal:
                     return true;
                 case Accessibility.Internal:
-                    return member.ContainingAssembly.GivesAccessTo(assembly);
                 case Accessibility.ProtectedAndInternal:
-                    return SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, assembly);
+                    return member.ContainingAssembly.GivesAccessTo(assembly);
                 default:
                     return false;
             }

@@ -40,6 +40,49 @@ namespace Moq.CodeAnalysis.UnitTests
         const string MockTypeExtensionsHintName = "MockSetupExtensions.MockTypeExtensions.g.cs";
 
         [Fact]
+        public void FriendAssembliesUseTheirOwnMocksAndSetupExtensions()
+        {
+            var fixture = GeneratorTester.CreateCompilation(
+                """
+                using Moq;
+                [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("TestProject")]
+
+                internal interface IClock { int Hour { get; } }
+                internal static class Fixture
+                {
+                    internal static IMock<IClock> Create() => IClock.Mock();
+                }
+                """).WithAssemblyName("Fixture");
+            new MockSetupGenerator().Run(fixture, out var library);
+            using var image = new System.IO.MemoryStream();
+            var result = library.Emit(image);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+            var consumer = GeneratorTester.CreateCompilation(
+                """
+                using Moq;
+
+                public class Tests
+                {
+                    public void Run()
+                    {
+                        IMock<IClock> clock = Fixture.Create();
+                        clock.Hour = 9;
+                        clock.Verify.Hour.Get().Once();
+                        _ = IClock.Mock();
+                        _ = new Mock<IClock>();
+                        _ = Mock.Of<IClock>();
+                        _ = typeof(MockRepository);
+                    }
+                }
+                """).AddReferences(MetadataReference.CreateFromImage(image.ToArray()));
+
+            new MockSetupGenerator().Run(consumer, out var output);
+
+            Assert.DoesNotContain(output.GetDiagnostics(), diagnostic => diagnostic.Id == "CS0436");
+        }
+
+        [Fact]
         public void ParallelDiscoveryMatchesSequentialDiscoveryAcrossFiles()
         {
             var files = Enumerable.Range(0, 24).Select(i => $$"""

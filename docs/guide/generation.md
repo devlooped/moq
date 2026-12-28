@@ -44,6 +44,54 @@ run-time proxy creation. This package brings in Moq and disables compile-time
 proxy generation by default. Disabling `EnableCompileTimeMocks` on its own
 leaves the project without a factory.
 
+## Mock internal members
+
+In a C# project using compile-time mocks, Stunts exposes the internals of
+direct project references by default. The referenced project needs no
+`InternalsVisibleTo` declaration. Suppose it defines the following class.
+
+```csharp
+internal class Calculator
+{
+    internal virtual int Double(int value) => value * 2;
+    public int Calculate(int value) => Double(value) + 2;
+}
+```
+
+Use the same typed syntax to set up and verify the internal method as you
+would for a public method.
+
+```csharp
+var calculator = new Mock<Calculator>();
+calculator.Double(7).Returns(40);
+
+Assert.Equal(42, calculator.Object.Calculate(7));
+calculator.Verify.Double(7).Once();
+```
+
+Stunts gives the compiler a copy of the reference that grants friend access
+to the whole test assembly, including handwritten code. The original library
+is used at run time and for Native AOT publishing. Build the referenced project
+first if the IDE has not yet picked up its internal members.
+
+To turn off automatic access, set `StuntsProjectInternals` to `false` in the
+test project. To keep access to selected references, add one
+`StuntsAccessInternals` item per assembly using its simple name.
+
+```xml
+<PropertyGroup>
+  <StuntsProjectInternals>false</StuntsProjectInternals>
+</PropertyGroup>
+<ItemGroup>
+  <StuntsAccessInternals Include="MyApp.Core" />
+</ItemGroup>
+```
+
+Package and transitive references require explicit selection. The compiler
+reference must contain the internal members. Existing `InternalsVisibleTo`
+grants still apply. Class members must be overridable. A `protected` member
+still requires a derived caller. Run-time proxies do not enable this feature.
+
 ## Inspect a mock
 
 The SDK exposes lower-level information through `mock.Sdk`. A typed setup

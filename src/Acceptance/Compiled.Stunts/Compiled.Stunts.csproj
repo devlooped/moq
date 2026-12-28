@@ -2,7 +2,15 @@
 
   <PropertyGroup>
     <TargetFrameworks>net48;net10.0</TargetFrameworks>
+    <!-- Exercise explicit access alongside the default project access tested by Compiled. -->
+    <StuntsProjectInternals>false</StuntsProjectInternals>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Compiled.Contracts\Compiled.Contracts.csproj" />
+    <StuntsAccessInternals Include="Compiled.Contracts" />
+    <Compile Include="..\Compiled\InternalsTests.cs" Link="InternalsTests.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

@@ -11,6 +11,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock<T, T1> : Mock<T> where T : class
     {
         /// <summary>
@@ -40,6 +41,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock<T, T1, T2> : Mock<T> where T : class
     {
         /// <summary>
@@ -69,6 +71,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock<T, T1, T2, T3> : Mock<T> where T : class
     {
         /// <summary>
@@ -98,6 +101,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock<T, T1, T2, T3, T4> : Mock<T> where T : class
     {
         /// <summary>
@@ -127,6 +131,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock<T, T1, T2, T3, T4, T5> : Mock<T> where T : class
     {
         /// <summary>
@@ -156,6 +161,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock<T, T1, T2, T3, T4, T5, T6> : Mock<T> where T : class
     {
         /// <summary>
@@ -185,6 +191,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock<T, T1, T2, T3, T4, T5, T6, T7> : Mock<T> where T : class
     {
         /// <summary>
@@ -214,6 +221,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock<T, T1, T2, T3, T4, T5, T6, T7, T8> : Mock<T> where T : class
     {
         /// <summary>

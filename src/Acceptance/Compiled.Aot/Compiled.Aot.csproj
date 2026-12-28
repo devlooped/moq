@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Moq" />
+    <ProjectReference Include="..\Compiled.Contracts\Compiled.Contracts.csproj" />
   </ItemGroup>
 </Project>

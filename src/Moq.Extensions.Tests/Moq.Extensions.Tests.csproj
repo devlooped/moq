@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Moq.Package\EmbeddedAttribute.cs" Link="Moq\EmbeddedAttribute.cs" />
     <Compile Include="..\Moq.Package\Mock.cs" Link="Moq\Mock.cs" />
     <Compile Include="..\Moq.Package\Mock.Overloads.cs" Link="Moq\Mock.Overloads.cs" />
     <Compile Include="..\Moq.Package\Mock`1.cs" Link="Moq\Mock`1.cs" />

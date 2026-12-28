@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <TargetFrameworks>net48;net10.0</TargetFrameworks>
+    <!-- Both this project and Compiled.Fixture generate their own Moq infrastructure. -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS0436</WarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
@@ -11,6 +13,7 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Moq" />
     <PackageReference Include="Moq.Extensions" />
+    <ProjectReference Include="..\Compiled.Contracts\Compiled.Contracts.csproj" />
     <ProjectReference Include="..\Compiled.Fixture\Compiled.Fixture.csproj" />
   </ItemGroup>
 

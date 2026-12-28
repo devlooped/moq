@@ -14,6 +14,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class MockRepository
     {
         readonly List<IMock> mocks = new List<IMock>();

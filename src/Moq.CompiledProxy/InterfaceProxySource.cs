@@ -14,6 +14,7 @@ namespace Moq
             namespace Moq.Sdk
             {
                 [global::System.Runtime.CompilerServices.CompilerGenerated]
+                [global::Microsoft.CodeAnalysis.Embedded]
                 internal abstract class CompiledInterfaceMock : IStunt, IMocked, IMockSlim
                 {
                     protected readonly MockSlim? __slim;

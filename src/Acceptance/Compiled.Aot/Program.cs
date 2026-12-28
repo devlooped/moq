@@ -1,5 +1,16 @@
 using System;
+using Contracts;
 using Moq;
+
+var calculator = new Mock<Calculator>();
+calculator.Double(7).Returns(20);
+calculator.Offset = 2;
+calculator.Memory.Read(7).Returns(20);
+if (calculator.Object.Calculate(7) != 42)
+    throw new InvalidOperationException("The internal members did not use their setups.");
+calculator.Verify.Double(7).Once();
+calculator.Verify.Offset.Get().Once();
+calculator.Verify.Memory.Read(7).Once();
 
 var root = new Mock<IRoot>();
 root.Find(1).Name = "Alice";

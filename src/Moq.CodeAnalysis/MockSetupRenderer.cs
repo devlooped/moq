@@ -35,6 +35,7 @@ namespace Moq.CodeAnalysis
     static class MockSetupRenderer
     {
         const string ClassName = "MockSetupExtensions";
+        const string ExtensionDeclaration = "    [global::Microsoft.CodeAnalysis.Embedded]\n    static partial class ";
         // Bound the number of extension containers searched at each call site,
         // while allowing the compiler to bind unrelated contracts in parallel.
         const int ExtensionGroups = 64;
@@ -656,7 +657,7 @@ namespace Moq.CodeAnalysis
                     foreach (var alias in aliases)
                         source.Append("    using ").Append(alias.Value).Append(" = ").Append(alias.Key).Append(";\n");
 
-                source.Append("    static partial class ").Append(extensionClass).Append('\n')
+                source.Append(ExtensionDeclaration).Append(extensionClass).Append('\n')
                     .Append("    {\n");
 
                 if (unaryFields != null)
@@ -676,7 +677,7 @@ namespace Moq.CodeAnalysis
                 {
                     source
                         .Append('\n')
-                        .Append("    static partial class ").Append(ClassName).Append('\n')
+                        .Append(ExtensionDeclaration).Append(ClassName).Append('\n')
                         .Append("    {\n")
                         .Append("        /// <summary>\n")
                         .Append("        /// Delegates for setting up members of <c>");
@@ -741,7 +742,7 @@ namespace Moq.CodeAnalysis
                     var group = pair.Value;
                     if (members.Length > 0)
                         members.Append('\n');
-                    members.Append("    static partial class ").Append(group.ClassName).Append('\n')
+                    members.Append(ExtensionDeclaration).Append(group.ClassName).Append('\n')
                         .Append("    {\n")
                         .Append("        extension(").Append(group.ReceiverType).Append(")\n")
                         .Append("        {\n");

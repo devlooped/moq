@@ -96,6 +96,7 @@ namespace Moq
             {
                 [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
                 [global::System.Runtime.CompilerServices.CompilerGenerated]
+                [global::Microsoft.CodeAnalysis.Embedded]
                 static class MockFactoryInitializer
                 {
             #pragma warning disable CA2255
@@ -103,9 +104,7 @@ namespace Moq
             #pragma warning restore CA2255
                     internal static void Initialize()
                     {
-            #pragma warning disable CS0436
                         global::System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(global::Moq.Mock).TypeHandle);
-            #pragma warning restore CS0436
                     }
                 }
             }

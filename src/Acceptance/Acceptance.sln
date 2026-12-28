@@ -21,6 +21,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Dynamic.Typed", "Dynamic.Ty
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Compiled.Fixture", "Compiled.Fixture\Compiled.Fixture.csproj", "{7E62FC29-0FEC-440F-8800-4C05EDCA8E32}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Compiled.Contracts", "Compiled.Contracts\Compiled.Contracts.csproj", "{44963BFF-82FF-49C0-B665-F184052E5356}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -51,6 +53,10 @@ Global
 		{7E62FC29-0FEC-440F-8800-4C05EDCA8E32}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{7E62FC29-0FEC-440F-8800-4C05EDCA8E32}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{7E62FC29-0FEC-440F-8800-4C05EDCA8E32}.Release|Any CPU.Build.0 = Release|Any CPU
+		{44963BFF-82FF-49C0-B665-F184052E5356}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{44963BFF-82FF-49C0-B665-F184052E5356}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{44963BFF-82FF-49C0-B665-F184052E5356}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{44963BFF-82FF-49C0-B665-F184052E5356}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
