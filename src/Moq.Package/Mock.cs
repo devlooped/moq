@@ -12,6 +12,7 @@ namespace Moq
     /// </summary>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock
     {
         /// <summary>

@@ -21,6 +21,7 @@ namespace Moq.CompiledProxy.UnitTests
 
         static readonly string[] moqSources =
         [
+            File.ReadAllText(Path.Combine("Moq", "EmbeddedAttribute.cs")),
             File.ReadAllText(Path.Combine("Moq", "Mock.cs")),
             File.ReadAllText(Path.Combine("Moq", "Mock.Overloads.cs")),
             File.ReadAllText(Path.Combine("Moq", "Mock`1.cs")),

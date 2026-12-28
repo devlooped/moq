@@ -26,6 +26,18 @@ holds `Stunts.CompiledProxy.42.42.42.nupkg` (`StuntsLocalBuild` in `src/Director
 names that file because a `bin` folder with only some of the packages cannot restore. `src/Acceptance`
 then restores with `nuget.local.config`, which maps the Stunts packages to that feed.
 
+### Project internals
+
+Stunts grants C# compile-time consumers access to direct project references by default.
+`src/Directory.props` disables `StuntsProjectInternals` for Moq's own build because friend
+access changes the required visibility of `MockSlim.Call.Materialize` and exposes copies of
+source-shipped helpers. `src/Acceptance/Directory.Build.props` restores the package default.
+The published targets inherit the Stunts default.
+
+Mark the C# source-shipped mock types and generated setup containers with
+`Microsoft.CodeAnalysis.Embedded` so a test project referencing a fixture that also uses Moq
+binds to its own wrappers and extensions. Multiple contracts can mark the same partial class.
+
 ## Compile-time mocks
 
 `MockGenerator` (`src/Moq.CompiledProxy`) is a `Stunts.StuntGenerator` configured with:

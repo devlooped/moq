@@ -247,6 +247,7 @@ namespace Moq.CodeAnalysis
                 /// Provides C# 14 static extension syntax for creating mocks directly from a contract type,
                 /// such as <c>ICalculator.Mock()</c>.
                 /// </summary>
+                [global::Microsoft.CodeAnalysis.Embedded]
                 static partial class MockTypeExtensions
                 {
                     extension<T>(T) where T : class
@@ -279,6 +280,7 @@ namespace Moq.CodeAnalysis
                 /// Specifies the priority of a member in overload resolution. When unspecified, the default priority is 0.
                 /// </summary>
                 [global::System.AttributeUsage(global::System.AttributeTargets.Method | global::System.AttributeTargets.Constructor | global::System.AttributeTargets.Property, AllowMultiple = false, Inherited = false)]
+                [global::Microsoft.CodeAnalysis.Embedded]
                 internal sealed class OverloadResolutionPriorityAttribute(int priority) : global::System.Attribute
                 {
                     /// <summary>

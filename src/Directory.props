@@ -1,6 +1,8 @@
 <Project>
   <PropertyGroup>
     <Product>Moq</Product>
+    <!-- Build Moq's implementation against the public surface of its dependencies. -->
+    <StuntsProjectInternals>false</StuntsProjectInternals>
     <ImplicitUsings>true</ImplicitUsings>
     <Authors>kzu</Authors>
 

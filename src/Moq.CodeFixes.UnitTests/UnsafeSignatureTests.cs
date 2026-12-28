@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
@@ -34,6 +35,41 @@ namespace Moq.CodeFixes.UnitTests
             Assert.Equal(
                 "'Buffer.Sum' uses a ref struct or pointer and requires compile-time stunts and AllowUnsafeBlocks",
                 diagnostic.GetMessage());
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task ReportsPrivateProtectedSignatureOnlyForFriendAssemblies(bool friend)
+        {
+            var document = await CodeFixTester.CreateDocumentAsync(
+                """
+                using Moq;
+
+                public class Tests
+                {
+                    public void Run() => Mock.Of<Buffer>();
+                }
+                """);
+            var access = friend ? """[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("TestProject")]""" : "";
+            var contracts = CSharpCompilation.Create("Contracts",
+                [CSharpSyntaxTree.ParseText($$"""
+                    {{access}}
+                    public class Buffer
+                    {
+                        private protected virtual int Sum(System.Span<int> data) => 0;
+                    }
+                    """)],
+                document.Project.MetadataReferences,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            document = document.Project.AddMetadataReference(contracts.ToMetadataReference()).GetDocument(document.Id)!;
+
+            var diagnostics = await document.GetDiagnosticsAsync(new UnsafeSignatureAnalyzer());
+
+            if (friend)
+                Assert.Equal(MockDiagnostics.UnsafeSignature.Id, Assert.Single(diagnostics).Id);
+            else
+                Assert.Empty(diagnostics);
         }
 
         [Fact]

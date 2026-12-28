@@ -9,8 +9,9 @@
         <RuntimeIdentifier>any</RuntimeIdentifier>
     </PropertyGroup>
     <ItemGroup>
-        <Content Include="*.cs" Exclude="Mock.StaticFactory.*" CodeLanguage="cs" TargetFramework="netstandard2.0" BuildAction="Compile" />
+        <Content Include="*.cs" Exclude="Mock.StaticFactory.*;EmbeddedAttribute.cs" CodeLanguage="cs" TargetFramework="netstandard2.0" BuildAction="Compile" />
         <Content Include="*.vb" Exclude="Mock.StaticFactory.*" CodeLanguage="vb" TargetFramework="netstandard2.0" BuildAction="Compile" />
+        <None Include="EmbeddedAttribute.cs" PackFolder="build\netstandard2.0" />
         <None Include="Mock.StaticFactory.*" PackFolder="build\netstandard2.0" />
         <None Include="Moq.props" PackFolder="build\netstandard2.0" />
         <None Include="Moq.targets" PackFolder="build\netstandard2.0" />

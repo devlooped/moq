@@ -23,6 +23,7 @@ namespace Moq.CompiledProxy.UnitTests
         static readonly HashSet<string> additionalSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "IRunnable.cs",
+            "EmbeddedAttribute.cs",
             "Mock.cs",
             "Mock.Overloads.cs",
             "Mock`1.cs",

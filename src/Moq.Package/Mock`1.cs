@@ -18,6 +18,7 @@ namespace Moq
     /// </remarks>
     [ExcludeFromCodeCoverage]
     [CompilerGenerated]
+    [global::Microsoft.CodeAnalysis.Embedded]
     partial class Mock<T> : IMock<T> where T : class
     {
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]

@@ -49,6 +49,11 @@
     </ItemGroup>
   </Target>
 
+  <!-- Transitive consumers run the generators even when NuGet omits the Mock content files. -->
+  <ItemGroup Condition="'$(Language)' == 'C#'">
+    <Compile Include="$(MSBuildThisFileDirectory)EmbeddedAttribute.cs" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(EnableCompileTimeMocks)' == 'true'">
     <Compile Include="$(MSBuildThisFileDirectory)Mock.StaticFactory$(DefaultLanguageSourceExtension)"
              Condition="Exists('$(MSBuildThisFileDirectory)Mock.StaticFactory$(DefaultLanguageSourceExtension)')"
