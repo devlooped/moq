@@ -52,6 +52,9 @@ and the default value provider from its parent.
 
 If a child defines a method named `Once` that collides with a fluent operation,
 qualify it on the declaring contract, for example `IChild.Once(parent.Child).Returns(1)`.
+For a child method such as `Get(string key)`, spell out the type in
+`parent.Child.Get(default(string))`. A bare `default` can bind to the optional
+source location on `IPropertySetup.Get`.
 
 ## Events
 

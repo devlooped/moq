@@ -8,6 +8,16 @@ using TypeNameFormatter;
 
 namespace Moq.Sdk
 {
+    /// <summary>Compiler-supplied source location of a typed setup.</summary>
+    public readonly struct SetupLocation(string? file, int line)
+    {
+        /// <summary>The source file supplied by the compiler.</summary>
+        public string? File { get; } = file;
+
+        /// <summary>The one-based line number in the source file.</summary>
+        public int Line { get; } = line;
+    }
+
     /// <summary>
     /// Default implementation of the configuration used to set up a <see cref="IMockBehaviorPipeline" />.
     /// </summary>
@@ -64,11 +74,6 @@ namespace Moq.Sdk
         /// <summary>
         /// Gets a friendly representation of the object.
         /// </summary>
-        /// <devdoc>
-        /// We don't want to optimize code coverage for this since it's a debugger aid only. 
-        /// Annotating this method with DebuggerNonUserCode achieves that.
-        /// No actual behavior depends on these strings.
-        /// </devdoc>
         [DebuggerNonUserCode]
         public override string ToString()
         {
@@ -115,17 +120,18 @@ namespace Moq.Sdk
             // TODO: render indexer arguments?
             if (!invocation.MethodBase.IsSpecialName)
             {
-                return result
-                    .Append("(")
+                result.Append("(")
                     .Append(string.Join(", ", parameters.Select((p, i) =>
                         (p.IsOut ? "out " : (p.ParameterType.IsByRef ? "ref " : "")) +
                         p.ParameterType.GetFormattedName() + " " +
                         p.Name +
                         (p.IsOut ? "" : (" = " + matchers[i]))
                     )))
-                    .Append(")")
-                    .ToString();
+                    .Append(")");
             }
+
+            if (State.TryGetValue<SetupLocation>(out var location))
+                result.Append(" at ").Append(location.File).Append(':').Append(location.Line);
 
             return result.ToString();
         }

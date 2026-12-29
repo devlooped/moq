@@ -35,8 +35,8 @@ namespace Moq
 
         public bool IsTyped { get; } = IsTyped;
 
-        ISetup<TDelegate, TResult> IValueSetup<TDelegate, TResult>.Returns(TResult value)
-            => ReturnsExtension.Returns<TDelegate, TResult>(this, value);
+        ISetup<TDelegate, TResult> IValueSetup<TDelegate, TResult>.Returns(TResult value, string? file, int line)
+            => ReturnsExtension.Returns<TDelegate, TResult>(this, value, file, line);
     }
 
     /// <summary>
@@ -57,15 +57,18 @@ namespace Moq
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         readonly IArgumentMatcher[] matchers;
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        readonly SetupLocation location;
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         IMockSetup? setup;
 
-        public PropertySetupHandle(IMock<T> mock, string member, System.Action<T> getter, System.Action<T, TValue>? setter, IArgumentMatcher[] matchers)
+        public PropertySetupHandle(IMock<T> mock, string member, System.Action<T> getter, System.Action<T, TValue>? setter, IArgumentMatcher[] matchers, SetupLocation location = default)
         {
             this.mock = mock;
             this.member = member;
             this.getter = getter;
             this.setter = setter;
             this.matchers = matchers;
+            this.location = location;
         }
 
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
@@ -73,13 +76,15 @@ namespace Moq
 
         public bool IsTyped => true;
 
-        public ISetup<TGetter, TValue> Get()
+        public ISetup<TGetter, TValue> Get(SetupLocation source, string? file, int line)
         {
-            _ = Sdk;
+            var sdk = Sdk;
+            if (location.Line == 0)
+                sdk.SetLocation(source.Line > 0 ? source : new(file, line));
             return this;
         }
 
-        public ISetup<TSetter> Set(Arg<TValue> value)
+        public ISetup<TSetter> Set(Arg<TValue> value, SetupLocation source, string? file, int line)
         {
             if (setter == null)
                 throw new System.NotSupportedException();
@@ -89,12 +94,15 @@ namespace Moq
                 System.Array.Copy(matchers, setterMatchers, matchers.Length);
             setterMatchers[matchers.Length] = value.ToMatcher();
 
+            if (source.Line == 0)
+                source = new(file, line);
             var rawValue = value.GetValue();
-            var captured = SetupFactory.CaptureSetup(mock, null, () => setter(mock.Object, rawValue), setterMatchers);
+            var captured = SetupFactory.CaptureSetup(mock, null, () => setter(mock.Object, rawValue), setterMatchers,
+                location.Line > 0 ? location : source);
             return new SetupHandle<TSetter>(captured);
         }
 
         IMockSetup SetupGetter()
-            => SetupFactory.CaptureSetup(mock, default(TValue), () => getter(mock.Object), matchers);
+            => SetupFactory.CaptureSetup(mock, default(TValue), () => getter(mock.Object), matchers, location);
     }
 }

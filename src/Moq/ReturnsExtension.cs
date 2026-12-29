@@ -16,34 +16,36 @@ namespace Moq
         /// Explicitly configures a void member to complete normally (no-op).
         /// Useful in strict mode or before chaining <see cref="SequenceExtension.Then{TDelegate}(ISetup{TDelegate})"/>.
         /// </summary>
-        public static ISetup<TDelegate> Returns<TDelegate>(this ISetup<TDelegate> setup)
+        public static ISetup<TDelegate> Returns<TDelegate>(this ISetup<TDelegate> setup, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
             if (setup == null)
                 throw new ArgumentNullException(nameof(setup));
 
             setup.SetNoOpReturn();
-            return setup;
+            return setup.At(file, line);
         }
 
         /// <summary>
         /// Sets the return value for a property or non-void method.
         /// </summary>
         [OverloadResolutionPriority(1)]
-        public static ISetup<TDelegate, TResult> Returns<TDelegate, TResult>(this ISetup<TDelegate, TResult> setup, TResult value)
+        public static ISetup<TDelegate, TResult> Returns<TDelegate, TResult>(this ISetup<TDelegate, TResult> setup, TResult value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
-            if (setup is not IConstantSetup<TResult> constant || !constant.TrySet(value))
-                setup.SetReturnValue(value);
-            return setup;
+            if (setup is IConstantSetup<TResult> constant && constant.TrySet(value, new(file, line)))
+                return setup;
+
+            setup.SetReturnValue(value);
+            return setup.At(file, line);
         }
 
         /// <summary>
         /// Sets the return value for a property or non-void method to 
         /// be evaluated dynamically using the given function on every call.
         /// </summary>
-        public static ISetup<TDelegate, TResult> Returns<TDelegate, TResult>(this ISetup<TDelegate, TResult> setup, Func<TResult> value)
+        public static ISetup<TDelegate, TResult> Returns<TDelegate, TResult>(this ISetup<TDelegate, TResult> setup, Func<TResult> value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
             setup.SetReturnValue(_ => value());
-            return setup;
+            return setup.At(file, line);
         }
 
         /// <summary>
@@ -51,14 +53,14 @@ namespace Moq
         /// on every call by the given <paramref name="handler"/>, which receives the 
         /// invocation arguments and can set ref/out arguments.
         /// </summary>
-        public static ISetup<TDelegate, TResult> Returns<TDelegate, TResult>(this ISetup<TDelegate, TResult> setup, TDelegate handler)
+        public static ISetup<TDelegate, TResult> Returns<TDelegate, TResult>(this ISetup<TDelegate, TResult> setup, TDelegate handler, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
             where TDelegate : Delegate
         {
             if (handler == null)
                 throw new ArgumentNullException(nameof(handler));
 
             setup.SetHandlerResult<TResult>(handler, result => result);
-            return setup;
+            return setup.At(file, line);
         }
 
         /// <summary>
@@ -80,10 +82,10 @@ namespace Moq
         /// Sets the result value for an async property or method.
         /// </summary>
         [OverloadResolutionPriority(2)]
-        public static ISetup<TDelegate, Task<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, Task<TResult>> setup, TResult value)
+        public static ISetup<TDelegate, Task<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, Task<TResult>> setup, TResult value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
             setup.SetReturnValue(_ => Task.FromResult(value));
-            return setup;
+            return setup.At(file, line);
         }
 
         /// <summary>
@@ -91,10 +93,10 @@ namespace Moq
         /// evaluated dynamically using the given function on every call.
         /// </summary>
         [OverloadResolutionPriority(2)]
-        public static ISetup<TDelegate, Task<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, Task<TResult>> setup, Func<TResult> value)
+        public static ISetup<TDelegate, Task<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, Task<TResult>> setup, Func<TResult> value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
             setup.SetReturnValue(_ => Task.FromResult(value()));
-            return setup;
+            return setup.At(file, line);
         }
 
         /// <summary>
@@ -123,10 +125,10 @@ namespace Moq
         /// Sets the result value for an async property or method.
         /// </summary>
         [OverloadResolutionPriority(2)]
-        public static ISetup<TDelegate, ValueTask<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, ValueTask<TResult>> setup, TResult value)
+        public static ISetup<TDelegate, ValueTask<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, ValueTask<TResult>> setup, TResult value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
             setup.SetReturnValue(_ => new ValueTask<TResult>(value));
-            return setup;
+            return setup.At(file, line);
         }
 
         /// <summary>
@@ -134,10 +136,10 @@ namespace Moq
         /// evaluated dynamically using the given function on every call.
         /// </summary>
         [OverloadResolutionPriority(2)]
-        public static ISetup<TDelegate, ValueTask<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, ValueTask<TResult>> setup, Func<TResult> value)
+        public static ISetup<TDelegate, ValueTask<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, ValueTask<TResult>> setup, Func<TResult> value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
             setup.SetReturnValue(_ => new ValueTask<TResult>(value()));
-            return setup;
+            return setup.At(file, line);
         }
     }
 }

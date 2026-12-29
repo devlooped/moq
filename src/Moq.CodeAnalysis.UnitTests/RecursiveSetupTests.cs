@@ -217,10 +217,10 @@ namespace Moq.CodeAnalysis.UnitTests
 
                 namespace Sample
                 {
-                    public interface IChild { IChild Object { get; } string Sdk { get; } int Get(); int Get(int id); void Set(string value); int Once(); int Verify(string a, int b); void Behavior(ref int x); void Callback(); int Then(); }
+                    public interface IChild { IChild Object { get; } string Sdk { get; } int Get(); int Get(int id); int Get(string key); void Set(string value); void Set(IChild child, string key); int Once(); int Verify(string a, int b); void Behavior(ref int x); void Callback(); int Then(); }
                     public interface IValue { int Value { get; } }
                     public interface IMethod { int Value(); }
-                    public interface IRoot : IValue, IMethod { IChild Child { get; } }
+                    public interface IRoot : IValue, IMethod { IChild Child { get; set; } }
                 }
 
                 static class Roots { static void Run(IMock<Sample.IChild> a) { } }
@@ -242,6 +242,8 @@ namespace Moq.CodeAnalysis.UnitTests
                 Sample.IMethod.Value(m.Verify).Once();
                 m.Value.Returns(1);
                 m.Child.Get(1).Returns(1);
+                m.Child.Get("key").Returns(2);
+                m.Child.Set(Arg<Sample.IChild>.Any, "key").Callback((child, key) => { });
                 """;
 
             Assert.Empty(Errors(source, "Sample.IRoot", statements));
@@ -340,8 +342,8 @@ namespace Moq.CodeAnalysis.UnitTests
                 .RunGenerators(compilation).GetRunResult();
             var source = result.GeneratedTrees.Single(x => x.FilePath.EndsWith("Sample.IManager.g.cs")).ToString();
 
-            Assert.Contains("string> this[global::Moq.Arg<int> index]", source);
-            Assert.Contains("set => global::Moq.Sdk.SetupFactory.Assign<global::System.Func<int, string>, string>(mock[index], value.Value);", source);
+            Assert.Contains("string> this[global::Moq.Arg<int> index, [global::System.Runtime.CompilerServices.CallerFilePath]", source);
+            Assert.Contains("set => global::Moq.Sdk.SetupFactory.Assign<global::System.Func<int, string>, string>(mock[index, __file: __file, __line: __line], value.Value);", source);
             Assert.Contains("global::Moq.Sdk.SetupFactory.RecursiveIndexer<", source);
         }
 

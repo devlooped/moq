@@ -115,6 +115,7 @@ namespace Moq.CodeAnalysis
             {
                 Compilation = compilation;
                 MockNamespace = compilation.GetCompilationNamespace(mockType.ContainingNamespace)!;
+                HasLocations = compilation.GetTypeByMetadataName("Moq.Sdk.SetupLocation") != null;
                 HasUnaryCapture = compilation.GetTypeByMetadataName("Moq.Sdk.UnaryMethod`2") != null;
                 HasAnyArgs = compilation.GetTypeByMetadataName("Moq.AnyArgs") != null;
                 Indexers = indexers;
@@ -129,6 +130,8 @@ namespace Moq.CodeAnalysis
             }
 
             public Compilation Compilation { get; }
+
+            public bool HasLocations { get; }
 
             public bool HasUnaryCapture { get; }
 
@@ -447,7 +450,11 @@ namespace Moq.CodeAnalysis
             StringBuilder? unaryFields;
             int unaryIndex;
             string self;
+            string file = "__file";
+            string line = "__line";
             bool needsPriority;
+            bool caller;
+            readonly Dictionary<string, int> maxArity = new(StringComparer.Ordinal);
 
             // What is being rendered and where. Qualified members are static and take the mock as a parameter.
             StringBuilder members;
@@ -519,6 +526,11 @@ namespace Moq.CodeAnalysis
                     ? Escape(Unique("mock", paramNames))
                     : "mock";
                 parameterNames = paramNames;
+                if (paramNames != null)
+                {
+                    file = Unique(file, paramNames);
+                    line = Unique(line, paramNames);
+                }
 
                 // Pass 1: filter, resolve member-kind precedence, and reserve main emitted signatures so
                 // competing-member checks see every method on the type regardless of declaration order.
@@ -559,6 +571,7 @@ namespace Moq.CodeAnalysis
                     {
                         case IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.DelegateInvoke } method when IsSupportedMethod(method):
                             var methodPlan = new MethodPlan(method, cast, obsolete, HasParamsArray(method.Parameters));
+                            RecordArity(method.Name, method.Parameters.Length, methodPlan.HasParamsArray);
                             var methodReserved = TryReserve(methodPlan);
                             if (methodReserved)
                             {
@@ -583,6 +596,7 @@ namespace Moq.CodeAnalysis
                             break;
                         case IPropertySymbol { IsIndexer: true } property when IsSupportedProperty(property, ref obsolete):
                             var indexerPlan = new IndexerPlan(property, cast, obsolete, HasParamsArray(property.Parameters));
+                            RecordArity(property.MetadataName, property.Parameters.Length, indexerPlan.HasParamsArray);
                             if (TryReserve(indexerPlan))
                             {
                                 items.Add(new RenderItem(RenderItemKind.Indexer, indexersList.Count));
@@ -899,10 +913,41 @@ namespace Moq.CodeAnalysis
                     members.Append(", ");
             }
 
+            // Caller parameters on a shorter overload can consume arguments of a
+            // longer one. A params family accepts unbounded arities, including
+            // positional default literals that also fit the whole-array overload.
+            void RecordArity(string name, int count, bool hasParams)
+            {
+                if (!maxArity.TryGetValue(name, out var previous) || hasParams || count > previous)
+                    maxArity[name] = hasParams ? int.MaxValue : count;
+            }
+
+            void AppendCallerParameters()
+            {
+                if (caller)
+                {
+                    members.Append(", [global::System.Runtime.CompilerServices.CallerFilePath] string? ").Append(file).Append(" = null")
+                        .Append(", [global::System.Runtime.CompilerServices.CallerLineNumber] int ").Append(line).Append(" = 0");
+                }
+            }
+
+            void AppendCallerArguments()
+            {
+                if (caller)
+                    members.Append(", ").Append(file).Append(": ").Append(file).Append(", ").Append(line).Append(": ").Append(line);
+            }
+
+            string LocationArgument
+                => caller ? "new global::Moq.Sdk.SetupLocation(" + file + ", " + line + "), " : "";
+
             void RenderMethod(MethodPlan plan, List<MethodPlan> allMethods, List<IndexerPlan> allIndexers)
             {
                 var method = plan.Method;
                 var parameters = method.Parameters;
+
+                // Exact fluent signatures (including GetTarget) must still bind as before.
+                caller = ctx.HasLocations && !verify && maxArity[method.Name] == parameters.Length &&
+                    (qualified || parameters.Length > 0 || (!fluentNames.Contains(method.Name) && method.Name != "GetTarget"));
                 var typeParams = method.TypeParameters;
                 var name = Escape(method.Name);
                 var typeParameters = typeParams.Length == 0 ? "" : FormatTypeParameters(typeParams);
@@ -1104,6 +1149,7 @@ namespace Moq.CodeAnalysis
                     AppendSetupParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: !requireAllParameters, isParamsArray: isParamsSlot);
                 }
 
+                AppendCallerParameters();
                 members.Append(')').Append(constraints).Append('\n');
 
                 if (unary)
@@ -1125,13 +1171,16 @@ namespace Moq.CodeAnalysis
                         unaryFields.Append('.').Append(name).Append("(value));\n");
                     }
                     members.Append("                => ").Append(field).Append(verify ? ".Verify(" : ".Capture(")
-                        .Append(self).Append(", ").Append(Escape(input.Name)).Append(");\n\n");
+                        .Append(self).Append(", ").Append(Escape(input.Name));
+                    if (caller)
+                        members.Append(", new global::Moq.Sdk.SetupLocation(").Append(file).Append(", ").Append(line).Append(')');
+                    members.Append(");\n\n");
                     return;
                 }
 
                 if (parameters.Length == 0)
                 {
-                    members.Append("                => ").Append(capture).Append(verify ? "static " : "");
+                    members.Append("                => ").Append(capture).Append(LocationArgument).Append(verify ? "static " : "");
                     AppendInvocationTarget("x", cast);
                     members.Append('.').Append(name).Append(typeParameters).Append("());\n\n");
                     return;
@@ -1157,7 +1206,7 @@ namespace Moq.CodeAnalysis
                     AppendLocalValueExtraction(members, "                ", p, escaped, locals[i], isParamsSlot);
                 }
 
-                members.Append("                return ").Append(capture);
+                members.Append("                return ").Append(capture).Append(LocationArgument);
                 AppendInvocationTarget(Escape(Unique("x", used)), cast);
                 members.Append('.').Append(name).Append(typeParameters).Append('(');
                 for (var i = 0; i < parameters.Length; i++)
@@ -1233,11 +1282,11 @@ namespace Moq.CodeAnalysis
                 int predSlot1,
                 int priority)
             {
-                needsPriority = true;
                 var parameters = method.Parameters;
                 var lastPred = predSlot1 >= 0 ? predSlot1 : predSlot0;
 
                 AppendMethodDocs(method, obsolete);
+                needsPriority = true;
                 members.Append("            [").Append(ctx.UseAliases ? Alias(PriorityAttribute + "Attribute") : PriorityAttribute)
                     .Append('(').Append(priority.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
                 AppendModifiers();
@@ -1262,10 +1311,11 @@ namespace Moq.CodeAnalysis
                     }
                 }
 
+                AppendCallerParameters();
                 members.Append(')').Append(constraints).Append('\n');
                 members.Append("                => ");
                 // Bind directly to this class's overloads instead of searching every extension container.
-                if (!qualified && (name == self || parameters.Any(p => p.Name == method.Name)))
+                if (!qualified && (name == self || name == file || name == line || parameters.Any(p => p.Name == method.Name)))
                     members.Append("global::Moq.").Append(extensionClass).Append('.');
                 members.Append(name).Append(typeParameters).Append('(').Append(self).Append(", ");
                 for (var i = 0; i < parameters.Length; i++)
@@ -1286,6 +1336,7 @@ namespace Moq.CodeAnalysis
                     }
                 }
 
+                AppendCallerArguments();
                 members.Append(");\n\n");
             }
 
@@ -1541,7 +1592,7 @@ namespace Moq.CodeAnalysis
             string GetPropertyType(IPropertySymbol property, string getter, string? setter, bool assignable, out string open)
             {
                 var value = ctx.FormatResult(property.Type);
-                var target = ">(" + self + ", \"" + property.MetadataName + "\", ";
+                var target = ">(" + self + ", " + (property.IsIndexer ? LocationArgument : "") + "\"" + property.MetadataName + "\", ";
                 if (verify)
                 {
                     open = Factory + ".VerifyProperty<" + typeName + ", " + value + target;
@@ -1561,6 +1612,7 @@ namespace Moq.CodeAnalysis
                 var property = plan.Property;
                 var parameters = property.Parameters;
                 var name = property.MetadataName;
+                caller = ctx.HasLocations && !verify && maxArity[name] == parameters.Length;
                 var value = ctx.FormatType(property.Type);
 
                 scratch.Clear();
@@ -1632,6 +1684,7 @@ namespace Moq.CodeAnalysis
                     AppendSetupParameter(members, parameters[i], Escape(parameters[i].Name), withDefault: !requireAllParameters, isParamsArray: isParamsSlot);
                 }
 
+                AppendCallerParameters();
                 members.Append(RendersIndexers
                     ? "]\n            {\n                get\n                {\n"
                     : ")\n            {\n");
@@ -1676,6 +1729,7 @@ namespace Moq.CodeAnalysis
                         AppendArgument(members, parameters[i], Escape(parameters[i].Name));
                     }
 
+                    AppendCallerArguments();
                     members.Append("], value.Value);\n");
                 }
 

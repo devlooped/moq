@@ -74,7 +74,7 @@ namespace Moq
             }
         }
 
-        internal UnarySetup<TArg, TResult>? TrySetup<TArg, TResult>(UnaryMethod<TArg, TResult> method, TArg argument)
+        internal UnarySetup<TArg, TResult>? TrySetup<TArg, TResult>(UnaryMethod<TArg, TResult> method, TArg argument, SetupLocation location)
         {
             lock (this)
             {
@@ -86,7 +86,7 @@ namespace Moq
                 if (Find<TArg, TResult>(method.Name, argument) != null)
                     return null;
 
-                var setup = new UnarySetup<TArg, TResult>(this, method, argument);
+                var setup = new UnarySetup<TArg, TResult>(this, method, argument, location);
                 if (lastSetup == null)
                     firstSetup = setup;
                 else
