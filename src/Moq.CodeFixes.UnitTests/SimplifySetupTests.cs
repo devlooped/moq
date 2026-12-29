@@ -13,6 +13,7 @@ namespace Moq.CodeFixes.UnitTests
         [InlineData("Setup(() => mock.Object.Add(Any<int>(), 2)).Returns(() => 3).Once();", "mock.Add(Arg<int>.Any, 2).Returns(() => 3).Once();")]
         [InlineData("Setup(() => mock.Object.Add(Arg.Any<int>(), 2)).Returns(3);", "mock.Add(Arg<int>.Any, 2).Returns(3);")]
         [InlineData("Setup(() => mock.Object.Add(Any<int>(x => x > 0), 2)).Returns(3);", "mock.Add(x => x > 0, 2).Returns(3);")]
+        [InlineData("Setup(() => mock.Object.Add(AnyWithType<int>((v, t) => v is int), 2)).Returns(3);", "mock.Add(Arg<int>.IsWithType((v, t) => v is int), 2).Returns(3);")]
         [InlineData("Setup(() => mock.Object.Add(Any<int>(x => x > 0), Any<int>(y => y < 0))).Returns(3);", "mock.Add(x => x > 0, y => y < 0).Returns(3);")]
         [InlineData("Setup(() => mock.Object.Add(Any<int>(x => x > 0), Any<int>(y => y > 0), Any<int>(z => z > 0))).Returns(3);", "mock.Add(Arg<int>.Is(x => x > 0), Arg<int>.Is(y => y > 0), Arg<int>.Is(z => z > 0)).Returns(3);")]
         [InlineData("Setup(() => mock.Object.Add(Not(0), 2)).Returns(3);", "mock.Add(Arg<int>.Not(0), 2).Returns(3);")]

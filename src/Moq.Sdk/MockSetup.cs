@@ -56,8 +56,12 @@ namespace Moq.Sdk
             if (actualInvocation == null)
                 throw new ArgumentNullException(nameof(actualInvocation));
 
-            if (invocation.MethodBase != actualInvocation.MethodBase)
-                return false;
+            var expectedMethod = invocation.MethodBase;
+            var actualMethod = actualInvocation.MethodBase;
+            if (expectedMethod != actualMethod)
+                return expectedMethod is MethodInfo { IsGenericMethod: true } pattern &&
+                    actualMethod is MethodInfo { IsGenericMethod: true } actual &&
+                    MatchesGeneric(pattern, actual, actualInvocation);
 
             if (actualInvocation.Arguments.Count != matchers.Length)
                 return false;
@@ -65,6 +69,20 @@ namespace Moq.Sdk
             for (var i = 0; i < actualInvocation.Arguments.Count; i++)
             {
                 if (!matchers[i].Matches(actualInvocation.Arguments.GetValue(i)))
+                    return false;
+            }
+
+            return true;
+        }
+
+        bool MatchesGeneric(MethodInfo pattern, MethodInfo actual, IMethodInvocation call)
+        {
+            if (call.Arguments.Count != matchers.Length || !TypeWildcards.Matches(pattern, actual))
+                return false;
+
+            for (var i = 0; i < matchers.Length; i++)
+            {
+                if (!TypeWildcards.Matches(matchers[i], call.Arguments.GetValue(i), call.Arguments[i].Parameter.ParameterType))
                     return false;
             }
 
@@ -109,10 +127,9 @@ namespace Moq.Sdk
 
             if (invocation.MethodBase.IsGenericMethod)
             {
-                var generic = ((MethodInfo)invocation.MethodBase).GetGenericMethodDefinition();
                 result
                     .Append("<")
-                    .Append(string.Join(", ", generic.GetGenericArguments().Select(t => t.Name)))
+                    .Append(string.Join(", ", invocation.MethodBase.GetGenericArguments().Select(t => t.GetFormattedName())))
                     .Append(">");
             }
 

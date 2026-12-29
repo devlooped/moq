@@ -43,6 +43,7 @@ namespace Moq.CodeFixes.UnitTests
         [InlineData("mock.Add(Any<int>(), 2).Returns(3);")]
         [InlineData("mock.Add(Arg.Any<int>(), 2).Returns(3);")]
         [InlineData("mock.Add(Any<int>(x => x > 0), 2).Returns(3);")]
+        [InlineData("mock.Add(Arg.AnyWithType<int>((v, t) => v is int), 2).Returns(3);")]
         [InlineData("mock.Add(Not(0), 2).Returns(3);")]
         [InlineData("mock.Add(Arg.Not(0), 2).Returns(3);")]
         [InlineData("mock.Mode.Set(Any<int>());")]

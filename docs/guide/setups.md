@@ -68,6 +68,40 @@ the original collection.
 For `params`, give one descriptor per element to match length and order,
 or use a single `Arg<T[]>` to match the entire array.
 
+### Match generic type arguments
+
+Use `AnyType` when a generic method can be called with a type your test cannot
+name. For example, `LogInformation` calls `ILogger.Log<TState>` with an internal
+state type. Verify the log level and the rendered message with a two-argument
+predicate.
+
+```csharp
+var logger = new Mock<ILogger>();
+logger.Object.LogInformation("Found {Id}", 42);
+
+logger.Verify.Log<AnyType>(LogLevel.Information, Arg.Any(),
+    Arg<AnyType>.IsWithType((value, type) => value?.ToString() == "Found 42"),
+    Arg.Any(), Arg.Any()).Once();
+```
+
+The predicate receives the boxed value and the closed parameter type. For a
+call to `Write<object>("text")`, the type is `typeof(object)`. It stays available
+even if the value is null. In a lambda setup or verification use
+`AnyWithType<AnyType>((value, type) => ...)` and
+`Any<Func<AnyType, Exception?, string>>()` for the formatter.
+
+| Type argument | Matches |
+| --- | --- |
+| `AnyType` | Any type |
+| `Subtype<Stream>` | `Stream` and types assignable to it |
+| `AnyValueType` | Value types, including nullable value types |
+| `IEnumerable<AnyType>` | Any closed `IEnumerable<T>` |
+
+Moq checks the same generic method overload and keeps every other type
+argument exact. C# still checks constraints on the marker itself. For example,
+`AnyValueType` satisfies `where T : struct`. Use a parameterless callback when
+the actual arguments cannot be cast to the marker types.
+
 ### Capture matched arguments
 
 Use `Arg.Capture<T>()` to record arguments only after the full setup matches

@@ -301,7 +301,7 @@ namespace Moq.CodeFixes
                         explicitArgs[i] = inlineArgs[i];
                         translatedNodes.Add(matcherCall);
                     }
-                    else if (matcherMethod.Name == "Any" && matcherCall.ArgumentList.Arguments.Count == 1)
+                    else if (matcherMethod.Name is "Any" or "AnyWithType" && matcherCall.ArgumentList.Arguments.Count == 1)
                     {
                         var condExpr = matcherCall.ArgumentList.Arguments[0].Expression;
                         var unwrappedCond = UnwrapParensAndSuppress(condExpr);
@@ -313,12 +313,12 @@ namespace Moq.CodeFixes
                             MemberAccessExpression(
                                 SyntaxKind.SimpleMemberAccessExpression,
                                 argTypeSyntax,
-                                IdentifierName("Is")),
+                                IdentifierName(matcherMethod.Name == "AnyWithType" ? "IsWithType" : "Is")),
                             ArgumentList(SingletonSeparatedList(Argument(condExpr.WithoutTrivia()))))
                             .WithTriviaFrom(arg.Expression);
                         explicitArgs[i] = arg.WithExpression(explicitExpr);
 
-                        if (allowInlinePredicate && unwrappedCond is LambdaExpressionSyntax)
+                        if (matcherMethod.Name == "Any" && allowInlinePredicate && unwrappedCond is LambdaExpressionSyntax)
                         {
                             inlineArgs[i] = arg.WithExpression(condExpr.WithTriviaFrom(arg.Expression));
                             anyInlineDiffers = true;

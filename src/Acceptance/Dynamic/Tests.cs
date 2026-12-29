@@ -12,6 +12,23 @@ using static Moq.Syntax;
 /// </summary>
 public class Tests
 {
+    public interface IWriter
+    {
+        bool Write<T>(T value);
+    }
+
+    [Fact]
+    public void TypeWildcardsWithoutGeneratedSetups()
+    {
+        var writer = new Mock<IWriter>();
+        Setup(() => writer.Object.Write(AnyWithType<AnyType>((value, type) => type == typeof(int) && Equals(value, 42)))).Returns(true);
+        Assert.True(writer.Object.Write(42));
+        Assert.False(writer.Object.Write("42"));
+        Verify.Called(() => writer.Object.Write(Any<AnyValueType>()), 1);
+        Assert.Throws<ArgumentNullException>(() => Any<int>(null!));
+        Assert.Throws<ArgumentNullException>(() => Arg<int>.Is(null!));
+    }
+
     [Fact]
     public void UsesDynamicMocks()
     {

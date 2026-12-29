@@ -26,6 +26,9 @@ namespace Moq
         /// <param name="condition">The condition to check against actual invocation values.</param>
         public static T Any<T>(Func<T?, bool> condition) => Arg.Any(condition);
 
+        /// <summary>Matches a value and its closed parameter type in a lambda setup or verification.</summary>
+        public static T AnyWithType<T>(Func<object?, Type, bool> condition) => Arg.AnyWithType<T>(condition);
+
         /// <summary>
         /// Matches all values that do not equal the specified value.
         /// </summary>
