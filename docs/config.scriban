@@ -42,6 +42,12 @@ with api.dotnet
         { name: "Moq.Sdk", path: "../src/Moq.Sdk/Moq.Sdk.csproj" },
         { name: "Moq.Extensions", path: "../src/Moq.Extensions/Moq.Extensions.csproj" }
     ]
+    # Assembly name -> NuGet package ID for the Definition section (.lunet/layouts/_default.api-dotnet-member.sbn-md).
+    packages = {
+        "Moq": "Moq",
+        "Moq.Sdk": "Moq",
+        "Moq.Extensions": "Moq.Extensions"
+    }
 end
 
 # Keep the original design notes available on GitHub.
