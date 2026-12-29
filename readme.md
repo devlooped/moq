@@ -117,7 +117,7 @@ test solution(s):
 </configuration>
 ```
 
-You can also do use project properties (or a *Directory.Build.props* to affect an entire folder hierarchy) with:
+You can also set `RestoreSources` in the project or in `Directory.Build.props` for a folder hierarchy.
 
 ```xml
 <Project>
@@ -125,12 +125,31 @@ You can also do use project properties (or a *Directory.Build.props* to affect a
     <RestoreSources>https://api.nuget.org/v3/index.json;$(RestoreSources)</RestoreSources>
     <RestoreSources Condition="Exists('[cloned repo dir]\bin')">[cloned repo dir]\bin;$(RestoreSources)</RestoreSources>
   </PropertyGroup>
-<Project>
+</Project>
 ```
 
-Every time the packages are produced, the local nuget cache is cleared, so that a subsequent restore in VS will 
-automatically cause the updated version to be unpacked again. 
-The locally built version will always have the version [42.42.42](https://en.wikipedia.org/wiki/42_(number)#The_Hitchhiker's_Guide_to_the_Galaxy).
+Local builds default to [`42.42.42`](src/Directory.Build.props#L124). Packing clears the local NuGet
+cache for the package so the next restore can unpack the new build.
+
+### Checking generated mock registrations
+
+Even after a fresh restore, the compiler server can reuse a previous generator when local builds
+share the same assembly version. To check the newly packed generator, restore the package in the
+consumer, then run these PowerShell commands from the consumer project directory. Replace
+`net10.0` with the framework you want to test.
+
+```powershell
+$generated = Join-Path $PWD "obj/moq-check-$([guid]::NewGuid())"
+dotnet build -f net10.0 --no-restore --no-incremental -p:UseSharedCompilation=false `
+    -p:EmitCompilerGeneratedFiles=true "-p:CompilerGeneratedFilesOutputPath=$generated"
+Get-ChildItem $generated -Recurse -Filter '*Registrations*Moq*.cs' |
+    Select-String -Pattern '\.Register[<(]'
+```
+
+`UseSharedCompilation=false` runs the compiler in a separate process for this build. The fresh
+output directory keeps earlier registrations out of the results. For example, if `m` is a
+`Mock<IParent>` and the setup is `IChild.Get(m.Child, default).Returns(7)`, look for both
+`IParent` and `IChild`. A verification-only path needs no child proxy.
 
 <!-- include https://github.com/devlooped/sponsors/raw/main/footer.md -->
 # Sponsors 
