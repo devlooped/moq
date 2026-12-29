@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Threading;
+using Moq.Sdk;
 
 namespace Moq
 {
@@ -58,12 +59,15 @@ namespace Moq
 
         /// <summary>
         /// Disposes the scope, restoring <see cref="IsActive"/> and <see cref="IsVerifying"/>
-        /// to their values before the scope was created.
+        /// to their values before the scope was created. The end of the outermost scope also
+        /// clears the invocation and setup it left in the <see cref="Sdk.MockContext"/>.
         /// </summary>
         public void Dispose()
         {
             setup.Value = previous;
             verifying.Value = previousVerifying;
+            if (!IsActive)
+                MockContext.EndSetup();
         }
     }
 }

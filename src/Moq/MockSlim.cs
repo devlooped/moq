@@ -29,6 +29,8 @@ namespace Moq
         UnarySetup? lastSetup;
         Call? firstCall;
         Call? lastCall;
+        // Shared by the calls, which the execution context must not keep alive.
+        WeakReference<IMocked>? weakTarget;
 
         /// <summary>Initializes storage for a compiled interface mock.</summary>
         internal MockSlim(object target, Type contract, MockBehavior behavior)
@@ -123,7 +125,7 @@ namespace Moq
                 else
                     lastCall.NextCall = call;
                 lastCall = call;
-                call.MakeCurrent();
+                MockContext.Track(weakTarget ??= new((IMocked)Target), call.Sequence);
                 return true;
             }
         }
@@ -139,7 +141,6 @@ namespace Moq
                 lastCall = null;
                 for (var entry = firstSetup; entry != null; entry = entry.Next)
                     entry.ResetCalls();
-                Call.ClearPending(this);
                 return true;
             }
         }
@@ -197,32 +198,20 @@ namespace Moq
             }
         }
 
-        internal abstract class Call(MockSlim owner) : MockContext.DeferredCall
+        internal abstract class Call(MockSlim owner)
         {
             internal readonly MockSlim Owner = owner;
             internal Call? NextCall;
             internal long Sequence;
-            IMockSetup? captured;
 
             internal virtual bool IsVerified => false;
-
-            internal void MakeCurrent() => Publish();
-
-            internal static void ClearPending(MockSlim owner)
-                => Unpublish(call => call is Call slimCall && slimCall.Owner == owner);
 
             protected abstract IMockSetup IdentifyCall(IMockRuntime runtime);
 
             internal void Record(IMockRuntime runtime)
             {
-                captured = IdentifyCall(runtime);
-                MockRecordingBehavior.RecordInvocation(runtime, captured.Invocation, Sequence, matched: true, verified: IsVerified);
-            }
-
-            protected override IMockSetup Materialize()
-            {
-                var runtime = Owner.Runtime;
-                return captured ?? IdentifyCall(runtime);
+                var invocation = IdentifyCall(runtime).Invocation;
+                MockRecordingBehavior.RecordInvocation(runtime, invocation, Sequence, matched: true, verified: IsVerified);
             }
         }
     }

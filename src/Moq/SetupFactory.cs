@@ -453,7 +453,7 @@ namespace Moq.Sdk
         /// <param name="verifying">Whether the scope verifies calls: see <see cref="SetupScope.IsVerifying"/>.</param>
         internal static IDisposable Begin(CaptureMode mode = CaptureMode.None, bool verifying = false)
         {
-            MockContext.CurrentSetup = null;
+            MockContext.Clear();
             return new Scope(mode, verifying);
         }
 

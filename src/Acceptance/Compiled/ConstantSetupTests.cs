@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Moq;
 using Moq.Sdk;
@@ -223,6 +224,29 @@ public class ConstantSetupTests
         Assert.NotSame(first, MockContext.CurrentInvocation);
         Assert.Same(first, mock.Sdk.Invocations.First());
         Assert.Throws<VerifyException>(() => mock.Verify.Read(1).Once());
+    }
+
+    [Fact]
+    public void LastCallDoesNotKeepItsMockAlive()
+    {
+        var (mock, argument) = CallNewMock();
+        System.GC.Collect();
+
+        Assert.False(mock.IsAlive);
+        Assert.False(argument.IsAlive);
+        Assert.Null(MockContext.CurrentInvocation);
+        Assert.Null(MockContext.CurrentSetup);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static (System.WeakReference Mock, System.WeakReference Argument) CallNewMock()
+    {
+        var mock = new Mock<ILookup>();
+        var argument = new string('x', 2);
+        mock.Read("xx").Returns(5);
+        Assert.Equal(5, mock.Object.Read(argument));
+        Assert.False(Assert.IsAssignableFrom<IMockSlim>(mock.Object).Slim!.Materialized);
+        return (new(mock.Object), new(argument));
     }
 
     [Fact]
