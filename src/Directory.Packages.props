@@ -21,9 +21,8 @@
   </ItemGroup>
 
   <ItemGroup Label="Roslyn">
-    <PackageVersion Include="Microsoft.Build.Framework" Version="17.11.31" />
+    <PackageVersion Include="Microsoft.Build.Framework" Version="17.11.48" />
     <PackageVersion Include="Microsoft.Build.Locator" Version="1.11.2" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Common" Version="5.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Features" Version="5.0.0" />
@@ -38,6 +37,13 @@
     <!-- Unit tests need the native SQLite bundle (macOS). lib.e_sqlite3 is pinned above the 2.1.11 advisory. -->
     <PackageVersion Include="SQLitePCLRaw.bundle_green" Version="2.1.11" />
     <PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
+  </ItemGroup>
+
+  <!-- The CLI hosts its own compiler. Roslyn 5.0 crashes during nullable analysis
+       of partially bound extension calls (dotnet/roslyn#80621). -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Moq.Tool'">
+    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.3.0" />
+    <PackageVersion Update="Microsoft.CodeAnalysis.CSharp.Workspaces;Microsoft.CodeAnalysis.CSharp.Features;Microsoft.CodeAnalysis.VisualBasic.Workspaces" Version="5.3.0" />
   </ItemGroup>
 
   <ItemGroup Label="Tests">

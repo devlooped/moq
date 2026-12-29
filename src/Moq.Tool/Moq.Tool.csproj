@@ -16,6 +16,9 @@
     <PackageReference Include="Microsoft.Build.Locator" />
     <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
+    <!-- Keep the transitive Roslyn dependencies of Moq.CodeFixes on the tool's version. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Features" />
+    <PackageReference Include="Microsoft.CodeAnalysis.VisualBasic.Workspaces" />
     <ProjectReference Include="..\Moq.CodeFixes\Moq.CodeFixes.csproj" Pack="false" />
   </ItemGroup>
 

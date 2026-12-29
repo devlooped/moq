@@ -137,8 +137,15 @@ static class Program
 
         var fileCount = files.Count == 1 ? "1 file" : $"{files.Count} files";
         var fixCount = fixes == 1 ? "1 fix" : $"{fixes} fixes";
-        Console.WriteLine($"{fileCount}, {fixCount} {(dryRun ? "proposed" : "applied")}, {manual.Count} remaining.");
-        return failed ? 1 : manual.Count == 0 ? 0 : 2;
+        var summary = $"{fileCount}, {fixCount} {(dryRun ? "proposed" : "applied")}";
+        if (failed)
+        {
+            Console.Error.WriteLine($"Migration incomplete. {summary}. The total number of remaining diagnostics is unknown.");
+            return 1;
+        }
+
+        Console.WriteLine($"{summary}, {manual.Count} remaining.");
+        return manual.Count == 0 ? 0 : 2;
 
         async Task MigrateAsync(string input)
         {
@@ -148,15 +155,17 @@ static class Program
             else
                 await workspace.OpenSolutionAsync(input);
 
-            var loadFailures = workspace.Diagnostics.Where(d => d.Kind == WorkspaceDiagnosticKind.Failure).ToList();
+            var loadFailures = workspace.Diagnostics.Count(d => d.Kind == WorkspaceDiagnosticKind.Failure);
             if (verbose)
             {
                 foreach (var diagnostic in workspace.Diagnostics)
                     Console.Error.WriteLine(diagnostic);
             }
-            else if (loadFailures.Count > 0)
+            if (loadFailures > 0)
             {
-                Console.Error.WriteLine($"Warning: {loadFailures.Count} MSBuild workspace load failure(s); continuing with loaded C# projects (use --verbose for details).");
+                Console.Error.WriteLine($"Warning: {loadFailures} MSBuild workspace load failure(s). " +
+                    "Migration may be incomplete. Counts cover loaded C# projects only." +
+                    (verbose ? "" : " Use --verbose for details."));
             }
 
             var solution = workspace.CurrentSolution;

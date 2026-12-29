@@ -115,6 +115,49 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task MigratesVerificationWithPartiallyBoundExtensionInNullableCode()
+    {
+        var source = await CreateProject("Tests");
+        // Roslyn 5.0 can crash during nullable analysis when extension lookup
+        // discards a file-local candidate declared in another syntax tree.
+        File.WriteAllText(Path.Combine(directory.FullName, "Tests", "Extensions.cs"), """
+            file static class Extensions
+            {
+                public static void Once(this object value) { }
+            }
+            """);
+        File.WriteAllText(source, """
+            using Moq;
+            public interface IService { void Read(); }
+            class Tests
+            {
+                void Check(Mock<IService> mock)
+                {
+                    missing.Once();
+                    mock.Verify(x => x.Read(), Times.Once);
+                }
+            }
+            """);
+
+        var report = await Dotnet(Tool, "migrate", "Tests");
+        Assert.Contains("1 file, 2 fixes applied, 0 remaining", report);
+        var migrated = File.ReadAllText(source);
+        Assert.Contains("missing.Once();", migrated);
+        Assert.Contains("mock.Verify.Read().Once();", migrated);
+    }
+
+    [Fact]
+    public async Task ReportsIncompleteMigrationWhenAnInputFails()
+    {
+        File.WriteAllText(Path.Combine(directory.FullName, "Broken.slnx"), "<Solution>");
+
+        var report = await Dotnet(1, Tool, "migrate");
+        Assert.Contains("Broken.slnx", report);
+        Assert.Contains("Migration incomplete", report);
+        Assert.DoesNotContain("0 remaining", report);
+    }
+
+    [Fact]
     public async Task RejectsMissingInputsAndInvalidOptions()
     {
         Assert.Contains("No .sln", await Dotnet(1, Tool));
@@ -139,6 +182,7 @@ public class MigrationTests : IDisposable
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
                 <TargetFramework>net10.0</TargetFramework>
+                <Nullable>enable</Nullable>
               </PropertyGroup>
               <ItemGroup>
                 <PackageReference Include="Moq" Version="4.20.72" />
