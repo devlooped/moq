@@ -16,6 +16,13 @@ them. Pass a solution, project or directory to limit the scope. Without a path
 the tool processes all solutions in the current directory. It rewrites C#
 source and leaves package versions and project settings to you.
 
+The tool exits with code `0` when no migration diagnostics remain. If any
+require manual changes, it lists their locations and exits with code `2`.
+If an input fails, the tool exits with code `1` and the remaining count is
+unknown. Counts cover only loaded projects. For MSBuild workspace load
+failures, use `--verbose` to identify missing build prerequisites and rerun
+after fixing them.
+
 **MOQ100** identifies an obsolete Moq 4 API. Use the Moq code fix on a call,
 document, project or solution. Review any remaining diagnostics, select Moq 5
 and C# 14 or later, then build and run your tests. Check sequence exhaustion

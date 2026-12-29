@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Moq.CodeFixes;
 
@@ -48,40 +47,11 @@ static class Migration
     {
         var compilation = await project.GetCompilationAsync()
             ?? throw new InvalidOperationException($"Cannot compile {project.FilePath}.");
-        var diagnostics = await RunAnalyzersAsync(compilation);
+        var diagnostics = await compilation.WithAnalyzers(Analyzers).GetAnalyzerDiagnosticsAsync();
         if (diagnostics.FirstOrDefault(d => d.Id == "AD0001") is { } failure)
-        {
-            if (compilation.Options is CSharpCompilationOptions { NullableContextOptions: not NullableContextOptions.Disable } csOptions &&
-                failure.GetMessage().Contains("NullReferenceException", StringComparison.Ordinal))
-            {
-                diagnostics = await RunAnalyzersAsync(compilation.WithOptions(
-                    csOptions.WithNullableContextOptions(NullableContextOptions.Disable)));
-                if (diagnostics.FirstOrDefault(d => d.Id == "AD0001") is { } retryFailure)
-                    throw new InvalidOperationException(retryFailure.ToString());
-            }
-            else
-            {
-                throw new InvalidOperationException(failure.ToString());
-            }
-        }
+            throw new InvalidOperationException(failure.ToString());
 
         return [.. diagnostics.Where(d => IsMigration(d.Id))];
-
-        static async Task<ImmutableArray<Diagnostic>> RunAnalyzersAsync(Compilation target)
-        {
-            try
-            {
-                return await target.WithAnalyzers(Analyzers).GetAnalyzerDiagnosticsAsync();
-            }
-            catch (NullReferenceException) when (target.Options is CSharpCompilationOptions { NullableContextOptions: not NullableContextOptions.Disable } csOptions)
-            {
-                // Roslyn's NullableWalker can throw on partially bound Moq 4 calls after bumping to Moq 5.
-                return await target
-                    .WithOptions(csOptions.WithNullableContextOptions(NullableContextOptions.Disable))
-                    .WithAnalyzers(Analyzers)
-                    .GetAnalyzerDiagnosticsAsync();
-            }
-        }
     }
 
     static async Task<Solution?> FixBatchAsync(Project project, ImmutableArray<Diagnostic> diagnostics)
