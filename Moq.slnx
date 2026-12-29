@@ -12,6 +12,8 @@
   <Project Path="src/Moq.CompiledProxy.UnitTests/Moq.CompiledProxy.UnitTests.csproj" />
   <Project Path="src/Moq.CompiledProxy/Moq.CompiledProxy.csproj" />
   <Project Path="src/Moq.Tests/Moq.Tests.csproj" />
+  <Project Path="src/Moq.Tool.Tests/Moq.Tool.Tests.csproj" />
+  <Project Path="src/Moq.Tool/Moq.Tool.csproj" />
   <Project Path="src/Moq.Vsix/Moq.Vsix.csproj" />
   <Project Path="src/Moq/Moq.csproj" />
 </Solution>

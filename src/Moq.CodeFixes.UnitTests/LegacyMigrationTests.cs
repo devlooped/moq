@@ -1,0 +1,355 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CodeActions;
+using Microsoft.CodeAnalysis.CodeFixes;
+using Xunit;
+
+namespace Moq.CodeFixes.UnitTests;
+
+public class LegacyMigrationTests
+{
+    static readonly LegacyApiAnalyzer Analyzer = new();
+    static readonly LegacyApiCodeFixProvider Fixer = new();
+
+    static Task<Document> Create(string body) => CodeFixTester.CreateDocumentAsync(
+        Samples.Test(body, "using Moq; using Moq.Protected; using System.Threading.Tasks;")
+            .Replace("int Mode {", "T Echo<T>(T value); void LogState<TState>(int level, TState state, System.Func<TState, string> formatter); bool Ready { get; } ICalculator Child { get; } ICalculator? MaybeChild { get; } Task<int> GetAsync(); int Accept(ICalculator other); int AcceptSet(WrappedSet value); void OnCreated(int id); int Mode {")
+            + "\nclass Other { public void Setup(int n) {} public void Verify() {} }\ninterface ISubCalculator : ICalculator {}\npublic interface IExtra { int Ping(); }\npublic struct WrappedItem {}\npublic struct WrappedSet { public static implicit operator WrappedSet(WrappedItem item) => default; }");
+
+    [Fact]
+    public void LegacyCallsThrowActionableErrorsWithoutAnalyzer()
+    {
+        var error = Assert.Throws<NotSupportedException>(() => It.IsAny<int>());
+        Assert.Contains("dnx dotnet-moq migrate", error.Message);
+        Assert.Throws<NotSupportedException>(() => new MockSequence());
+        Assert.Throws<NotSupportedException>(() => Mock.Of<IDisposable>(m => m != null));
+    }
+
+    [Fact]
+    public async Task VerifyPropertyAndLegacyMethodsCoexist()
+    {
+        var document = await Create("""
+            mock.Verify.Compute(Arg<int>.Equal(1)).Once();
+            mock.Verify(x => x.Compute(1), Times.Once);
+            mock.Verify();
+            """);
+        Assert.Empty(await document.GetErrorsAsync());
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        Assert.Equal(new[] { "Verify", "Once", "Verify" }, diagnostics.Select(d =>
+            d.Location.SourceTree!.GetText().ToString(d.Location.SourceSpan)));
+        Assert.All(diagnostics, d =>
+        {
+            Assert.Equal("MOQ100", d.Id);
+            Assert.Equal(DiagnosticSeverity.Error, d.Severity);
+        });
+    }
+
+    [Fact]
+    public async Task DoesNotFlagLiveOrUnrelatedApis()
+    {
+        var document = await Create("""
+            mock.VerifyAll();
+            mock.VerifyNoOtherCalls();
+            mock.Compute(Arg<int>.Any).Returns(1).Verifiable();
+            mock.Verify.Compute(Arg<int>.Equal(1)).Occurs(Moq.Sdk.Times.Once);
+            Mock.Of<ICalculator>(m => m.Compute(Arg<int>.Equal(2)).Returns(3));
+            var sub = new Mock<ISubCalculator>();
+            var view = sub.As<ICalculator>();
+            var other = new Other();
+            other.Setup(1);
+            other.Verify();
+            """);
+        Assert.Empty(await document.GetDiagnosticsAsync(Analyzer));
+    }
+
+    [Theory]
+    [InlineData("mock.Setup(m => m.Compute(It.IsAny<int>())).Returns(2);", "mock.Compute(Arg<int>.Any).Returns(2)")]
+    [InlineData("mock.Setup(m => m.Echo(1)).Returns(3);", "mock.Echo<int>(1).Returns(3)")]
+    [InlineData("mock.Setup(m => m.Log(It.IsAny<int>())).Returns(1);", "mock.Log(Arg<object>.IsOfType<int>())")]
+    [InlineData("mock.Setup(m => m.Mode).Returns(3);", "mock.Mode = 3")]
+    [InlineData("mock.SetupGet(m => m.Mode).Returns(() => 3);", "mock.Mode.Get().Returns(() => 3)")]
+    [InlineData("mock.SetupSet(m => m.Mode = 4);", "mock.Mode.Set(4)")]
+    [InlineData("mock.Setup(m => m[\"key\"]).Returns(4);", "mock.Item(\"key\").Get().Returns(4)")]
+    [InlineData("mock.SetupSequence(m => m.GetAsync()).ReturnsAsync(1).ThrowsAsync(new System.Exception());", "mock.GetAsync().Returns(1).Then().Throws(")]
+    [InlineData("mock.SetupSequence(m => m.Store(\"x\", 1)).Pass().Throws<System.Exception>();", "mock.Store(\"x\", 1).Returns().Then().Throws(")]
+    [InlineData("mock.Setup(m => m.GetAsync()).ReturnsAsync(() => 4);", "mock.GetAsync().Returns(() => 4)")]
+    [InlineData("mock.Setup(m => m.GetAsync()).ThrowsAsync<System.InvalidOperationException>();", "mock.GetAsync().Throws<System.InvalidOperationException>()")]
+    [InlineData("mock.SetupSequence(m => m.GetAsync()).ReturnsAsync(1).ThrowsAsync<System.InvalidOperationException>();", "mock.GetAsync().Returns(1).Then().Throws(() => new System.InvalidOperationException())")]
+    [InlineData("mock.Setup(m => m.Store(It.IsAny<string>(), It.IsAny<int>())).Callback<string, int>((k, v) => { });", "mock.Store(Arg<string>.Any, Arg<int>.Any).Callback((k, v) => { })")]
+    [InlineData("mock.Setup(m => m.Echo<string>(It.IsAny<string>())).Returns<string>(null);", "mock.Echo<string>(Arg<string>.Any).Returns((string)null)")]
+    [InlineData("mock.Setup(m => m.Log(It.Is<string>(s => s.Length > 0))).Returns(1);", "mock.Log(Arg<object>.Is(value => value is string s && (s.Length > 0))).Returns(1)")]
+    [InlineData("mock.Setup(m => m.Log(It.Is<string>(_ => true))).Returns(1);", "mock.Log(Arg<object>.Is(value => value is string)).Returns(1)")]
+    [InlineData("mock.Setup(m => m.Log(It.IsNotNull<string>())).Returns(1);", "mock.Log(Arg<object>.Is(value => value is string)).Returns(1)")]
+    [InlineData("ICalculator other = mock.Object; mock.Setup(m => m.Accept(other)).Returns(1);", "mock.Accept(Arg<global::ICalculator>.Equal(other)).Returns(1)")]
+    [InlineData("WrappedItem item = default; mock.Setup(m => m.AcceptSet(item)).Returns(1);", "mock.AcceptSet(Arg<global::WrappedSet>.Equal(item)).Returns(1)")]
+    [InlineData("mock.Setup(m => m.MaybeChild!.Mode).Returns(7);", "mock.MaybeChild.Mode = 7")]
+    [InlineData("bool ok = true; mock.Verify(m => m.Compute(1), ok ? Times.Once() : Times.Never());", "mock.Verify.Compute(Arg<int>.Equal(1)).Exactly(ok ? 1 : 0)")]
+    [InlineData("mock.Setup(m => m.OnCreated(1));", "global::ICalculator.OnCreated(mock, 1)")]
+    [InlineData("var repo = new MockRepository(); var created = repo.Create<ICalculator>();", "repo.Of<ICalculator>()")]
+    [InlineData("var configured = mock.SetupAllProperties();", "var configured = mock;")]
+    [InlineData("mock.Verify(m => m.Compute(1), Times.Once);", "mock.Verify.Compute(Arg<int>.Equal(1)).Once()")]
+    [InlineData("mock.Verify(m => m.Compute(1), Times.Never(), \"why\");", "mock.Verify.Compute(Arg<int>.Equal(1)).Never(\"why\")")]
+    [InlineData("mock.Verify(m => m.Compute(1), \"why\");", "mock.Verify.Compute(Arg<int>.Equal(1)).AtLeastOnce(\"why\")")]
+    [InlineData("mock.VerifyGet(m => m.Mode, Times.Exactly(3));", "mock.Verify.Mode.Get().Exactly(3)")]
+    [InlineData("mock.VerifySet(m => m.Mode = 2);", "mock.Verify.Mode.Set(2).AtLeastOnce()")]
+    [InlineData("mock.Verify();", "Verify.Called(mock)")]
+    [InlineData("mock.Verify(m => m.Store(\"a\", 1), Times.AtMostOnce);", ".AtMostOnce()")]
+    [InlineData("mock.Verify(m => m.Store(\"a\", 1), Times.AtLeast(2));", ".AtLeast(2)")]
+    [InlineData("mock.Verify(m => m.Store(\"a\", 1), Times.Between(1, 4, Range.Inclusive));", ".Between(1, 4)")]
+    [InlineData("mock.Verify(m => m.Child.Store(\"a\", 1));", "mock.Verify.Child.Store(\"a\", 1).AtLeastOnce()")]
+    [InlineData("mock.SetReturnsDefault<int>(10);", "mock.DefaultValue.Register<int>(() => 10)")]
+    [InlineData("mock.Invocations.Clear();", "mock.Sdk.Invocations.Clear()")]
+    [InlineData("mock.SetupProperty(m => m.Mode, 5);", "mock.Object.Mode = 5")]
+    [InlineData("mock.Raise(m => m.Changed += null, System.EventArgs.Empty);", "mock.Changed.Raise(System.EventArgs.Empty)")]
+    [InlineData("mock.SetupAdd(m => m.Changed += It.IsAny<System.EventHandler>()).Callback(() => { });", "mock.Changed.OnSubscribe(")]
+    [InlineData("mock.SetupAdd(m => m.Changed += It.IsAny<System.EventHandler>()).Callback<System.EventHandler>(h => { });", "mock.Changed.OnSubscribe<System.EventHandler>(h => { })")]
+    [InlineData("mock.VerifyAdd(m => m.Changed += It.IsAny<System.EventHandler>(), Times.Once());", "mock.Verify.Changed.Add().Once()")]
+    [InlineData("System.EventHandler h = (_, _) => { }; mock.VerifyAdd(m => m.Changed += h, Times.Once());", "mock.Verify.Changed.Add(h).Once()")]
+    [InlineData("mock.VerifyRemove(m => m.Changed -= It.IsAny<System.EventHandler>(), Times.Never());", "mock.Verify.Changed.Remove().Never()")]
+    [InlineData("mock.Verify(m => m.LogState(1, It.Is<It.IsAnyType>((v, t) => v.ToString() == \"x\"), It.IsAny<System.Func<It.IsAnyType, string>>()), Times.Once());", "mock.Verify.LogState<global::Moq.AnyType>(1, Arg<AnyType>.IsWithType((v, t) => v.ToString() == \"x\"), Arg<System.Func<AnyType, string>>.Any).Once()")]
+    [InlineData("mock.Setup(m => m.Echo(It.IsAny<It.IsValueType>()));", "mock.Echo<global::Moq.AnyValueType>(Arg<AnyValueType>.Any)")]
+    [InlineData("mock.Setup(m => m.Echo(It.IsAny<It.IsSubtype<System.Exception>>()));", "mock.Echo<global::Moq.Subtype<global::System.Exception>>(Arg<Subtype<System.Exception>>.Any)")]
+    [InlineData("int v; mock.Setup(m => m.Parser.TryParse(\"a\", out v)).Returns(true).Verifiable();", "mock.Parser.TryParse(\"a\", out _).Returns((string moqParam0, out int moqParam1) => { moqParam1 = default!; return true; }).Verifiable()")]
+    [InlineData("var x = Mock.Of<ICalculator>(m => m.Ready && m.Compute(1) == 2);", "m.Ready.Get().Returns(true); m.Compute(Arg<int>.Equal(1)).Returns(2);")]
+    [InlineData("var x = new MockRepository().OneOf<ICalculator>(m => m.Mode == 1);", ".Of<ICalculator>(m => m.Mode.Get().Returns(1))")]
+    [InlineData("var x = Mock.Of<ICalculator>(m => m.Child == Mock.Of<ICalculator>(c => !c.Ready));", "m.Child.Get().Returns(Mock.Of<ICalculator>(c => c.Ready.Get().Returns(false)))")]
+    [InlineData("var x = new Mock<Other>(() => new Other());", "new Mock<Other>()")]
+    [InlineData("mock.Setup(m => m.Store(It.IsRegex(\"abc\"), It.IsInRange(1, 2, Range.Inclusive)));", "mock.Store(Arg.Matches(\"abc\"), Arg.IsInRange(1, 2))")]
+    [InlineData("mock.Setup(m => m.Store(It.IsNotNull<string>(), It.Is<int>(n => n > 0)));", "Arg<string>.IsNotNull, Arg<int>.Is(n => n > 0)")]
+    [InlineData("mock.Setup(m => m.Compute(Match.Create<int>(i => i > 0)));", "Arg<int>.From(")]
+    [InlineData("mock.Setup(m => m.Store(It.IsIn(\"one\", \"two\"), It.IsNotIn(1, 2)));", "Arg<string>.In(\"one\", \"two\"), Arg<int>.NotIn(1, 2)")]
+    [InlineData("int v = 4; mock.Setup(m => m.Parser.TryParse(\"a\", out v)).Returns(true);", "mock.Parser.TryParse(\"a\", out _).Returns(")]
+    [InlineData("int a = 0; mock.Setup(m => m.TryAdd(ref a, ref It.Ref<int>.IsAny, out It.Ref<int?>.IsAny));", "mock.TryAdd(ref moqArg0, ref moqArg1, out _)")]
+    public async Task MigratesAndRecompiles(string before, string expected)
+    {
+        var document = await Create(before);
+        Assert.Empty(await document.GetErrorsAsync());
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        Assert.NotEmpty(diagnostics);
+        var after = await Apply(document, diagnostics[0]);
+        Assert.Contains(expected, after);
+        await Check(after);
+    }
+
+    [Theory]
+    [InlineData(FixAllScope.Document)]
+    [InlineData(FixAllScope.Project)]
+    [InlineData(FixAllScope.Solution)]
+    public async Task BatchFixesNestedAndIndependentCalls(FixAllScope scope)
+    {
+        var document = await Create("""
+            mock.SetupAllProperties();
+            mock.SetupProperty(x => x.Mode);
+            mock.Setup(x => x.Compute(It.IsAny<int>())).Returns(42);
+            mock.Verify(x => x.Compute(2), Times.Once());
+            """);
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        var context = new FixAllContext(document, Fixer, scope, nameof(LegacyApiCodeFixProvider),
+            Fixer.FixableDiagnosticIds, new Provider(diagnostics), CancellationToken.None);
+        var action = await Fixer.GetFixAllProvider().GetFixAsync(context);
+        var after = await Result(document, action!);
+        Assert.Contains("mock.Verify.Compute(Arg<int>.Equal(2)).Once()", after);
+        Assert.Contains("mock.Compute(Arg<int>.Any).Returns(42)", after);
+        Assert.DoesNotContain("mock.Setup", after);
+        await Check(after);
+    }
+
+    [Fact]
+    public async Task MigratesFileWithoutUsingMoqDirective()
+    {
+        var source = """
+            public interface IService { int Read(string key); }
+            class Holder { public Moq.IMock<IService> Service { get; } = new Moq.Mock<IService>(); }
+            class Tests
+            {
+                void Run(Holder holder)
+                {
+                    holder.Service.Setup(x => x.Read("a")).Returns(1);
+                }
+            }
+            """;
+        var document = await CodeFixTester.CreateDocumentAsync(source);
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        Assert.NotEmpty(diagnostics);
+        var after = await Apply(document, diagnostics[0]);
+        Assert.Contains("using Moq;", after);
+        Assert.Contains("holder.Service.Read(\"a\").Returns(1)", after);
+        await Check(after);
+    }
+
+    [Fact]
+    public async Task BatchHoistsAsInterfacesOntoMockCreation()
+    {
+        var document = await Create("""
+            var local = new Mock<ICalculator>();
+            local.As<IExtra>();
+            local.As<IExtra>().Setup(x => x.Ping()).Returns(7);
+            """);
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        var context = new FixAllContext(document, Fixer, FixAllScope.Document, nameof(LegacyApiCodeFixProvider),
+            Fixer.FixableDiagnosticIds, new Provider(diagnostics), CancellationToken.None);
+        var action = await Fixer.GetFixAllProvider().GetFixAsync(context);
+        var after = await Result(document, action!);
+        Assert.Contains("new Mock<ICalculator, IExtra>()", after);
+        Assert.Contains("local.As<IExtra>().Ping().Returns(7)", after);
+        await Check(after);
+    }
+
+    [Fact]
+    public async Task MigratesDynamicTimesAndConditionalSetupAllPropertiesAndEventThrows()
+    {
+        var document = await Create("""
+            var helper = new System.Action<Mock<ICalculator>, Times>((m, t) =>
+            {
+                m.Verify(x => x.Add(1, 2), t);
+            });
+            helper(mock, Times.AtLeastOnce());
+            helper(mock, Times.Never());
+            var cond = true;
+            if (cond)
+                mock.SetupAllProperties();
+            mock.SetupRemove(x => x.Changed -= It.IsAny<System.EventHandler>()).Throws(new System.InvalidOperationException("boom"));
+            var chained = new Mock<ICalculator>().As<IExtra>();
+            """);
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        var context = new FixAllContext(document, Fixer, FixAllScope.Document, nameof(LegacyApiCodeFixProvider),
+            Fixer.FixableDiagnosticIds, new Provider(diagnostics), CancellationToken.None);
+        var action = await Fixer.GetFixAllProvider().GetFixAsync(context);
+        var after = await Result(document, action!);
+        Assert.Contains("global::Moq.Sdk.Times", after);
+        Assert.Contains("m.Verify.Add(1, 2).Occurs(t)", after);
+        Assert.Contains("global::Moq.Sdk.Times.AtLeastOnce", after);
+        Assert.Contains("global::Moq.Sdk.Times.Never", after);
+        Assert.Contains("mock.Changed.OnUnsubscribe(() => throw new System.InvalidOperationException(\"boom\"))", after);
+        Assert.Contains("new Mock<ICalculator, IExtra>().As<IExtra>()", after);
+        await Check(after);
+    }
+
+    [Fact]
+    public async Task MigratesProtectedSetupsAndVerificationsOnNet10Plus()
+    {
+        var source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Moq;
+            using Moq.Protected;
+
+            public abstract class HandlerBase
+            {
+                protected abstract Task<string> SendAsync(string request, CancellationToken cancellationToken);
+                protected virtual void Dispose(bool disposing) { }
+                protected virtual int Secret { get; set; }
+                protected virtual int Step(int n) => n;
+            }
+
+            public class Tests
+            {
+                public void Run()
+                {
+                    var handler = new Mock<HandlerBase>();
+                    handler.Protected()
+                        .Setup<Task<string>>("SendAsync", ItExpr.Is<string>(s => s.Length > 0), ItExpr.IsAny<CancellationToken>())
+                        .ReturnsAsync("ok");
+                    handler.Protected()
+                        .Setup<Task<string>>("SendAsync", ItExpr.IsAny<string>(), ItExpr.IsAny<CancellationToken>())
+                        .Returns<string, CancellationToken>((req, _) => Task.FromResult(req));
+                    handler.Protected()
+                        .Setup("Dispose", ItExpr.IsAny<bool>())
+                        .Throws(new InvalidOperationException("nope"));
+                    handler.Protected()
+                        .SetupGet<int>("Secret")
+                        .Returns(7);
+                    handler.Protected()
+                        .SetupSet<int>("Secret", 9);
+                    handler.Protected()
+                        .SetupSequence<int>("Step", ItExpr.IsAny<int>())
+                        .Returns(1)
+                        .Returns(2);
+                    handler.Protected().Verify("SendAsync", Times.Once(), ItExpr.IsAny<string>(), ItExpr.IsAny<CancellationToken>());
+                    handler.Protected().VerifyGet<int>("Secret", Times.Once());
+                    handler.Protected().VerifySet<int>("Secret", Times.Once(), 9);
+                }
+            }
+            """;
+        var document = await CodeFixTester.CreateDocumentAsync(source);
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        Assert.NotEmpty(diagnostics);
+#if NET10_0_OR_GREATER
+        var context = new FixAllContext(document, Fixer, FixAllScope.Document, nameof(LegacyApiCodeFixProvider),
+            Fixer.FixableDiagnosticIds, new Provider(diagnostics), CancellationToken.None);
+        var action = await Fixer.GetFixAllProvider().GetFixAsync(context);
+        Assert.NotNull(action);
+        var after = await Result(document, action!);
+        Assert.DoesNotContain("using Moq.Protected;", after);
+        Assert.Contains("handler.SendAsync(Arg<string>.Is(s => s.Length > 0), Arg<CancellationToken>.Any).Returns(\"ok\")", after);
+        Assert.Contains("handler.SendAsync(Arg<string>.Any, Arg<CancellationToken>.Any).Returns((req, _) => Task.FromResult(req))", after);
+        Assert.Contains("handler.Dispose(Arg<bool>.Any).Throws(new InvalidOperationException(\"nope\"))", after);
+        Assert.Contains("handler.Secret = 7", after);
+        Assert.Contains("handler.Secret.Set(9)", after);
+        Assert.Contains("handler.Step(Arg<int>.Any).Returns(1).Then().Returns(2)", after);
+        Assert.Contains("handler.Verify.SendAsync(Arg<string>.Any, Arg<CancellationToken>.Any).Once()", after);
+        Assert.Contains("handler.Verify.Secret.Get().Once()", after);
+        Assert.Contains("handler.Verify.Secret.Set(9).Once()", after);
+        await Check(after);
+#else
+        foreach (var diagnostic in diagnostics)
+            await document.AssertNoFixAsync(Fixer, diagnostic);
+#endif
+    }
+
+    [Theory]
+    [InlineData("mock.Protected().Setup(\"Foo\");")]
+    [InlineData("mock.Setup(x => x.GetAsync()).ReturnsAsync(3, System.TimeSpan.Zero);")]
+    [InlineData("var repo = new MockRepository(); repo.Verify();")]
+    public async Task LeavesManualCasesIntact(string source)
+    {
+        var document = await Create(source);
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        Assert.NotEmpty(diagnostics);
+        foreach (var diagnostic in diagnostics)
+            await document.AssertNoFixAsync(Fixer, diagnostic);
+    }
+
+    static async Task<string> Apply(Document document, Diagnostic diagnostic)
+    {
+        var actions = new List<CodeAction>();
+        await Fixer.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic,
+            (action, _) => actions.Add(action), CancellationToken.None));
+        return await Result(document, Assert.Single(actions));
+    }
+
+    static async Task<string> Result(Document document, CodeAction action)
+    {
+        var operation = (await action.GetOperationsAsync(CancellationToken.None)).OfType<ApplyChangesOperation>().Single();
+        return (await operation.ChangedSolution.GetDocument(document.Id)!.GetTextAsync()).ToString();
+    }
+
+    static async Task Check(string source)
+    {
+        // Regenerate the typed setup surface from the migrated syntax.
+        var document = await CodeFixTester.CreateDocumentAsync(source);
+        var errors = await document.GetErrorsAsync();
+        Assert.True(errors.Length == 0, string.Join("\n", errors.Select(e => e.ToString())) + "\n" + source);
+        Assert.Empty(await document.GetDiagnosticsAsync(Analyzer));
+    }
+
+    sealed class Provider(Diagnostic[] diagnostics) : FixAllContext.DiagnosticProvider
+    {
+        public override Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(Project project, CancellationToken token)
+            => Task.FromResult<IEnumerable<Diagnostic>>(diagnostics);
+
+        public override Task<IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(Project project, CancellationToken token)
+            => Task.FromResult(Enumerable.Empty<Diagnostic>());
+
+        public override async Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(Document document, CancellationToken token)
+        {
+            var tree = await document.GetSyntaxTreeAsync(token);
+            return diagnostics.Where(d => d.Location.SourceTree == tree);
+        }
+    }
+}

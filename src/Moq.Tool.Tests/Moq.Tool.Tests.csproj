@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <ProjectReference Include="..\Moq.Tool\Moq.Tool.csproj" ReferenceOutputAssembly="false" OutputItemType="ToolPath" />
+  </ItemGroup>
+
+  <Target Name="RecordToolPath" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <AssemblyMetadata Include="ToolPath" Value="@(ToolPath)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

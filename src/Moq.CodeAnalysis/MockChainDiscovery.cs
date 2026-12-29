@@ -2029,6 +2029,14 @@ namespace Moq.Discovery
                             if (paramSym == null && semantic.GetSymbolInfo(id, cancellation).Symbol is IParameterSymbol sym)
                                 paramSym = sym;
 
+                            // Before generation the typed calls in Mock.Of(m => m.Child.Run()...)
+                            // don't bind. With the v4 predicate fallback the inferred parameter
+                            // can be the contract itself. Recover the configure action's receiver.
+                            if (lambda.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax factory } &&
+                                factory.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Of" } &&
+                                ConfigureContract(semantic.GetSymbolInfo(factory, cancellation)) is { } contract)
+                                return new ChainValue(contract, ChainMode.RootSetup, id);
+
                             if (paramSym != null)
                             {
                                 var key = ((ISymbol)paramSym, cur.SpanStart);
@@ -2549,6 +2557,25 @@ namespace Moq.Discovery
                     new CallArguments(args, 1), isElementAccess: false, inv);
             }
 
+            INamedTypeSymbol? ConfigureContract(SymbolInfo info)
+            {
+                if (info.CandidateReason == CandidateReason.OverloadResolutionFailure)
+                {
+                    foreach (var candidate in info.CandidateSymbols)
+                    {
+                        if (candidate is IMethodSymbol
+                            {
+                                ContainingType.Name: "Mock" or "MockRepository",
+                                Parameters.Length: 2, ReturnType: INamedTypeSymbol contract
+                            } factory &&
+                            factory.Parameters[0].Name == "configure" && index.IsMockGeneratorMethod(factory) &&
+                            index.CanMockRoot(contract))
+                            return contract;
+                    }
+                }
+                return null;
+            }
+
             ChainValue EvaluateRootFactoryInvocation(InvocationExpressionSyntax inv, SimpleNameSyntax nameSyntax)
             {
                 var name = nameSyntax.Identifier.ValueText;
@@ -2593,22 +2620,13 @@ namespace Moq.Discovery
                 if (info.Symbol is not IMethodSymbol method)
                 {
                     // Typed setups inside the configure lambda don't bind until we emit them.
-                    // Stunts needs a bound method for instance calls, so supply the root here.
-                    if (name != "Of" || info.CandidateReason != CandidateReason.OverloadResolutionFailure)
+                    // Supply the proxy root for both static and repository factories.
+                    if (name != "Of" || ConfigureContract(info) is not { } contract)
                         return default;
 
-                    foreach (var candidate in info.CandidateSymbols)
-                    {
-                        if (candidate is not IMethodSymbol { Parameters.Length: 2, ReturnType: INamedTypeSymbol contract } factory ||
-                            factory.ContainingType.Name != "MockRepository" || factory.Parameters[0].Name != "configure" ||
-                            !index.IsMockGeneratorMethod(factory))
-                            continue;
-
-                        RecordSetupType(contract, isChild: false);
-                        RecordProxyCandidate(inv, contract, isChild: false);
-                        return new ChainValue(contract, ChainMode.DirectMock, inv);
-                    }
-                    return default;
+                    RecordSetupType(contract, isChild: false);
+                    RecordProxyCandidate(inv, contract, isChild: false);
+                    return new ChainValue(contract, ChainMode.DirectMock, inv);
                 }
 
                 if (ChainCompilationIndex.TryUnwrapMockOrVerifyType(method.ReturnType, out var mockedType, out var isVerify) &&
