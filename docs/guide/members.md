@@ -69,7 +69,8 @@ var fired = false;
 var subscriptions = 0;
 
 calc.TurnedOn.OnSubscribe(() => subscriptions++);
-calc.Object.TurnedOn += (_, _) => fired = true;
+EventHandler handler = (_, _) => fired = true;
+calc.Object.TurnedOn += handler;
 
 Assert.Equal(1, subscriptions);
 Assert.Equal(1, calc.TurnedOn.Subscribers);
@@ -81,9 +82,33 @@ Assert.True(fired);
 // Automatically raise after a setup succeeds
 calc.TurnOn().Raises(calc.TurnedOn);
 calc.Object.TurnOn();
+
+calc.Object.TurnedOn -= handler;
+calc.Verify.TurnedOn.Add().Once();
+calc.Verify.TurnedOn.Remove(handler).Once("expected cleanup");
+```
+
+`Add()` and `Remove()` count every recorded `+=` and `-=` call, including a null
+handler or an attempt to remove an absent handler. Pass a delegate or a matcher
+such as `Arg<EventHandler>.Is(h => h?.Target == view)` to narrow the assertion.
+For an event declared as `EventHandler?`, use `Arg<EventHandler?>`. These
+assertions support the same [counts and ordering](verification.md) as methods.
+
+Hooks run in registration order after a non-null handler is added or successfully
+removed. Specify the event's delegate type to inspect the handler or throw from
+a hook. Exceptions propagate to the caller after the subscription has changed.
+
+```csharp
+EventHandler? observed = null;
+calc.TurnedOn
+    .OnSubscribe<EventHandler>(h => observed = h)
+    .OnUnsubscribe((EventHandler h) => Assert.Same(observed, h));
 ```
 
 For generic `EventHandler<TEventArgs>` or custom delegate events, `.Raise(...)`
 and `.Raises(...)` accept the typed payload directly — or a factory that computes
 the event payload from the invocation arguments. If an event name collides with a
-member on `IMock`, access it via `mock.Event("EventName")`.
+member on the mock, append `Event` to its name and qualify it with the declaring
+type, as in `IView.OnceEvent(mock).Raise()` and `IView.OnceEvent(mock.Verify).Add().Once()`.
+If the contract already declares that name, Moq appends `_` until it is unique.
+For a name known only at run time, `mock.Event("EventName")` returns an untyped handle.

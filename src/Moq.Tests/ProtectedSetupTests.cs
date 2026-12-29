@@ -162,9 +162,13 @@ public class ProtectedSetupTests
         var mock = new Mock<Store>();
         var calls = 0;
         EventHandler handler = (_, _) => calls++;
+        mock.Changed.OnSubscribe<EventHandler>(h => Assert.Same(handler, h));
+        mock.Verify.Changed.Add().Never();
         mock.Object.Subscribe(handler);
         mock.Changed.Raise();
         mock.Object.Unsubscribe(handler);
+        mock.Verify.Changed.Add(handler).Once();
+        mock.Verify.Changed.Remove().Once();
         mock.Changed.Raise();
         Assert.Equal(1, calls);
     }

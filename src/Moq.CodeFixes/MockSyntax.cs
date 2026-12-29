@@ -125,7 +125,7 @@ namespace Moq.CodeFixes
         }
 
         public static bool IsVerification(ITypeSymbol type)
-            => type.Name is "Verification" or "VerificationProperty" or "WritableVerificationProperty" &&
+            => type.Name is "Verification" or "VerificationProperty" or "WritableVerificationProperty" or "VerificationEvent" &&
                IsMoqNamespace(type.ContainingNamespace);
 
         static bool ImplementsISetup(ITypeSymbol type)

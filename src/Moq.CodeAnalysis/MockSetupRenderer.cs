@@ -76,6 +76,15 @@ namespace Moq.CodeAnalysis
 
         internal static bool IsFluentName(string name) => fluentNames.Contains(name);
 
+        // A delegate-valued event wins invocation lookup over a same-named static extension.
+        internal static string QualifiedEventName(IEventSymbol member)
+        {
+            var name = member.Name + "Event";
+            while (!member.ContainingType.GetMembers(name).IsEmpty)
+                name += "_";
+            return name;
+        }
+
         [ThreadStatic]
         static BuilderPool? threadBuilders;
 
@@ -642,12 +651,8 @@ namespace Moq.CodeAnalysis
                                 RenderIndexer(indexersList[item.Index]);
                                 break;
                             case RenderItemKind.Event:
-                                if (!verify)
-                                {
-                                    members = setups;
-                                    RenderEvent(eventsList[item.Index]);
-                                }
-
+                                members = verify ? verifications : setups;
+                                RenderEvent(eventsList[item.Index]);
                                 break;
                         }
                     }
@@ -778,11 +783,8 @@ namespace Moq.CodeAnalysis
                             RenderProperty(group.Properties[i]);
                         for (var i = 0; i < group.Indexers.Count; i++)
                             RenderIndexer(group.Indexers[i]);
-                        if (!verify)
-                        {
-                            for (var i = 0; i < group.Events.Count; i++)
-                                RenderEvent(group.Events[i]);
-                        }
+                        for (var i = 0; i < group.Events.Count; i++)
+                            RenderEvent(group.Events[i]);
                     }
 
                     TrimBlankLines(members);
@@ -1858,23 +1860,45 @@ namespace Moq.CodeAnalysis
             void RenderEvent(EventPlan plan)
             {
                 var @event = plan.Event;
-                var handleType = Alias(GetEventHandleType(@event));
+                var handler = ctx.FormatType(@event.Type);
+                var handleType = Alias(verify ? "global::Moq.VerificationEvent<" + handler + ">" : GetEventHandleType(@event));
                 var escapedName = Escape(@event.Name);
 
-                AppendDocs(@event, "Gets the event handle for <c>", "</c>.", plan.Obsolete);
+                AppendDocs(@event, verify ? "Verifies subscriptions and unsubscriptions to <c>" : "Gets the event handle for <c>", "</c>.", plan.Obsolete);
                 AppendModifiers();
-                members.Append(handleType).Append(' ').Append(escapedName);
+                members.Append(handleType).Append(' ').Append(qualified ? QualifiedEventName(@event) : escapedName);
                 if (qualified)
                 {
                     members.Append('(');
                     AppendReceiverParameter(hasParameters: false);
-                    members.Append(')');
-                    members.Append('\n')
-                        .Append("                => new(").Append(self).Append(", \"").Append(@event.Name).Append("\");\n\n");
+                    members.Append(")\n                ");
                 }
                 else
+                    members.Append(' ');
+
+                if (!verify)
                 {
-                    members.Append(" => new(").Append(self).Append(", \"").Append(@event.Name).Append("\");\n\n");
+                    members.Append("=> new(").Append(self).Append(", \"").Append(@event.Name).Append("\");\n\n");
+                    return;
+                }
+
+                members.Append("=> ").Append(Factory).Append(".VerifyEvent<").Append(typeName).Append(", ")
+                    .Append(handler).Append(">(").Append(self).Append(", \"").Append(@event.Name).Append('"');
+                AppendEventAccessor(@event.AddMethod!, escapedName, " += ");
+                AppendEventAccessor(@event.RemoveMethod!, escapedName, " -= ");
+                members.Append(");\n\n");
+            }
+
+            void AppendEventAccessor(IMethodSymbol method, string escapedName, string operation)
+            {
+                members.Append(", static (target, handler) => ");
+                if (Accessor(method) is { } accessor)
+                    members.Append(accessor).Append("(target, handler)");
+                else
+                {
+                    AppendCast(members, "target", SymbolEqualityComparer.Default.Equals(method.ContainingType, type)
+                        ? null : ctx.FormatType(method.ContainingType));
+                    members.Append('.').Append(escapedName).Append(operation).Append("handler");
                 }
             }
 

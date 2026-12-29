@@ -187,6 +187,8 @@ namespace Moq.CompiledProxy.UnitTests
 
                         // Verification-only paths:
                         company.Verify.Department(9).Auditor.Report().Never();
+                        company.Verify.Department(9).Changed.Add().Never();
+                        company.Verify.Department(9).Changed.Remove(Arg.Any()).Never();
                         var verify = company.Verify;
                         verify.Department(10).Manager.Name.Get().Once();
 

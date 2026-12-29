@@ -1193,7 +1193,7 @@ namespace Moq.Discovery
             var methodLists = new Dictionary<string, List<IMethodSymbol>>(StringComparer.Ordinal);
             var indexers = new List<IPropertySymbol>();
             var events = new HashSet<string>(StringComparer.Ordinal);
-            var kinds = new Dictionary<string, byte>(StringComparer.Ordinal); // 1 = Method, 2 = Property
+            var kinds = new Dictionary<string, byte>(StringComparer.Ordinal); // 1 = Method, 2 = Property, 3 = Event
             var signatures = new HashSet<string>(StringComparer.Ordinal);
             var indexerSigs = new HashSet<string>(StringComparer.Ordinal);
             List<ISymbol>? qualified = null;
@@ -1260,8 +1260,13 @@ namespace Moq.Discovery
                         break;
 
                     case IEventSymbol ev:
-                        if (reserved.Contains(ev.Name) || kinds.ContainsKey(ev.Name) || MockSetupRenderer.IsFluentName(ev.Name))
+                        var eventHidden = reserved.Contains(ev.Name) || kinds.ContainsKey(ev.Name);
+                        if (eventHidden || MockSetupRenderer.IsFluentName(ev.Name))
                             (qualified ??= new()).Add(ev);
+                        if (eventHidden)
+                            continue;
+
+                        kinds[ev.Name] = 3;
                         events.Add(ev.Name);
                         break;
                 }
@@ -2441,7 +2446,7 @@ namespace Moq.Discovery
                 var table = index.GetMembers(receiver.ContractType);
                 if (!table.Properties.TryGetValue(name, out var prop))
                 {
-                    if (!receiver.IsAmbient && !receiver.IsVerify && table.Events.Contains(name))
+                    if (!receiver.IsAmbient && table.Events.Contains(name))
                         RecordNavigation(receiver, accessNode);
 
                     return default;
@@ -2504,7 +2509,13 @@ namespace Moq.Discovery
                 ImmutableArray<IPropertySymbol>.Builder? indexers = null;
                 foreach (var member in index.GetMembers(receiver.ContractType!).QualifiedMembers)
                 {
-                    if ((member is IPropertySymbol { IsIndexer: true } ? member.MetadataName : member.Name) != name)
+                    var qualifiedName = member switch
+                    {
+                        IPropertySymbol { IsIndexer: true } => member.MetadataName,
+                        IEventSymbol ev => MockSetupRenderer.QualifiedEventName(ev),
+                        _ => member.Name,
+                    };
+                    if (qualifiedName != name)
                         continue;
 
                     if (declaringType == null)
@@ -2521,7 +2532,7 @@ namespace Moq.Discovery
                         (methods ??= ImmutableArray.CreateBuilder<IMethodSymbol>()).Add(method);
                     else if (member is IPropertySymbol { IsIndexer: true } indexer)
                         (indexers ??= ImmutableArray.CreateBuilder<IPropertySymbol>()).Add(indexer);
-                    else if (args.Count == 1 && access.Name is IdentifierNameSyntax && !(receiver.IsVerify && member is IEventSymbol))
+                    else if (args.Count == 1 && access.Name is IdentifierNameSyntax)
                     {
                         RecordNavigation(receiver, inv);
                         return member is IPropertySymbol property ? BuildNextChainValue(property.Type, receiver, inv) : default(ChainValue);

@@ -39,6 +39,7 @@ namespace Moq.CodeFixes.UnitTests
         }
 
         [Theory]
+        [InlineData("mock.Verify.Changed.Add(Any<System.EventHandler>()).Once();")]
         [InlineData("mock.Verify.Add(Any<int>(), 2).Once();")]
         [InlineData("mock.Add(Any<int>(), 2).Returns(3);")]
         [InlineData("mock.Add(Arg.Any<int>(), 2).Returns(3);")]
@@ -93,6 +94,9 @@ namespace Moq.CodeFixes.UnitTests
         [InlineData("mock.Verify.Add(1, 2);")]
         [InlineData("_ = mock.Verify.Add(1, 2);")]
         [InlineData("_ = mock.Verify.Mode;")]
+        [InlineData("_ = mock.Verify.Changed;")]
+        [InlineData("mock.Verify.Changed.Add();")]
+        [InlineData("_ = mock.Verify.Changed.Remove(Arg.Any());")]
         [InlineData("mock.Verify.Mode.Get();")]
         [InlineData("mock.Verify.Mode.Set(42);")]
         public async Task DiscardedVerificationRequiresAnAssertion(string code)
@@ -106,6 +110,7 @@ namespace Moq.CodeFixes.UnitTests
         [Theory]
         [InlineData("mock.Verify.Add(1, 2).Once();")]
         [InlineData("var check = mock.Verify.Mode.Get(); check.Never();")]
+        [InlineData("var path = mock.Verify.Changed; path.Add(Arg.Any()).Once(); path.Remove().Never();")]
         // Valid typed setups and explicit matchers
         [InlineData("mock.Add(0, x => x > 0).Returns(42);")]
         [InlineData("mock.Add(Arg.Any(), 2).Returns(42);")]

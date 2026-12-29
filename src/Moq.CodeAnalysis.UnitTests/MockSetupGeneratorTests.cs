@@ -1022,6 +1022,56 @@ namespace Moq.CodeAnalysis.UnitTests
         }
 
         [Fact]
+        public void VerificationAloneDiscoversNestedNullableAndQualifiedEvents()
+        {
+            new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
+                """
+                #nullable enable
+                using System;
+                using Moq;
+
+                public interface IHost { IChild Child { get; } }
+                public interface IBase { event Action<string>? Changed; }
+                public interface IChild : IBase { event EventHandler? Once; }
+
+                static class Calls
+                {
+                    static void Run(IMock<IHost> host, EventHandler? handler)
+                    {
+                        host.Verify.Child.Changed.Add(Arg<Action<string>?>.Is(h => h != null)).Once();
+                        IChild.OnceEvent(host.Verify.Child).Remove(handler).Never();
+                    }
+                }
+                """), out var output);
+
+            var member = Assert.Single(GeneratorTester.MembersOf(output, "Moq.Verification<IChild>", "Changed").OfType<IPropertySymbol>());
+            Assert.Equal("Moq.VerificationEvent<System.Action<string>?>", member.Type.ToDisplayString());
+            Assert.Empty(GeneratedDiagnostics(output));
+        }
+
+        [Fact]
+        public void QualifiedVerificationAloneDiscoversHiddenInheritedEvent()
+        {
+            new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
+                """
+                using System;
+                using Moq;
+
+                public interface IHost { IChild Child { get; } }
+                public interface IBase { event Action Changed; void ChangedEvent(); }
+                public interface IChild : IBase { new event EventHandler Changed; }
+
+                static class Calls
+                {
+                    static void Run(IMock<IHost> host, Action handler)
+                        => IBase.ChangedEvent_(host.Verify.Child).Remove(handler).Once();
+                }
+                """), out var output);
+
+            Assert.Empty(GeneratedDiagnostics(output));
+        }
+
+        [Fact]
         public void RaisesEventsWithSenderOrMirroredParameters()
         {
             new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
@@ -1097,15 +1147,19 @@ namespace Moq.CodeAnalysis.UnitTests
                         mock.Once.Raise();
                         mock.Raises.Raise();
                         mock.Many.Raise(1, 2, 3, 4, 5);
+                        IEventCollisions.OnceEvent(mock.Verify).Add().Once();
+                        IEventCollisions.ObjectEvent(mock.Verify).Remove(Arg<EventHandler>.Any).Never();
                         mock.Event(nameof(IEventCollisions.Object)).Raise();
                     }
                 }
                 """), out var output);
 
             Assert.Equal("Moq.MockEvent", GeneratedMembers(output, "IEventCollisions", "Many").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
-            Assert.Equal(
-                new[] { "Object", "Once", "Raises" },
-                GeneratorTester.MembersOf(output, "IEventCollisions").Select(x => x.Name).OrderBy(x => x, StringComparer.Ordinal));
+            var qualified = GeneratorTester.MembersOf(output, "IEventCollisions").OfType<IMethodSymbol>();
+            foreach (var receiver in new[] { "Moq.IMock<IEventCollisions>", "Moq.Verification<IEventCollisions>" })
+                Assert.Equal(new[] { "ObjectEvent", "OnceEvent", "RaisesEvent" }, qualified
+                    .Where(m => m.Parameters[0].Type.ToDisplayString() == receiver)
+                    .Select(m => m.Name).OrderBy(name => name, StringComparer.Ordinal));
             Assert.Empty(GeneratedDiagnostics(output));
         }
 

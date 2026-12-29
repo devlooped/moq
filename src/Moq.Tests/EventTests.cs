@@ -51,6 +51,120 @@ namespace Moq.Tests
     public class EventTests
     {
         [Fact]
+        public void VerificationCountsAccessorCallsIndependentlyOfSubscriberState()
+        {
+            var mock = new Mock<IEventService>();
+            EventHandler first = (_, _) => { };
+            EventHandler second = (_, _) => { };
+            var changed = mock.Verify.Started;
+            changed.Add().Never();
+            changed.Remove().Never();
+
+            mock.Object.Started += first;
+            mock.Object.Started += first;
+            mock.Object.Started += second;
+            mock.Object.Started -= first;
+            mock.Object.Started -= second;
+            mock.Object.Started -= second;
+            mock.Object.Started += null;
+            mock.Object.Started -= null;
+
+            changed.Add().Exactly(4);
+            changed.Add(first).Occurs(Times.Exactly(2));
+            changed.Add(Arg<EventHandler?>.Is(h => h == second)).Once();
+            changed.Remove(Arg.IsSameAs(first)).Once();
+            changed.Remove(second).Between(2, 3);
+            changed.Add(Arg.IsNull()).Once();
+            changed.Remove(Arg<EventHandler?>.Equal(null)).Once();
+            changed.Remove().AtLeast(4);
+            mock.Verify.Completed.Add().Never();
+            Assert.Equal("cleanup", Assert.Throws<VerifyException>(() => changed.Remove().Once("cleanup")).Message);
+            Assert.Contains("Started.Add", Assert.Throws<VerifyException>(() => changed.Add().Never()).Message);
+            Assert.Equal(1, mock.Started.Subscribers);
+            Assert.Equal(8, mock.Sdk.Invocations.Count);
+        }
+
+        [Fact]
+        public void EventVerificationParticipatesInOrderAndAudit()
+        {
+            var mock = new Mock<IEventService>();
+            static void Handler() { }
+            mock.Object.Pinged += Handler;
+            mock.Object.Start();
+            mock.Object.Pinged -= Handler;
+
+            Assert.Throws<VerifyException>(() => Verify.InOrder(() =>
+            {
+                mock.Verify.Pinged.Remove().Once();
+                mock.Verify.Pinged.Add().Once();
+            }));
+            Verify.InOrder(() =>
+            {
+                mock.Verify.Pinged.Add(Handler).Once();
+                mock.Verify.Start().Once();
+                mock.Verify.Pinged.Remove(Handler).Once();
+            });
+            mock.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public void TypedHooksReceiveTheActualDelegateInRegistrationOrder()
+        {
+            var mock = new Mock<IEventService>();
+            var calls = new List<string>();
+            CustomProgressHandler handler = (_, message) => calls.Add(message);
+            mock.Progressed.OnSubscribe(() => calls.Add("before"))
+                .OnSubscribe<CustomProgressHandler>(h => h(1, "added"))
+                .OnSubscribe(() => calls.Add("after"))
+                .OnUnsubscribe((CustomProgressHandler h) =>
+                {
+                    Assert.Same(handler, h);
+                    h(2, "removed");
+                });
+
+            mock.Object.Progressed -= handler;
+            mock.Object.Progressed += handler;
+            mock.Object.Progressed -= handler;
+            mock.Verify.Progressed.Add(handler).Once();
+            mock.Verify.Progressed.Remove(handler).Exactly(2);
+            Assert.Equal(new[] { "before", "added", "after", "removed" }, calls);
+        }
+
+        [Fact]
+        public void HookExceptionsPropagateAfterSubscriptionChanges()
+        {
+            var mock = new Mock<IEventService>();
+            var error = new InvalidOperationException();
+            EventHandler<int> handler = (_, _) => { };
+            mock.Completed.OnSubscribe<EventHandler<int>>(h => throw error)
+                .OnUnsubscribe<EventHandler<int>>(h => throw error);
+
+            Assert.Same(error, Assert.Throws<InvalidOperationException>(() => mock.Object.Completed += handler));
+            Assert.Equal(1, mock.Completed.Subscribers);
+            Assert.Same(error, Assert.Throws<InvalidOperationException>(() => mock.Object.Completed -= handler));
+            Assert.Equal(0, mock.Completed.Subscribers);
+            mock.Verify.Completed.Add(handler).Once();
+            mock.Verify.Completed.Remove(handler).Once();
+            Assert.Throws<ArgumentNullException>(() => mock.Completed.OnSubscribe<EventHandler<int>>(null!));
+            Assert.Throws<ArgumentNullException>(() => mock.Completed.OnUnsubscribe<EventHandler<int>>(null!));
+        }
+
+        [Fact]
+        public void QualifiedEventsWorkOnRecordedChildren()
+        {
+            var parent = new Mock<IEventParent>();
+            ICollidingEvents.OnceEvent(parent.Verify.Child).Add().Never();
+            Assert.Empty(parent.Sdk.Invocations);
+            EventHandler handler = (_, _) => { };
+            ICollidingEvents.OnceEvent(parent.Child).OnSubscribe<EventHandler>(h => Assert.Same(handler, h));
+            parent.Object.Child.Once += handler;
+            parent.Object.Child.Object -= handler;
+            ICollidingEvents.OnceEvent(parent.Verify.Child).Add(handler).Once();
+            ICollidingEvents.ObjectEvent(parent.Verify.Child).Remove(handler).Once();
+            parent.VerifyNoOtherCalls();
+        }
+
+        [Fact]
         public void SubscriptionInspectionAndHooks()
         {
             var mock = new Mock<IEventService>();

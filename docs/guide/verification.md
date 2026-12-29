@@ -38,6 +38,10 @@ On a loose mock, even calls without a matching setup are recorded.
 A failed count throws `VerifyException`. Leaving out the count on a typed
 verification triggers [MOQ007](diagnostics.md).
 
+For [events](members.md#events), select the accessor before specifying the count.
+For example, `calc.Verify.TurnedOn.Add().Once()` checks all subscriptions and
+`calc.Verify.TurnedOn.Remove(handler).Never()` checks one handler.
+
 ## Verify a path
 
 A path follows the objects actually returned by earlier calls. If two calls
