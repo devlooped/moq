@@ -133,9 +133,15 @@ repo.VerifyNoOtherCalls();
 repo.Reset(Reset.Calls);
 ```
 
-To get a `T` directly, configure the mock inline. The repository tracks the
-mock after the action succeeds. It uses `repo.Behavior` unless you pass a
-behavior after the action.
+Each `repo.Of` call copies `repo.CallBase` (initially `false`) and the current
+`repo.DefaultValue` provider reference to the new mock. Changing `CallBase`
+or replacing the provider affects future mocks only. Registering a value on
+the provider affects every mock that shares it. `Wrap` and `Track` ignore
+these defaults.
+
+To get a `T` directly, configure the mock inline. The action can override
+both defaults. The repository tracks the mock after the action succeeds.
+It uses `repo.Behavior` unless you pass a behavior after the action.
 
 ```csharp
 var repo = new MockRepository(MockBehavior.Strict);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Moq.Sdk;
 using Sample;
+using Stunts;
 using Xunit;
 
 namespace Moq.Tests
@@ -54,6 +55,52 @@ namespace Moq.Tests
         }
 
         [Fact]
+        public void OfCopiesDefaultsAtCreationAndSharesTheProvider()
+        {
+            var repo = new MockRepository();
+            Assert.False(repo.CallBase);
+            Assert.NotSame(new MockRepository().DefaultValue, repo.DefaultValue);
+            Assert.Throws<ArgumentNullException>("value", () => repo.DefaultValue = null!);
+
+            var defaults = repo.DefaultValue;
+            var first = repo.Of<ICalculator>();
+            repo.CallBase = true;
+            repo.DefaultValue = new DefaultValueProvider();
+            var second = repo.Of<ServiceWithArgs>("base");
+            repo.CallBase = false;
+
+            defaults.Register(() => 42);
+            Assert.False(first.CallBase);
+            Assert.Same(defaults, first.DefaultValue);
+            Assert.Equal(42, first.Object.Add(1, 2));
+            Assert.True(second.CallBase);
+            Assert.Same(repo.DefaultValue, second.DefaultValue);
+            Assert.Equal("base", second.Object.Name);
+        }
+
+        [Fact]
+        public void InlineConfigurationCanOverrideRepositoryDefaultsBeforeTracking()
+        {
+            var repo = new MockRepository(MockBehavior.Strict) { CallBase = true };
+            var replacement = new DefaultValueProvider();
+            replacement.Register(() => 42);
+
+            var calc = repo.Of<ICalculator>(m =>
+            {
+                Assert.Empty(repo.Mocks);
+                Assert.True(m.CallBase);
+                Assert.Same(repo.DefaultValue, m.DefaultValue);
+                m.CallBase = false;
+                m.DefaultValue = replacement;
+            }, MockBehavior.Loose);
+
+            Assert.Equal(42, calc.Add(1, 2));
+            Assert.Same(replacement, Assert.Single(repo.Mocks).DefaultValue);
+            Assert.True(repo.CallBase);
+            Assert.NotSame(replacement, repo.DefaultValue);
+        }
+
+        [Fact]
         public void InlineConfigurationTracksTheConfiguredMockAndUsesRepositoryBehavior()
         {
             var repo = new MockRepository(MockBehavior.Strict);
@@ -95,7 +142,7 @@ namespace Moq.Tests
         [Fact]
         public void MultiInterfaceOverloadsAndConstructorArgsCreateAndTrackMocks()
         {
-            var repo = new MockRepository(MockBehavior.Strict);
+            var repo = new MockRepository(MockBehavior.Strict) { CallBase = true };
 
             var oneExtra = repo.Of<ICalculator, IFirstExtra>();
             Assert.Equal(MockBehavior.Strict, oneExtra.Behavior);
@@ -128,10 +175,14 @@ namespace Moq.Tests
             Assert.IsAssignableFrom<IThirdExtra>(threeExtraLoose.Object);
 
             var withArgs = repo.Of<ServiceWithArgs>(MockBehavior.Loose, "alpha");
-            withArgs.CallBase = true;
             Assert.Equal("alpha", withArgs.Object.Name);
 
             Assert.Equal(7, repo.Mocks.Count);
+            Assert.All(repo.Mocks, mock =>
+            {
+                Assert.True(mock.CallBase);
+                Assert.Same(repo.DefaultValue, mock.DefaultValue);
+            });
         }
 
         [Fact]

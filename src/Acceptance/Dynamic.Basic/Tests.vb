@@ -31,6 +31,22 @@ Public Class Tests
     End Sub
 
     <Fact>
+    Public Sub RepositoryCopiesDefaultsBeforeInlineConfiguration()
+        Dim repo = New MockRepository() With {.CallBase = True}
+        repo.DefaultValue.Register(Function() 42)
+        Dim multi = repo.[Of](Of ICalculator, IDisposable)()
+        Dim calc = repo.[Of](Of ICalculator)(Sub(m)
+                                                Assert.True(m.CallBase)
+                                                Assert.Same(repo.DefaultValue, m.DefaultValue)
+                                                m.CallBase = False
+                                            End Sub)
+
+        Assert.True(multi.CallBase)
+        Assert.Same(repo.DefaultValue, multi.DefaultValue)
+        Assert.Equal(42, calc.Add(1, 2))
+    End Sub
+
+    <Fact>
     Public Sub StubProperties()
         Dim calc = Mock.[Of](Of ICalculator)()
         calc.Mode = CalculatorMode.Scientific
