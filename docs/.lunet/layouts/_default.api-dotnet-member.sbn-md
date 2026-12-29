@@ -2,7 +2,7 @@
 layout = site.api.dotnet.layout ?? site.layout ?? "_default"
 layout_type = site.api.dotnet.layout_type ?? "api-dotnet-base"
 +++
-{{~ # Lunet's built-in _default.api-dotnet-member.sbn-md with a Package row in Definition. ~}}
+{{~ # Lunet's built-in _default.api-dotnet-member.sbn-md with a Package row in Definition and more Extensions. ~}}
 {{~ $members_class = site.api.dotnet.members_class ?? site.api.dotnet.table_class ?? "api-dotnet-members list-group list-group-flush" }}
 # {{ member.name }} {{ member.type }}
 
@@ -103,6 +103,45 @@ layout_type = site.api.dotnet.layout_type ?? "api-dotnet-base"
 {{ api_dotnet_resolve_xrefs member.remarks }}
 {{~ end ~}}
 
+{{~
+  # Lunet matches the receiver of an extension member to a type by exact UID, so it misses the
+  # extensions of generic types (the receiver IMock<T> is not IMock`1), base types and interfaces.
+  # Remove this block when Lunet attaches them. Type parameter names are dropped to compare UIDs.
+  if member.type == "Class" || member.type == "Struct" || member.type == "Interface"
+    $self = member.uid
+    if member.syntax.typeParameters && member.syntax.typeParameters.size > 0
+      $arguments = []
+      for $param in member.syntax.typeParameters
+        $arguments = $arguments | array.add "{}"
+      end
+      $self = ($self | regex.replace "`\\d+$" "") + "{" + ($arguments | array.join ",") + "}"
+    end
+    $receivers = [$self]
+    for $base in member.inheritance
+      $receivers = $receivers | array.add ($base | regex.replace "\\{\\w+\\}" "{}")
+    end
+    for $base in member.implements
+      $receivers = $receivers | array.add ($base | regex.replace "\\{\\w+\\}" "{}")
+    end
+    $extensions = []
+    for $project in site.api.dotnet.projects
+      $namespace = apiref $project.name
+      if !$namespace; continue; end
+      for $class in $namespace.classes
+        for $members in [$class.methods, $class.properties, $class.operators]
+          for $extension in $members
+            if !$extension.isExtensionMethod; continue; end
+            $receiver = $extension.syntax.parameters[0].type | regex.replace "\\{\\w+\\}" "{}"
+            if $receivers | array.contains $receiver
+              $extensions = $extensions | array.add $extension
+            end
+          end
+        end
+      end
+    end
+    member.extensions = $extensions | array.sort "name"
+  end
+~}}
 {{~ $has_any_members = (member.constructors && member.constructors.size > 0) || (member.fields && member.fields.size > 0) || (member.properties && member.properties.size > 0) || (member.methods && member.methods.size > 0) || (member.events && member.events.size > 0) || (member.operators && member.operators.size > 0) || (member.extensions && member.extensions.size > 0) || (member.explicit_interface_implementation_methods && member.explicit_interface_implementation_methods.size > 0) ~}}
 {{~ if $has_any_members ~}}
 
