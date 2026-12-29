@@ -1794,9 +1794,9 @@ namespace Moq.Discovery
                 (setupTypes ??= new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default)).Add(type);
             }
 
-            void RecordProxyCandidate(SyntaxNode source, INamedTypeSymbol type)
+            void RecordProxyCandidate(SyntaxNode source, INamedTypeSymbol type, bool isChild = true)
             {
-                if (!index.CanBeImplicitChild(type))
+                if (isChild ? !index.CanBeImplicitChild(type) : !index.CanMockRoot(type))
                     return;
 
                 proxyCandidateSet ??= new HashSet<(SyntaxNode, INamedTypeSymbol)>(ProxyCandidateComparer.Instance);
@@ -2611,8 +2611,27 @@ namespace Moq.Discovery
                     }
                 }
 
-                if (semantic.GetSymbolInfo(inv, cancellation).Symbol is not IMethodSymbol method)
+                var info = semantic.GetSymbolInfo(inv, cancellation);
+                if (info.Symbol is not IMethodSymbol method)
+                {
+                    // Typed setups inside the configure lambda don't bind until we emit them.
+                    // Stunts needs a bound method for instance calls, so supply the root here.
+                    if (name != "Of" || info.CandidateReason != CandidateReason.OverloadResolutionFailure)
+                        return default;
+
+                    foreach (var candidate in info.CandidateSymbols)
+                    {
+                        if (candidate is not IMethodSymbol { Parameters.Length: 2, ReturnType: INamedTypeSymbol contract } factory ||
+                            factory.ContainingType.Name != "MockRepository" || factory.Parameters[0].Name != "configure" ||
+                            !index.IsMockGeneratorMethod(factory))
+                            continue;
+
+                        RecordSetupType(contract, isChild: false);
+                        RecordProxyCandidate(inv, contract, isChild: false);
+                        return new ChainValue(contract, ChainMode.DirectMock, inv);
+                    }
                     return default;
+                }
 
                 if (ChainCompilationIndex.TryUnwrapMockOrVerifyType(method.ReturnType, out var mockedType, out var isVerify) &&
                     mockedType != null &&
