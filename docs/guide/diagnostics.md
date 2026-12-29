@@ -16,7 +16,7 @@ ID in the build output or editor, then use the corresponding fix.
 | MOQ004 | Replace a queue matcher such as `Any<int>()` with `Arg<int>.Any` in a typed call. |
 | MOQ005 | A descriptor was boxed as a value. Match the declared parameter type, for example `Arg<object>.Is(o => o is int)`. |
 | MOQ006 | A null literal selected a predicate. Use `Arg<string?>.Equal(null)` for a null string. |
-| MOQ007 | Finish a verification with `Once()`, `Never()`, `Exactly(n)`, `AtLeastOnce()`, `AtMostOnce()`, `AtLeast(n)`, `AtMost(n)`, `Between(min, max)`, or `Occurs(times)`. |
+| MOQ007 | Finish a discarded verification selector with an [occurrence assertion](verification.md), for example `calc.Verify.TurnedOn.Add().Once()`. |
 | MOQ008 | A property setup was assigned to another setup. Supply a constant or use `.Get().Returns(value)`. |
 | MOQ009 | A fluent operation hides a child member. Qualify the member on its declaring type, as in `IChild.Once(parent.Child)`. |
 | MOQ012 | More than one overload fits a chain. Specify the argument type with a cast or a typed descriptor. |

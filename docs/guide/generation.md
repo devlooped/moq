@@ -32,8 +32,8 @@ using Moq;
 ```
 
 The assembly attribute requests both the compile-time proxy and its typed setup
-extensions. The Stunts `[assembly: Stunt<T>]` attribute requests a stunt and
-does not register a Moq mock.
+extensions. Use `[assembly: Mock<T>]` for Moq mocks and `[assembly: Stunt<T>]`
+for Stunts proxies.
 
 Moq caches generated proxies in `.vs/moq-cache` at the repository root.
 To diagnose a generation problem, rebuild with
@@ -95,9 +95,10 @@ not enable automatic access to internals.
 ## Mock protected members
 
 With C# 14 or later targeting .NET 10 or later, both proxy engines let you
-set up and verify protected members through the typed mock. For example,
-a catalog can expose a public entry point and delegate the lookup to a
-protected method.
+set up and verify protected members through the typed mock. The generator
+uses `UnsafeAccessor` to capture calls through a proxy for members the test
+cannot access directly. For example, a catalog can expose a public entry point
+and delegate the lookup to a protected method.
 
 ```csharp
 public abstract class Catalog
@@ -125,13 +126,19 @@ The generator includes inherited and declared `protected` and
 name the declaring type, parameter and result types, and generic constraints.
 A `private protected` member also requires internal access for the proxy
 assembly. Properties and indexers need an eligible getter. Use `.Set(...)`
-for an eligible setter. Private and init-only setters are excluded.
-Use the usual event handle to raise a protected event.
+for an eligible setter, including a protected setter paired with a public
+getter or a public setter paired with a protected getter. Private and
+init-only setters are excluded.
 
 If a property or indexer overrides just one accessor, you can still set up
 and verify the inherited accessor when the proxy can override it.
 For example, a getter-only override can keep the base property's protected
 setter available through `.Set(...)`.
+
+Use the usual [event handle](members.md#events) to raise an overridable
+protected event or observe subscription changes. For a class that subscribes
+through its public API, `mock.Verify.Changed.Add(handler).Once()` verifies
+the recorded protected add accessor. Use `.Remove(...)` for the remove accessor.
 
 On earlier targets, typed setups require direct access from the test assembly.
 For example, a public getter with a protected setter exposes only the getter.
@@ -180,14 +187,14 @@ Reading the SDK materializes the full pipeline on a slim mock (`MockSlim`),
 preserving recorded call counts, verification state, and invocation order.
 Keep setup capture first and preserve recording if the test uses verification.
 
+For SDK code that reads the ambient last call, `MockContext.CurrentInvocation`
+and `MockContext.CurrentSetup` are available outside setup while the invocation
+is still retained, typically in the mock's history. The context tracks calls
+weakly there, so it does not keep the mock or its return values alive. During a
+lambda setup or `using (Setup())`, Moq holds the captured call until the outermost
+setup scope ends. Use the mock's recorded history for assertions.
+
 ## Customize creation
-
-To change the default behavior for all parameterless mock factories without
-overriding explicit `MockBehavior` arguments, set `Mock.DefaultBehavior`:
-
-```csharp
-Mock.DefaultBehavior = MockBehavior.Strict;
-```
 
 Moq also ships `Mock`, `Mock<T>`, and `MockRepository` as source. Add a partial
 class in the test project to apply a custom policy to newly constructed
@@ -205,6 +212,6 @@ partial class Mock<T>
 `Mock.Get` wraps an existing instance and skips `OnCreated()`.
 
 The [API reference](/api/) covers the compiled `Moq`, `Moq.Sdk`, and
-`Moq.Extensions` assemblies. See [creating mocks](creating.md) for the source
-files, [setups](setups.md) for members generated specifically for your
-contracts, and [extensions](extensions.md) for optional packages.
+`Moq.Extensions` assemblies. See [creating mocks](creating.md) for factory
+overloads and defaults, [setups](setups.md) for members generated specifically
+for your contracts, and [extensions](extensions.md) for optional packages.

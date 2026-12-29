@@ -1,6 +1,8 @@
 # Setup migration coverage
 
-The generated surface requires C# 14. These mappings describe the migration boundary for the generated API. The tests below use the merged positional argument descriptors. A blank history and unavailable recording have different verification semantics.
+The generated setup and verification surface requires C# 14 or later. This
+matrix covers migration from Moq 5 lambda setups and from Moq 4. See the
+[migration guide](guide/migration.md) for side-by-side examples.
 
 | Scenario | Replacement or remaining gap | Evidence |
 | --- | --- | --- |
@@ -11,15 +13,19 @@ The generated surface requires C# 14. These mappings describe the migration boun
 | Recursive setup and getter constants | Navigate through the setup handles. Assignment configures a getter. Explicit Get().Returns works for unsupported conversions. | RecursiveSurfaceTests.AssignsReadOnlyGetterAndReusesChildAcrossEquivalentMatchers |
 | Verify.Called and Verify.NotCalled | Use a root Verify path and an explicit terminal constraint. A missing intermediate call contributes zero. | RecursiveSurfaceTests.EmptyPathDoesNotConfigureOrRecordAnything |
 | Recursive verification through a previously returned child | Follow recorded return identities. Shared children count once per segment. | RecursiveSurfaceTests.FollowsHistoricalChildrenAndCountsSharedChildOnce |
-| InvocationsFor | Count checks translate to verification. A caller enumerating actual invocation objects still needs an SDK query. | Moq.Tests/MoqTests.cs and RecursiveMocksTests.cs |
-| using (Setup()) and helper-driven blocks | Explicit navigation covers named children. An arbitrary helper taking the real contract can execute multiple intercepted calls and cannot be translated by a generated receiver alone. | RecursiveMocksTests.CanSetupRecursiveMockMethodInSetupScope and SetupTests.cs |
-| Runtime-only contracts and earlier languages | No generated receiver exists for a contract unknown at compilation. Preserve syntax setup for these callers pending an SDK alternative. | Acceptance/Dynamic targets C# 8 and Acceptance/Dynamic.Basic exercises Visual Basic SetupRef |
-| Event raising versus add/remove setup | Generated Raise members cover raising. Configuring or verifying subscriptions separately needs accessor APIs. | TypedSetupTests.RaisesEvents and v4 MockedEventsFixture |
+| `InvocationsFor` and last-call inspection | Count checks translate to verification. Use [SDK history](guide/generation.md#inspect-a-mock) for actual invocation objects. The ambient last call is held for the duration of the outermost setup scope and tracked weakly after ordinary calls. | MoqTests, RecursiveMocksTests and MockContextTests |
+| `using (Setup())` and helper-driven blocks | Explicit navigation covers named children. Keep the syntax scope for a helper that takes the real contract and executes multiple intercepted calls. | RecursiveMocksTests.CanSetupRecursiveMockMethodInSetupScope and SetupTests |
+| Runtime-only contracts and earlier languages | Use [lambda setups and run-time proxies as needed](guide/generation.md#choose-how-to-create-proxies). A contract known at compilation but discovered only through a generic helper or reflection can use `[assembly: Mock<T>]`. | Acceptance/Dynamic and Acceptance/Dynamic.Basic, MockAttributeTests |
+| Event raising | Use the [event handle](guide/members.md#events) to `Raise(...)` or attach it to a setup with `.Raises(...)`. | EventTests.SetupRaisesWorksAcrossDifferentMocksAndWithStringFallback |
+| Event subscriptions | Verify recorded `+=` and `-=` calls with `mock.Verify.EventName.Add(...).Once()` or `.Remove(...).Once()`. Use `OnSubscribe<THandler>` and `OnUnsubscribe<THandler>` for callbacks when subscriptions change. | EventTests.VerificationCountsAccessorCallsIndependentlyOfSubscriberState, TypedHooksReceiveTheActualDelegateInRegistrationOrder and QualifiedEventsWorkOnRecordedChildren |
 | Property tracking | A constant getter and a configured setter do not establish mutable storage. Retain the existing stub behavior. | Acceptance/Compiled/Tests.cs StubProperties and v4 Mock<T>.SetupProperty |
-| Call order and sequences | A callback can compute successive returns. Ordered cross-mock verification needs shared sequencing behavior. | v4 MockSequenceFixture and SequenceExtensionsFixture |
+| Call order and sequences | Use [`Verify.InOrder(...)`](guide/verification.md#verify-call-order-across-mocks) to check recorded order, including calls across mocks and event accessors. Use [`Then()` or `ReturnsMany(...)`](guide/setups.md#chain-sequential-responses) for successive outcomes of one setup. | VerificationAuditAndOrderTests, EventTests.EventVerificationParticipatesInOrderAndAudit |
+| Setup failure locations | [`VerifyAll()` reports available file and line information](guide/verification.md#verify-all-setups-and-unexpected-calls) for failing typed setups. | VerificationAuditAndOrderTests.VerifyAllIdentifiesEachSetupAtItsOriginalCall |
 | Async Result paths | Configure the returned task directly. Traversal through a task result needs an awaitable adapter. | v4 Async/AwaitableFixture |
-| Protected contracts | On .NET 10+ with C# 14+, [set up overridable protected members](guide/generation.md#mock-protected-members) with `mock.Load(7).Returns("sample")` and verify with `mock.Verify.Load(7).Once()`. | ProtectedSetupTests.FindCallsLoad on both proxy engines |
+| Protected members | On .NET 10+ with C# 14+, [set up and verify overridable protected members](guide/generation.md#mock-protected-members), including eligible inherited property and indexer accessors and protected events. | ProtectedSetupTests on both proxy engines |
+| Internal members | Compile-time mocks can [access internals of direct project references](guide/generation.md#mock-internal-members) by default with `StuntsProjectInternals`. | Acceptance/Compiled/InternalsTests.cs and Acceptance/Compiled.Aot |
 | Generic type matchers | Use [type wildcards](guide/setups.md#match-generic-type-arguments) and `Arg<AnyType>.IsWithType((value, type) => ...)`. | Moq.Tests/TypeWildcardTests.cs on both proxy engines |
-| LINQ to Mocks | Translating a query expression remains outside generated member calls. | v4 Linq/QueryableMocksFixture |
+| Collection arguments | [Constant matching](guide/setups.md#match-collections) compares eligible sequences in order. `Not` negates that comparison and `Arg.IsSameAs(instance)` matches by identity. | SequenceArgumentTests and Moq.Sdk.Tests/ValueMatcherTests.cs |
+| Inline configuration and LINQ to Mocks | Replace a simple predicate with a configuration action in [`Mock.Of<T>`](guide/creating.md#configure-a-mock-inline) or [`repo.Of<T>`](guide/creating.md#manage-mocks-with-mockrepository). Translate arbitrary query expressions into explicit mock creation and setups. | Acceptance/Compiled/Tests.ConfiguresMockInline, MockRepositoryTests.RepositoryConfiguresCompiledMockInline and v4 Linq/QueryableMocksFixture |
 
 Keep the ambient syntax, matcher queue and verifier-clone paths while the older-language acceptance projects, helper-driven scopes and invocation queries depend on them. A deletion requires executable replacement coverage for each remaining caller. Isolated one-shot capture remains part of the generated API independently.

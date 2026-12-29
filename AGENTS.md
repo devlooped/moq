@@ -36,7 +36,7 @@ then restores with `nuget.local.config`, which maps the Stunts packages to that 
 
 ### Project internals
 
-Stunts grants C# compile-time consumers access to direct project references by default.
+Stunts grants C# compile-time consumers access to internals of direct project references by default.
 `src/Directory.props` disables `StuntsProjectInternals` for Moq's own build because friend
 access exposes copies of source-shipped helpers. `src/Acceptance/Directory.Build.props` restores the package default.
 The published targets inherit the Stunts default.
@@ -133,8 +133,15 @@ verification chains without binding another generator's output.
 is enabled. It returns results in tree order so incremental steps can reuse unchanged inputs.
 `MockSetupRenderer.RenderBatch` renders extension members in parallel with shared symbol-formatting
 caches and pooled `StringBuilder`s. The generator reports `MOQ012` when an observed chain member
-is ambiguous. `MockCandidatesProvider` registers child proxies only for setup
-navigation paths, never for verification-only paths.
+is ambiguous. For a qualified call such as `IChild.Get(mock.Child, key)`,
+the first argument is the receiver and the selected overload determines the
+next step. `MockCandidatesProvider` registers child proxies for setup
+navigation, including qualified calls, and skips verification-only paths.
+
+Stunts needs a bound instance factory call to discover its proxy. When a
+`MockRepository.Of<T>` call cannot bind because its inline configuration uses
+generated setups, `MockChainDiscovery` uses the candidate configuration overload
+to register the root contract for both generators.
 
 A member returning an array or a type parameter is not a candidate. Stunts fails the whole
 generation on a null candidate type; `Scenarios/RecursiveUnmockableReturns.cs` covers it.
@@ -179,6 +186,11 @@ the proxy, for the proxy type the interfaces given to `DynamicStuntFactory.Creat
 pipeline of a stunt. A run-time proxy does not send its constructor through the pipeline, so
 `Create` reads the runtime before it leaves the scope and ends the construction there.
 `Scenarios/Construction.cs` and `ConstructionTests` cover both kinds of mocks.
+
+`MockRepository.Of` applies the repository's `CallBase` and shared default value
+provider to the new mock before invoking an inline configuration action. It
+tracks the mock after the action returns successfully. `MockInitializer.ApplyDefaults`
+sets these defaults without materializing `MockSlim` when possible.
 
 ### Packaging the generator
 
@@ -306,10 +318,15 @@ from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)
   uses the same mechanism for the add and remove accessors.
 - `VerificationEvent<THandler>` preserves the declared delegate's nullability. Its
   `Add` and `Remove` selectors use isolated capture and ordinary verification history,
-  including unsuccessful removals. Qualified events use `IChild.OnceEvent(mock.Verify)`
+  including null handlers and unsuccessful removals. Qualified events use `IChild.OnceEvent(mock.Verify)`
   because C# binds `IChild.Once(...)` to the event delegate before static extensions.
   `EventBehavior` runs typed and parameterless hooks in
   registration order outside the lock only after a subscription changes.
+- Typed setup locations are stored as `SetupLocation` on the captured `MockSetup`
+  and included in `VerifyAll` failure descriptions. Keep them out of setup equality
+  and hashing. Generated methods that need their original signatures can inherit
+  a location from a later fluent operation, as covered by
+  `VerificationAuditAndOrderTests` and [the guide](docs/guide/verification.md#verify-all-setups-and-unexpected-calls).
 - Ordinary methods emit one main method with `Arg<T>` inputs (preserving `ref`, `in`, and
   `ref readonly`, keeping `out T` unconditional, using `= default` for optional parameters so
   omission and bare `default` resolve to the declared default while explicit values like `0` or

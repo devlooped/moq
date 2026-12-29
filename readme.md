@@ -27,9 +27,9 @@ using static Moq.Syntax;
 var calc = new Mock<ICalculator>();       // or Mock.Get(Mock.Of<ICalculator>())
 
 // Typed setups are generated for every mocked type's members (C# 14+).
+calc.Add(Arg<int>.Any, Arg<int>.Any).Returns((x, y) => x + y);
 calc.Add(2, 3).Returns(5);
 calc.Add(0, x => x > 0).Returns(42);
-calc.Add(Arg<int>.Any, Arg<int>.Any).Returns((x, y) => x + y);
 calc.Mode = CalculatorMode.Scientific;
 calc.TurnOn().Throws(new InvalidOperationException());
 calc.TurnedOn.Raise();
@@ -44,6 +44,8 @@ calc.TryAdd(ref x, ref y, out _).Returns((ref a, ref b, out sum) => { sum = a + 
 SetupRef<TryParse>(parser.Object.TryParse).Returns((string input, out DateTimeOffset date) => DateTimeOffset.TryParse(input, out date));
 
 // Verification
+_ = calc.Object.Add(2, 3);
+_ = calc.Object.Add(0, 7);
 calc.Verify.Add(0, x => x > 0).Once();
 calc.Verify.TurnOn().Never();
 Verify.Called(() => calc.Object.Add(2, 3), times: 1);
@@ -71,6 +73,10 @@ Start verification at the root and finish with `.Once()`, `.Never()`, `.Exactly(
 `.Occurs(times)`. A path follows the children returned by recorded calls. A shared child
 counts once per step, and a missing path has zero calls. See [setup migration coverage](docs/setup-migration.md)
 for earlier language versions and scenarios that still use syntax setups.
+See [event handles](docs/guide/members.md#events) for verifying subscriptions,
+[argument matching](docs/guide/setups.md#match-inputs) for collections and
+generic type arguments, and [creating mocks](docs/guide/creating.md) for inline
+configuration and repositories.
 
 `Mock<T>` and `Mock.Of<T>` are compiled into your test project as source, so you can customize 
 how every mock is created with a partial class:
@@ -88,9 +94,11 @@ Mocks are generated at compile-time in C# projects, and created without reflecti
 code is cached in `.vs/moq-cache` at the repository root, so builds and projects reuse the mocks 
 of types that did not change (`EnableStuntsCache=false` turns that off). Visual Basic projects, and 
 C# projects that want run-time mocks instead, install the `Moq.DynamicProxy` package.
+See [proxy generation](docs/guide/generation.md) for `[assembly: Mock<T>]`
+registrations, internal project references and protected members.
 
-The lower-level runtime (invocations, setups, state and behaviors) is available from any mock via 
-`mock.Sdk`. See [Moq SDK](docs/MoqSdk.md).
+Use `mock.Sdk` for recorded invocations, setups, state and behaviors.
+See [Inspect a mock](docs/guide/generation.md#inspect-a-mock).
 <!-- #content -->
 
 ## Benchmarks
@@ -148,7 +156,7 @@ Get-ChildItem $generated -Recurse -Filter '*Registrations*Moq*.cs' |
 
 `UseSharedCompilation=false` runs the compiler in a separate process for this build. The fresh
 output directory keeps earlier registrations out of the results. For example, if `m` is a
-`Mock<IParent>` and the setup is `IChild.Get(m.Child, default).Returns(7)`, look for both
+`Mock<IParent>` and the setup is `IChild.Get(m.Child, default(string)).Returns(7)`, look for both
 `IParent` and `IChild`. A verification-only path needs no child proxy.
 
 <!-- include https://github.com/devlooped/sponsors/raw/main/footer.md -->
