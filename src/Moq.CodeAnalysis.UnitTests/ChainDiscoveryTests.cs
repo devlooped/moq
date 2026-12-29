@@ -63,6 +63,20 @@ namespace Moq.CodeAnalysis.UnitTests
             """;
 
         [Fact]
+        public void DiscoversRecursiveInlineConfigurationWithLegacyPredicateOverload()
+        {
+            var compilation = GeneratorTester.CreateCompilation(CompanyContracts, """
+                using Domain;
+                using Moq;
+                class Example
+                {
+                    ICompany Create() => Mock.Of<ICompany>(m => m.Department(1).Manager.Name.Get().Returns("Jane"));
+                }
+                """);
+            new MockSetupGenerator().Run(compilation, out _);
+        }
+
+        [Fact]
         public void DiscoversAcceptanceExampleChainWithoutUnreferencedSiblings()
         {
             var result = RunGenerator(CompanyContracts,

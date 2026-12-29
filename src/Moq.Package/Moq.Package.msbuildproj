@@ -15,10 +15,10 @@
         <None Include="Mock.StaticFactory.*" PackFolder="build\netstandard2.0" />
         <None Include="Moq.props" PackFolder="build\netstandard2.0" />
         <None Include="Moq.targets" PackFolder="build\netstandard2.0" />
-        <PackageFile Include="@(None)" PackFolder="buildTransitive\netstandard2.0" />
+        <PackageFile Include="@(None)" Exclude="skills\**" PackFolder="buildTransitive\netstandard2.0" />
     </ItemGroup>
     <ItemGroup>
-        <PackageReference Include="NuGetizer" Version="1.5.1" Visible="false" />
+        <PackageReference Include="NuGetizer" Version="1.6.1" Visible="false" />
         <PackageReference Update="NuGetizer" Version="42.42.42" Visible="false" Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\nugetizer\bin\')" />
     </ItemGroup>
     <ItemGroup>

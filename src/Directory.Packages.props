@@ -12,7 +12,7 @@
          under the .NET 10 compiler and crashes every ThisAssembly generator (CS8785 / path1). -->
     <PackageVersion Include="ThisAssembly" Version="2.1.6" />
     <PackageVersion Update="ThisAssembly" Version="42.42.42" Condition="Exists('$(MSBuildThisFileDirectory)..\..\ThisAssembly\bin\')" />
-    <PackageVersion Include="NuGetizer" Version="1.5.1" />
+    <PackageVersion Include="NuGetizer" Version="1.6.1" />
     <PackageVersion Update="NuGetizer" Version="42.42.42" Condition="Exists('$(MSBuildThisFileDirectory)..\..\nugetizer\bin\')" />
     <PackageVersion Include="Stunts" Version="$(StuntsVersion)" />
     <PackageVersion Include="Stunts.DynamicProxy" Version="$(StuntsVersion)" />
@@ -21,6 +21,9 @@
   </ItemGroup>
 
   <ItemGroup Label="Roslyn">
+    <PackageVersion Include="Microsoft.Build.Framework" Version="17.11.31" />
+    <PackageVersion Include="Microsoft.Build.Locator" Version="1.11.2" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Common" Version="5.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Features" Version="5.0.0" />

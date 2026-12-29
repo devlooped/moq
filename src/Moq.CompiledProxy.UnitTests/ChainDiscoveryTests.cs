@@ -91,6 +91,23 @@ namespace Moq.CompiledProxy.UnitTests
         }
 
         [Fact]
+        public void RegistersInlineFactoryRootAndRecursiveReceiver()
+        {
+            var compilation = CompiledProxyTester.CreateCompilation(CompanyContracts, """
+                using Domain;
+                using Moq;
+                class Example
+                {
+                    ICompany Create() => Mock.Of<ICompany>(m => m.Department(1).Manager.Name.Get().Returns("Jane"));
+                }
+                """);
+            var result = CompiledProxyTester.CreateDriver().RunGenerators(compilation).GetRunResult();
+            Assert.Empty(result.Diagnostics);
+            Assert.Equal(new[] { "global::Domain.ICompany", "global::Domain.IDepartment", "global::Domain.IManager" },
+                CompiledProxyTester.GetRegisteredProxyTypes(result));
+        }
+
+        [Fact]
         public void RegistersOnlyNecessaryProxiesForAcceptanceExample()
         {
             var compilation = CompiledProxyTester.CreateCompilation(CompanyContracts,

@@ -4,6 +4,14 @@ namespace Moq.CodeFixes
 {
     public static class MockDiagnostics
     {
+        public static DiagnosticDescriptor LegacyApi { get; } = new(
+            "MOQ100",
+            "Migrate Moq 4 API",
+            "'{0}' is obsolete in Moq 5. Apply the Moq code fix or run 'dnx dotnet-moq migrate' and review remaining usages (see the 'moq' skill in the Moq package)",
+            "Migration",
+            DiagnosticSeverity.Error,
+            true);
+
         public static DiagnosticDescriptor SimplifySetup { get; } = new DiagnosticDescriptor(
             "MOQ001",
             ThisAssembly.Strings.SimplifySetup.Title,

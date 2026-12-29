@@ -8,6 +8,19 @@ Try the [preview](readme.md) in a single test project first. Both versions
 use the package ID `Moq`. Keep projects that still need v4 on their existing
 version while you migrate.
 
+## Automate the migration
+
+Restore the projects first. Run `dnx dotnet-moq migrate --dry-run` from the
+solution directory to preview changes, then `dnx dotnet-moq migrate` to apply
+them. Pass a solution, project or directory to limit the scope. Without a path
+the tool processes all solutions in the current directory. It rewrites C#
+source and leaves package versions and project settings to you.
+
+**MOQ100** identifies an obsolete Moq 4 API. Use the Moq code fix on a call,
+document, project or solution. Review any remaining diagnostics, select Moq 5
+and C# 14 or later, then build and run your tests. Check sequence exhaustion
+in particular because Moq 5 repeats the last configured step.
+
 ## Translate a test
 
 In Moq 4 the setup and verification use expression trees.
@@ -56,8 +69,11 @@ calc.Verify.Add(0, 7).Once();
 
 For [overridable protected members](generation.md#mock-protected-members)
 on .NET 10 or later with C# 14 or later, replace a string-based
-`Protected().Setup<string>("Load", 7)` with `mock.Load(7)`. Verify the
-call with `mock.Verify.Load(7).Once()`.
+`Protected().Setup<string>("Load", 7)` with `mock.Load(7)` and verify with
+`mock.Verify.Load(7).Once()`. `dnx dotnet-moq migrate` rewrites `Protected()`
+and `ItExpr` calls automatically on .NET 10+ targets and removes unused
+`using Moq.Protected;` directives. On earlier targets, expose the member
+through a test subclass or interface instead.
 
 See [event handles](members.md#events) for nullable handlers and qualified events,
 and [creating mocks](creating.md#configure-a-mock-inline) for inline configuration

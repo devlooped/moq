@@ -137,6 +137,7 @@ namespace Moq.CodeAnalysis
         /// <inheritdoc />
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
+            LegacyTimes.Register(context);
             var discovered = context.CompilationProvider.SelectMany(DiscoverFiles);
 
             var types = discovered
