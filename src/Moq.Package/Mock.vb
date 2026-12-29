@@ -35,11 +35,15 @@ Namespace Global.Moq
         ''' <exception cref="ArgumentNullException"><paramref name="configure"/> is Nothing.</exception>
         <MockGenerator>
         Public Shared Function [Of](Of T As Class)(configure As Action(Of IMock(Of T)), Optional behavior As MockBehavior? = Nothing) As T
+            Return CreateConfigured(configure, If(behavior, DefaultBehavior)).Object
+        End Function
+
+        Friend Shared Function CreateConfigured(Of T As Class)(configure As Action(Of IMock(Of T)), behavior As MockBehavior) As Mock(Of T)
             If configure Is Nothing Then Throw New ArgumentNullException(NameOf(configure))
 
-            Dim mock = New Mock(Of T)(If(behavior, DefaultBehavior))
+            Dim mock = New Mock(Of T)(behavior)
             configure(mock)
-            Return mock.Object
+            Return mock
         End Function
 
         ''' <summary>

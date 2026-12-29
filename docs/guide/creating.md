@@ -133,6 +133,21 @@ repo.VerifyNoOtherCalls();
 repo.Reset(Reset.Calls);
 ```
 
+To get a `T` directly, configure the mock inline. The repository tracks the
+mock after the action succeeds. It uses `repo.Behavior` unless you pass a
+behavior after the action.
+
+```csharp
+var repo = new MockRepository(MockBehavior.Strict);
+ICalculator calc = repo.Of<ICalculator>(m => m.Add(2, 3).Returns(5));
+
+Assert.Equal(5, calc.Add(2, 3));
+repo.VerifyAll();
+```
+
+To pass an `Action<IMock<T>>` to a mocked class constructor, use
+`repo.Of<T>(constructorArgs: new object[] { action })`.
+
 Batch `VerifyAll()` and `VerifyNoOtherCalls()` evaluate every tracked mock and
 gather all failures into a single `AggregateException`.
 

@@ -44,6 +44,7 @@ calc.Verify.Add(0, 7).Once();
 | `MockSequence` + `InSequence(...)` | `Verify.InOrder(() => { ... })` |
 | `calc.Reset()` | `calc.Reset(Reset.All)` *(default `Reset()` clears calls only)* |
 | `new MockRepository(MockBehavior.Strict)` | `new MockRepository(MockBehavior.Strict)` |
+| `repo.OneOf<ICalculator>(c => c.Add(2, 3) == 5)` | `repo.Of<ICalculator>(m => m.Add(2, 3).Returns(5))` |
 
 Review tests that rely on protected members, generic type matchers, or LINQ to
 Mocks individually. The preview has no direct typed replacement for these
