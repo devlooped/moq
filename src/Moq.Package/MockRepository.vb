@@ -64,6 +64,18 @@ Namespace Global.Moq
         End Sub
 
         ''' <summary>
+        ''' Invokes <paramref name="configure"/> once, tracks the configured mock, and returns its object.
+        ''' Uses the repository's <see cref="Behavior"/> when <paramref name="behavior"/> is omitted.
+        ''' </summary>
+        ''' <exception cref="ArgumentNullException"><paramref name="configure"/> is Nothing.</exception>
+        <MockGenerator>
+        Public Function [Of](Of T As Class)(configure As Action(Of IMock(Of T)), Optional behavior As MockBehavior? = Nothing) As T
+            Dim mock = Global.Moq.Mock.CreateConfigured(configure, If(behavior, Me.Behavior))
+            Track(mock)
+            Return mock.Object
+        End Function
+
+        ''' <summary>
         ''' Creates and tracks a mock of <typeparamref name="T"/> using this repository's <see cref="Behavior"/>.
         ''' </summary>
         <MockGenerator>

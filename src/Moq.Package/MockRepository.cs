@@ -65,6 +65,19 @@ namespace Moq
         }
 
         /// <summary>
+        /// Invokes <paramref name="configure"/> once, tracks the configured mock, and returns its object.
+        /// Uses the repository's <see cref="Behavior"/> when <paramref name="behavior"/> is omitted.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="configure"/> is null.</exception>
+        [MockGenerator]
+        public T Of<T>(Action<IMock<T>> configure, MockBehavior? behavior = null) where T : class
+        {
+            var mock = Mock.CreateConfigured(configure, behavior ?? Behavior);
+            Track(mock);
+            return mock.Object;
+        }
+
+        /// <summary>
         /// Creates and tracks a mock of <typeparamref name="T"/> using this repository's <see cref="Behavior"/>.
         /// </summary>
         [MockGenerator]

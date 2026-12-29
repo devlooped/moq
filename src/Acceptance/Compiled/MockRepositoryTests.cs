@@ -27,6 +27,23 @@ public interface IRepoChild
 
 public class MockRepositoryTests
 {
+    public interface IInlineService
+    {
+        int Compute(int input);
+    }
+
+    [Fact]
+    public void RepositoryConfiguresCompiledMockInline()
+    {
+        var repo = new MockRepository(MockBehavior.Strict);
+        IInlineService service = repo.Of<IInlineService>(m => m.Compute(21).Returns(42));
+
+        Assert.Equal(42, service.Compute(21));
+        Assert.Throws<StrictMockException>(() => service.Compute(0));
+        Assert.Single(repo.Mocks);
+        repo.VerifyAll();
+    }
+
     [Fact]
     public void RepositoryCreatesCompiledProxiesAndTypedSetupsForRepoOnlyContracts()
     {

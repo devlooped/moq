@@ -54,6 +54,45 @@ namespace Moq.Tests
         }
 
         [Fact]
+        public void InlineConfigurationTracksTheConfiguredMockAndUsesRepositoryBehavior()
+        {
+            var repo = new MockRepository(MockBehavior.Strict);
+            var calls = 0;
+            IMock<ICalculator>? configured = null;
+
+            ICalculator calc = repo.Of<ICalculator>(m =>
+            {
+                calls++;
+                configured = m;
+                m.Add(2, 3).Returns(5);
+            });
+
+            Assert.Equal(1, calls);
+            Assert.Same(configured, Assert.Single(repo.Mocks));
+            Assert.Throws<AggregateException>(() => repo.VerifyAll());
+            Assert.Equal(5, calc.Add(2, 3));
+            repo.VerifyAll();
+            Assert.Throws<StrictMockException>(() => calc.TurnOn());
+
+            var loose = repo.Of<ICalculator>(m => m.Add(2, 3).Returns(5), MockBehavior.Loose);
+            Assert.Equal(0, loose.Add(1, 2));
+            Assert.Equal(5, loose.Add(2, 3));
+            Assert.Equal(2, repo.Mocks.Count);
+        }
+
+        [Fact]
+        public void FailedInlineConfigurationLeavesRepositoryEmpty()
+        {
+            var repo = new MockRepository();
+            var failure = new InvalidOperationException();
+
+            Assert.Throws<ArgumentNullException>("configure", () => repo.Of<ICalculator>(configure: null!));
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() =>
+                repo.Of<ICalculator>(_ => throw failure)));
+            Assert.Empty(repo.Mocks);
+        }
+
+        [Fact]
         public void MultiInterfaceOverloadsAndConstructorArgsCreateAndTrackMocks()
         {
             var repo = new MockRepository(MockBehavior.Strict);
