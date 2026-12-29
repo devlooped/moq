@@ -11,7 +11,7 @@ namespace Moq.Sdk
     /// or a nullable value type.
     /// </summary>
     /// <typeparam name="T">Type of argument to match.</typeparam>
-    public class AnyMatcher<T> : IArgumentMatcher, IEquatable<AnyMatcher<T>>
+    public class AnyMatcher<T> : IArgumentMatcher, IClosedArgumentMatcher, IEquatable<AnyMatcher<T>>
     {
         // Disable warning since we only use this member from this class
         static readonly bool IsValueType = typeof(T).IsValueType;
@@ -29,6 +29,9 @@ namespace Moq.Sdk
         /// Gets the type of the argument this matcher supports.
         /// </summary>
         public Type ArgumentType => typeof(T);
+
+        bool IClosedArgumentMatcher.Matches(object? value, Type parameterType)
+            => TypeWildcards.Matches(typeof(T), parameterType) || Matches(value);
 
         /// <summary>
         /// Evaluates whether the given value matches this instance.

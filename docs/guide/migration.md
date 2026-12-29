@@ -32,6 +32,8 @@ calc.Verify.Add(0, 7).Once();
 | --- | --- |
 | `It.IsAny<int>()` | `Arg.Any()` or `Arg<int>.Any` |
 | `It.Is<int>(n => n > 0)` | `n => n > 0` or `Arg<int>.Is(n => n > 0)` |
+| `It.IsAnyType`, `It.IsSubtype<T>`, `It.IsValueType` | [`AnyType`, `Subtype<T>`, `AnyValueType`](setups.md#match-generic-type-arguments) |
+| `It.Is<It.IsAnyType>((v, t) => ...)` | `Arg<AnyType>.IsWithType((v, t) => ...)` |
 | `It.IsInRange(1, 5, Range.Inclusive)` | `Arg.IsInRange(1, 5)` |
 | `It.IsRegex("^[a-z]+$")` | `Arg.Matches("^[a-z]+$")` |
 | `calc.SetupGet(c => c.IsOn).Returns(true)` | `calc.IsOn = true` |
@@ -51,8 +53,8 @@ on .NET 10 or later with C# 14 or later, replace a string-based
 `Protected().Setup<string>("Load", 7)` with `mock.Load(7)`. Verify the
 call with `mock.Verify.Load(7).Once()`.
 
-Review tests that rely on generic type matchers or LINQ to Mocks individually.
-The preview has no direct typed replacement for these patterns. See the [migration coverage matrix](https://github.com/devlooped/moq/blob/main/docs/setup-migration.md).
+Review LINQ to Mocks queries individually. The preview has no direct typed
+replacement for these queries. See the [migration coverage matrix](https://github.com/devlooped/moq/blob/main/docs/setup-migration.md).
 
 ## Lambda setups in Moq 5
 

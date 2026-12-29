@@ -363,6 +363,17 @@ first, then compare eligible sequences recursively (see [Match collections](docs
 Keep enumeration out of matcher equality and hashing. The runtime uses matchers
 as setup keys, and a collection can change or run user code when enumerated.
 
+## Generic method type wildcards
+
+`MockSetup.AppliesTo` handles both typed and lambda calls. Exact method matches
+use the original value-only loop. For different constructions of the same
+generic method, `TypeWildcards` compares the type arguments recursively and
+`IClosedArgumentMatcher` receives the actual closed parameter type. This lets
+`Arg<AnyType>.IsWithType((value, type) => ...)` inspect a null or boxed argument and
+`Arg.Any()` match a formatter such as `Func<TState, Exception?, string>`.
+Setup equality and hashing still use the exact method so different setups
+can coexist. Keep `TypeWildcardTests` shared across both proxy engines.
+
 ## Queue-based argument matchers (lambda setups)
 
 For lambda setups (`Setup(() => ...)`, `SetupRef`, `using (Setup())`, and lambda `Verify.*`),

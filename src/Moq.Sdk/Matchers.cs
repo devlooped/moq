@@ -560,7 +560,7 @@ namespace Moq.Sdk
     /// <summary>
     /// Negates an inner <see cref="IArgumentMatcher"/>.
     /// </summary>
-    public sealed class NegatedMatcher<T> : IArgumentMatcher, IEquatable<NegatedMatcher<T>>
+    public sealed class NegatedMatcher<T> : IArgumentMatcher, IClosedArgumentMatcher, IEquatable<NegatedMatcher<T>>
     {
         readonly IArgumentMatcher inner;
 
@@ -573,6 +573,9 @@ namespace Moq.Sdk
 
         /// <inheritdoc />
         public bool Matches(object? value) => !inner.Matches(value);
+
+        bool IClosedArgumentMatcher.Matches(object? value, Type parameterType)
+            => !TypeWildcards.Matches(inner, value, parameterType);
 
         /// <inheritdoc />
         [DebuggerNonUserCode]

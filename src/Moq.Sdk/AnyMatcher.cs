@@ -10,7 +10,7 @@ namespace Moq.Sdk
     /// including <see langword="null"/> if the type is a reference type 
     /// or a nullable value type.
     /// </summary>
-    public class AnyMatcher : IArgumentMatcher, IEquatable<AnyMatcher>
+    public class AnyMatcher : IArgumentMatcher, IClosedArgumentMatcher, IEquatable<AnyMatcher>
     {
         readonly TypeInfo info;
         readonly bool isValueType;
@@ -34,6 +34,9 @@ namespace Moq.Sdk
         /// Gets the type of the argument this matcher supports.
         /// </summary>
         public Type ArgumentType { get; }
+
+        bool IClosedArgumentMatcher.Matches(object? value, Type parameterType)
+            => TypeWildcards.Matches(ArgumentType, parameterType) || Matches(value);
 
         /// <summary>
         /// Evaluates whether the given value matches this instance.

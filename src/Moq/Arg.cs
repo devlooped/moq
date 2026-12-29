@@ -149,6 +149,9 @@ namespace Moq
         /// <param name="condition">The condition to check against actual invocation values.</param>
         public static T Any<T>(Func<T?, bool> condition) => MockSetup.Push<T>(new ConditionalMatcher<T>(condition));
 
+        /// <summary>Matches a value and its closed parameter type in a lambda setup or verification.</summary>
+        public static T AnyWithType<T>(Func<object?, Type, bool> condition) => MockSetup.Push<T>(new TypedPredicateMatcher<T>(condition));
+
         /// <summary>
         /// Matches any value that is not equal to the provided constant value (queue-based matcher for lambda setups).
         /// </summary>
@@ -174,6 +177,9 @@ namespace Moq
         /// Matches when the predicate returns <see langword="true"/> for the actual argument.
         /// </summary>
         public static Arg<T> Is<T>(Predicate<T> condition) => Arg<T>.Is(condition);
+
+        /// <summary>Matches a value and its closed parameter type, including when T contains a type wildcard.</summary>
+        public static Arg<T> IsWithType<T>(Func<object?, Type, bool> condition) => Arg<T>.IsWithType(condition);
 
         /// <summary>
         /// Negates the inner matcher — matches when <paramref name="matcher"/> does not match.
@@ -419,6 +425,9 @@ namespace Moq
             return new(new ConditionalMatcher<T>(condition.Invoke));
 #pragma warning restore CS8622
         }
+
+        /// <summary>Matches a value and its closed parameter type, including when T contains a type wildcard.</summary>
+        public static Arg<T> IsWithType(Func<object?, Type, bool> condition) => new(new TypedPredicateMatcher<T>(condition));
 
         /// <summary>
         /// Creates a capturing argument matcher for any value of type <typeparamref name="T"/>.

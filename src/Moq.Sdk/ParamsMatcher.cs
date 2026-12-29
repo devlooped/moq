@@ -9,7 +9,7 @@ namespace Moq.Sdk
     /// matches and each element satisfies the corresponding positional matcher.
     /// </summary>
     /// <typeparam name="T">The element type of the array argument.</typeparam>
-    public class ParamsMatcher<T> : IArgumentMatcher, ICapturingMatcher, IEquatable<ParamsMatcher<T>>
+    public class ParamsMatcher<T> : IArgumentMatcher, IClosedArgumentMatcher, ICapturingMatcher, IEquatable<ParamsMatcher<T>>
     {
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         readonly IArgumentMatcher[] matchers;
@@ -58,6 +58,20 @@ namespace Moq.Sdk
                 if (!matchers[i].Matches(array[i]))
                     return false;
             }
+
+            return true;
+        }
+
+        bool IClosedArgumentMatcher.Matches(object? value, Type parameterType)
+        {
+            if (value is not Array array || array.Length != matchers.Length ||
+                !TypeWildcards.Matches(typeof(T[]), parameterType))
+                return false;
+
+            var element = parameterType.GetElementType()!;
+            for (var i = 0; i < matchers.Length; i++)
+                if (!TypeWildcards.Matches(matchers[i], array.GetValue(i), element))
+                    return false;
 
             return true;
         }

@@ -19,7 +19,7 @@ The generated surface requires C# 14. These mappings describe the migration boun
 | Call order and sequences | A callback can compute successive returns. Ordered cross-mock verification needs shared sequencing behavior. | v4 MockSequenceFixture and SequenceExtensionsFixture |
 | Async Result paths | Configure the returned task directly. Traversal through a task result needs an awaitable adapter. | v4 Async/AwaitableFixture |
 | Protected contracts | On .NET 10+ with C# 14+, [set up overridable protected members](guide/generation.md#mock-protected-members) with `mock.Load(7).Returns("sample")` and verify with `mock.Verify.Load(7).Once()`. | ProtectedSetupTests.FindCallsLoad on both proxy engines |
-| Generic type matchers | Arg<T> describes values. Matching arbitrary closed generic instantiations needs type matching at invocation time. | v4 CustomTypeMatchersFixture and NestedTypeMatchersFixture |
+| Generic type matchers | Use [type wildcards](guide/setups.md#match-generic-type-arguments) and `Arg<AnyType>.IsWithType((value, type) => ...)`. | Moq.Tests/TypeWildcardTests.cs on both proxy engines |
 | LINQ to Mocks | Translating a query expression remains outside generated member calls. | v4 Linq/QueryableMocksFixture |
 
 Keep the ambient syntax, matcher queue and verifier-clone paths while the older-language acceptance projects, helper-driven scopes and invocation queries depend on them. A deletion requires executable replacement coverage for each remaining caller. Isolated one-shot capture remains part of the generated API independently.
