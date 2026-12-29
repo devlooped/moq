@@ -1,5 +1,8 @@
 ﻿using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 
 namespace Moq.Sdk
 {
@@ -28,10 +31,44 @@ namespace Moq.Sdk
         public object? MatchValue => value.Item2;
 
         /// <summary>
-        /// Evaluates whether the given value equals the <see cref="MatchValue"/> 
-        /// received in the constructor, using default object equality behavior.
+        /// Checks object equality first, then compares enumerable arguments in order,
+        /// including nested sequences. Strings, mocks and queries are never enumerated.
         /// </summary>
-        public bool Matches(object? value) => Equals(value, MatchValue);
+        public bool Matches(object? value) => MatchesValue(value, MatchValue);
+
+        internal static bool MatchesValue(object? left, object? right) => MatchesValue(left, right, null);
+
+        static bool MatchesValue(object? left, object? right, Stack<(IEnumerable Left, IEnumerable Right)>? path)
+            => Equals(left, right) ||
+               left is IEnumerable first && right is IEnumerable second &&
+               MatchesSequence(first, second, path);
+
+        static bool MatchesSequence(IEnumerable left, IEnumerable right, Stack<(IEnumerable Left, IEnumerable Right)>? path)
+        {
+            if (left is string or IMocked or IQueryable || right is string or IMocked or IQueryable)
+                return false;
+
+            // Only ancestors indicate a cycle. Siblings may share the same collection.
+            // Iterators can also produce ever deeper sequences with fresh identities.
+            const int maxDepth = 64;
+            path ??= new();
+            if (path.Count >= maxDepth)
+                return false;
+
+            foreach (var ancestor in path)
+                if (ReferenceEquals(ancestor.Left, left) || ReferenceEquals(ancestor.Right, right))
+                    return false;
+
+            path.Push((left, right));
+            var iterator = right.GetEnumerator();
+            using var disposable = iterator as IDisposable;
+            foreach (var item in left)
+                if (!iterator.MoveNext() || !MatchesValue(item, iterator.Current, path))
+                    return false;
+
+            path.Pop();
+            return !iterator.MoveNext();
+        }
 
         /// <summary>
         /// Gets a friendly representation of the object.
