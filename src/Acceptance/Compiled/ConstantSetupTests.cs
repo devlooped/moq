@@ -10,6 +10,8 @@ public interface ILookup
     int Read(int key);
     int Read(string key);
     int Other(int key);
+    int Lookup(int key);
+    int Lookup(int key, string scope);
     void Reset();
 }
 
@@ -21,6 +23,36 @@ public interface IStorageNames
 
 public class ConstantSetupTests
 {
+    [Fact]
+    public void VerifyAllTransfersTheOriginalLocationWithoutMaterializingForReturns()
+    {
+        var mock = new Mock<ILookup>();
+        var slim = ((IMockSlim)mock.Object).Slim!;
+#line 42 "UnarySetupTest.cs"
+        mock.Read(7)
+            .Returns(10);
+#line default
+        Assert.False(slim.Materialized);
+        var failure = Assert.Throws<VerifyException>(() => mock.VerifyAll());
+        Assert.Contains("UnarySetupTest.cs:42", failure.Message);
+        Assert.Equal(10, mock.Object.Read(7));
+        mock.Verify.Read(7).Once();
+    }
+
+    [Fact]
+    public void ShortUnaryOverloadKeepsTheFluentLocationUntilMaterialization()
+    {
+        var mock = new Mock<ILookup>();
+        var slim = ((IMockSlim)mock.Object).Slim!;
+        IValueSetup<System.Func<int, int>, int> setup = mock.Lookup(7);
+#line 55 "UnarySetupTest.cs"
+        setup.Returns(10);
+#line default
+        Assert.False(slim.Materialized);
+        Assert.Contains("UnarySetupTest.cs:55", Assert.Throws<VerifyException>(() => mock.VerifyAll()).Message);
+        Assert.Equal(10, mock.Object.Lookup(7));
+    }
+
     [Fact]
     public void UnaryDispatchRespectsTargetAfterReplacingMockBehaviors()
     {

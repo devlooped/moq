@@ -1,4 +1,5 @@
-﻿using Moq.Sdk;
+﻿using System.Runtime.CompilerServices;
+using Moq.Sdk;
 
 namespace Moq
 {
@@ -39,7 +40,7 @@ namespace Moq
     public interface IValueSetup<TDelegate, TResult> : ISetup<TDelegate, TResult>
     {
         /// <summary>Sets the return value for matching invocations.</summary>
-        ISetup<TDelegate, TResult> Returns(TResult value);
+        ISetup<TDelegate, TResult> Returns(TResult value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0);
     }
 
     /// <summary>
@@ -59,10 +60,12 @@ namespace Moq
     /// <typeparam name="TValue">The type of the property.</typeparam>
     public interface IPropertySetup<TGetter, TValue> : ISetup<TGetter, TValue>
     {
+        // Keep the explicit location before the caller parameters on Get and Set.
+        // Otherwise a recursive child call like Child.Get("key") binds "key" as the file.
         /// <summary>
-        /// Sets up the property getter.
+        /// Sets up the property getter. An explicit source overrides the caller information.
         /// </summary>
-        ISetup<TGetter, TValue> Get();
+        ISetup<TGetter, TValue> Get(SetupLocation source = default, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0);
     }
 
     /// <summary>
@@ -76,7 +79,8 @@ namespace Moq
     {
         /// <summary>
         /// Sets up the property setter for the given value or argument matcher.
+        /// An explicit source overrides the caller information.
         /// </summary>
-        ISetup<TSetter> Set(Arg<TValue> value);
+        ISetup<TSetter> Set(Arg<TValue> value, SetupLocation source = default, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0);
     }
 }

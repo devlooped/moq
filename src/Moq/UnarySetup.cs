@@ -6,7 +6,7 @@ namespace Moq
 {
     interface IConstantSetup<in TResult>
     {
-        bool TrySet(TResult result);
+        bool TrySet(TResult result, SetupLocation location);
     }
 
     // User-defined Equals may run arbitrary code. Only compare values with known
@@ -29,21 +29,23 @@ namespace Moq
     {
         readonly UnaryMethod<TArg, TResult> method;
         readonly TArg argument;
+        SetupLocation location;
         TArg firstArgument = default!;
         IMockSetup? setup;
         bool configured;
         TResult result = default!;
 
-        internal UnarySetup(MockSlim owner, UnaryMethod<TArg, TResult> method, TArg argument) : base(owner)
+        internal UnarySetup(MockSlim owner, UnaryMethod<TArg, TResult> method, TArg argument, SetupLocation location) : base(owner)
         {
             this.method = method;
             this.argument = argument;
+            this.location = location;
         }
 
         public bool IsTyped => true;
 
-        public ISetup<Func<TArg, TResult>, TResult> Returns(TResult value)
-            => ReturnsExtension.Returns<Func<TArg, TResult>, TResult>(this, value);
+        public ISetup<Func<TArg, TResult>, TResult> Returns(TResult value, string? file, int line)
+            => ReturnsExtension.Returns<Func<TArg, TResult>, TResult>(this, value, file, line);
 
         internal int Count;
         internal int VerifiedCount;
@@ -82,13 +84,15 @@ namespace Moq
             protected override IMockSetup IdentifyCall(IMockRuntime runtime) => setup.Identify(runtime, value);
         }
 
-        public bool TrySet(TResult value)
+        public bool TrySet(TResult value, SetupLocation caller)
         {
             lock (Owner)
             {
                 if (Owner.Materialized)
                     return false;
 
+                if (location.Line == 0)
+                    location = caller;
                 result = value;
                 configured = true;
                 return true;
@@ -118,6 +122,7 @@ namespace Moq
         internal override void Register(IMockRuntime runtime)
         {
             setup = Identify(runtime, argument);
+            setup.SetLocation(location);
             var pipeline = runtime.GetPipeline(setup);
             if (Count > 0 && pipeline is MockBehaviorPipeline mbp)
                 mbp.AddInvokeCount(Count);
@@ -155,22 +160,22 @@ namespace Moq.Sdk
         internal Action<object, TArg> Invoke => invoke;
 
         /// <summary>Captures a generated single-argument method without a per-setup closure.</summary>
-        public IValueSetup<Func<TArg, TResult>, TResult> Capture(IMock mock, Arg<TArg> argument)
+        public IValueSetup<Func<TArg, TResult>, TResult> Capture(IMock mock, Arg<TArg> argument, SetupLocation location = default)
         {
             if (mock == null)
                 throw new ArgumentNullException(nameof(mock));
 
             if (argument.IsExact && ExactArgument<TArg>.Supported &&
                 mock.Object is IMockSlim { Slim: { } state } &&
-                state.TrySetup(this, argument.GetValue()) is { } setup)
+                state.TrySetup(this, argument.GetValue(), location) is { } setup)
                 return setup;
 
-            return CaptureFull(mock, argument);
+            return CaptureFull(mock, argument, location);
         }
 
-        IValueSetup<Func<TArg, TResult>, TResult> CaptureFull(IMock mock, Arg<TArg> argument)
+        IValueSetup<Func<TArg, TResult>, TResult> CaptureFull(IMock mock, Arg<TArg> argument, SetupLocation location)
             => new SetupHandle<Func<TArg, TResult>, TResult>(SetupFactory.CaptureSetup(mock, default(TResult),
-                () => invoke(mock.Object, argument.GetValue()), [argument.ToMatcher()]));
+                () => invoke(mock.Object, argument.GetValue()), [argument.ToMatcher()], location));
 
         /// <summary>Selects a generated single-argument method for deferred verification.</summary>
         public Verification<TResult> Verify(Verification path, Arg<TArg> argument)

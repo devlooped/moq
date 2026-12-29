@@ -21,9 +21,9 @@ namespace Moq
             if (values.Length == 0)
                 throw new ArgumentException("At least one sequential return value must be provided.", nameof(values));
 
-            var current = setup.Returns(values[0]);
+            var current = setup.Returns(values[0], null, 0);
             for (var i = 1; i < values.Length; i++)
-                current = current.Then().Returns(values[i]);
+                current = current.Then().Returns(values[i], null, 0);
 
             return current;
         }
@@ -56,9 +56,9 @@ namespace Moq
             if (values.Length == 0)
                 throw new ArgumentException("At least one sequential return value must be provided.", nameof(values));
 
-            var current = setup.Returns(values[0]);
+            var current = setup.Returns(values[0], null, 0);
             for (var i = 1; i < values.Length; i++)
-                current = current.Then().Returns(values[i]);
+                current = current.Then().Returns(values[i], null, 0);
 
             return current;
         }
@@ -92,9 +92,9 @@ namespace Moq
             if (values.Length == 0)
                 throw new ArgumentException("At least one sequential return value must be provided.", nameof(values));
 
-            var current = setup.Returns(values[0]);
+            var current = setup.Returns(values[0], null, 0);
             for (var i = 1; i < values.Length; i++)
-                current = current.Then().Returns(values[i]);
+                current = current.Then().Returns(values[i], null, 0);
 
             return current;
         }

@@ -287,6 +287,9 @@ namespace Moq.Tests
             Assert.Equal(22, mock.Object.CountStrings((string?)null));
             Assert.Equal(0, mock.Object.CountStrings(null, null));
             Assert.Equal(0, mock.Object.CountStrings("a"));
+
+            mock.CountStrings(null, "b").Returns(33);
+            Assert.Equal(33, mock.Object.CountStrings(null, "b"));
         }
 
         [Fact]

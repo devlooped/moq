@@ -70,8 +70,8 @@ namespace Moq
     sealed class RecursiveProperty<TGetter, TSetter, TValue>(Assembly assembly, IPropertySetup<TGetter, TSetter, TValue> property)
         : RecursiveSetup<TGetter, TValue>(assembly, () => property.Sdk), IRecursivePropertySetup<TGetter, TSetter, TValue> where TValue : class
     {
-        public ISetup<TGetter, TValue> Get() => property.Get();
-        public ISetup<TSetter> Set(Arg<TValue> value) => property.Set(value);
+        public ISetup<TGetter, TValue> Get(SetupLocation source, string? file, int line) => property.Get(source, file, line);
+        public ISetup<TSetter> Set(Arg<TValue> value, SetupLocation source, string? file, int line) => property.Set(value, source, file, line);
     }
 }
 
@@ -81,8 +81,12 @@ namespace Moq.Sdk
     {
         /// <summary>Registers a method setup, deferring creation of its child until navigation.</summary>
         public static IRecursiveSetup<TDelegate, TResult> RecursiveCapture<TDelegate, TResult>(IMock mock, Action invoke, params IArgumentMatcher[] matchers) where TResult : class
+            => RecursiveCapture<TDelegate, TResult>(mock, default, invoke, matchers);
+
+        /// <summary>Captures a generated setup with its source location.</summary>
+        public static IRecursiveSetup<TDelegate, TResult> RecursiveCapture<TDelegate, TResult>(IMock mock, SetupLocation location, Action invoke, params IArgumentMatcher[] matchers) where TResult : class
         {
-            var setup = CaptureSetup(mock, default(TResult), invoke, Snapshot(matchers));
+            var setup = CaptureSetup(mock, default(TResult), invoke, Snapshot(matchers), location);
             return new RecursiveSetup<TDelegate, TResult>(invoke.Method.Module.Assembly, () => setup);
         }
 
@@ -101,13 +105,23 @@ namespace Moq.Sdk
         /// <summary>Creates a lazy recursive indexer setup.</summary>
         public static IRecursivePropertySetup<TGetter, TValue> RecursiveIndexer<T, TGetter, TValue>(IMock<T> mock, string name, Action<T> getter, params IArgumentMatcher[] matchers)
             where T : class where TValue : class
+            => RecursiveIndexer<T, TGetter, TValue>(mock, default, name, getter, matchers);
+
+        /// <summary>Captures a generated setup with its source location.</summary>
+        public static IRecursivePropertySetup<TGetter, TValue> RecursiveIndexer<T, TGetter, TValue>(IMock<T> mock, SetupLocation location, string name, Action<T> getter, params IArgumentMatcher[] matchers)
+            where T : class where TValue : class
             => new RecursiveProperty<TGetter, Action<TValue>, TValue>(getter.Method.Module.Assembly,
-                new PropertySetupHandle<T, TGetter, Action<TValue>, TValue>(mock, name, getter, null, Snapshot(matchers)));
+                new PropertySetupHandle<T, TGetter, Action<TValue>, TValue>(mock, name, getter, null, Snapshot(matchers), location));
 
         /// <summary>Creates a lazy recursive indexer setup.</summary>
         public static IRecursivePropertySetup<TGetter, TSetter, TValue> RecursiveIndexer<T, TGetter, TSetter, TValue>(IMock<T> mock, string name, Action<T> getter, Action<T, TValue> setter, params IArgumentMatcher[] matchers)
             where T : class where TValue : class
+            => RecursiveIndexer<T, TGetter, TSetter, TValue>(mock, default, name, getter, setter, matchers);
+
+        /// <summary>Captures a generated setup with its source location.</summary>
+        public static IRecursivePropertySetup<TGetter, TSetter, TValue> RecursiveIndexer<T, TGetter, TSetter, TValue>(IMock<T> mock, SetupLocation location, string name, Action<T> getter, Action<T, TValue> setter, params IArgumentMatcher[] matchers)
+            where T : class where TValue : class
             => new RecursiveProperty<TGetter, TSetter, TValue>(getter.Method.Module.Assembly,
-                new PropertySetupHandle<T, TGetter, TSetter, TValue>(mock, name, getter, setter, Snapshot(matchers)));
+                new PropertySetupHandle<T, TGetter, TSetter, TValue>(mock, name, getter, setter, Snapshot(matchers), location));
     }
 }

@@ -21,6 +21,25 @@ namespace Moq
     /// </summary>
     static class SetupExtensions
     {
+        // Only fill missing locations (properties and expanded params). A generated
+        // method captures the start of the setup, even across a multiline chain.
+        internal static TSetup At<TSetup>(this TSetup setup, string? file, int line) where TSetup : ISetup
+        {
+            if (line > 0 && setup is not ITypedSetup { IsTyped: false })
+            {
+                var sdk = setup.Sdk;
+                if (!sdk.State.Contains<SetupLocation>())
+                    sdk.SetLocation(new(file, line));
+            }
+            return setup;
+        }
+
+        internal static void SetLocation(this IMockSetup setup, SetupLocation location)
+        {
+            if (location.Line > 0 && !string.IsNullOrEmpty(location.File))
+                setup.State.TryAdd(location);
+        }
+
         internal static IMockRuntime GetRuntime(this ISetup setup) => MockRuntime.Get(setup.Sdk.Invocation.Target);
 
         internal static IMockBehaviorPipeline GetPipeline(this ISetup setup) => setup.GetRuntime().GetPipeline(setup.Sdk);

@@ -77,6 +77,22 @@ calc.Verify.Add(2, 3).Once();
 calc.VerifyNoOtherCalls();
 ```
 
+When `VerifyAll()` fails, Moq shows the file and line of each typed setup
+when the compiler supplied them. A method or indexer normally points to
+the start of the setup, even when `Returns` is on a later line.
+
+- Shorter overloads, all overloads in a `params` family, and `Arg.AnyArgs()`
+  keep their original parameter lists. So do unqualified parameterless
+  methods that share a name with a fluent operation or `GetTarget`. They
+  can get a location from a fluent call such as `Returns(5)`. For example,
+  the two-argument `calc.Add(2, 3)` above uses the line of `Returns`.
+- Property setups capture the line of `Get()`, `Set(value)` or `Returns(value)`,
+  including calls through the property setup interfaces and recursive
+  properties. Direct assignment such as `calc.IsOn = true` has no location.
+- Without a location from the initial call, a bare setup or a chain using only
+  operations such as `Once`, `Callback`, `Throws` or `ReturnsMany` has no
+  location. The same applies to async handlers that take individual arguments.
+
 To run `VerifyAll()` or `VerifyNoOtherCalls()` across a group of mocks at once,
 use [`MockRepository`](creating.md#manage-mocks-with-mockrepository).
 

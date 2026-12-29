@@ -444,6 +444,50 @@ namespace Moq.CodeAnalysis.UnitTests
         }
 
         [Fact]
+        public void MixedAritiesAndParamsKeepTheirOriginalBinding()
+        {
+            const string usage = """
+                using Moq;
+
+                public interface IOverloads
+                {
+                    int M(string value);
+                    int M(params string[] values);
+                    int M(int a, int b);
+                    int Sum(params int[] values);
+                    int Map<__file, __line>(int ___file, int ___line);
+                }
+
+                static class Calls
+                {
+                    static void Run(IMock<IOverloads> mock)
+                    {
+                        mock.M("x");
+                        mock.M("x", "y");
+                        mock.M(1, 2);
+                        mock.Sum(default, default, default);
+                        mock.Sum(Arg<int[]>.Any);
+                        mock.Map<int, int>(a => a > 0, 2);
+                    }
+                }
+                """;
+
+            new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(usage), out var output);
+            Assert.Equal(new[]
+            {
+                "M(Moq.Arg<string>)",
+                "M(Moq.Arg<string>[])",
+                "M(Moq.Arg<int>, Moq.Arg<int>)",
+                "Sum(Moq.Arg<int>[])",
+                "Sum(Moq.Arg<int[]>)",
+                "Map<__file, __line>(System.Predicate<int>, Moq.Arg<int>)",
+            }, SelectedSignatures(output, usage));
+            Assert.All(GeneratedMembers(output, "IOverloads", "Sum").OfType<IMethodSymbol>(),
+                method => Assert.Equal(2, method.Parameters.Length));
+            Assert.Empty(GeneratedDiagnostics(output));
+        }
+
+        [Fact]
         public void SelectsExpectedOverloadsForLiteralsDefaultsAndPredicates()
         {
             var usage =
@@ -1255,7 +1299,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 """);
             var cs14Result = new MockSetupGenerator().Run(cs14, out var cs14Output);
             var cs14Source = GetSource(cs14Result, "Sample.ICalculator");
-            Assert.Contains("Item(this global::Moq.IMock<global::Sample.ICalculator> mock, global::Moq.Arg<string> name)", cs14Source);
+            Assert.Contains("Item(this global::Moq.IMock<global::Sample.ICalculator> mock, global::Moq.Arg<string> name, [global::System.Runtime.CompilerServices.CallerFilePath]", cs14Source);
             Assert.DoesNotContain("Item(this global::Moq.IMock<global::Sample.ICalculator> mock, global::System.Predicate<string>", cs14Source);
             Assert.DoesNotContain("this[global::Moq.Arg<string>", cs14Source);
             Assert.Empty(GeneratedDiagnostics(cs14Output));
@@ -1266,7 +1310,7 @@ namespace Moq.CodeAnalysis.UnitTests
             var previewResult = GeneratorTester.CreateDriver(GeneratorTester.GetParseOptions(preview), new MockSetupGenerator())
                 .RunGenerators(preview).GetRunResult();
             var previewSource = GetSource(previewResult, "Sample.ICalculator");
-            Assert.Contains("global::System.Action<string, int?>, int?> this[global::Moq.Arg<string> name]", previewSource);
+            Assert.Contains("global::System.Action<string, int?>, int?> this[global::Moq.Arg<string> name, [global::System.Runtime.CompilerServices.CallerFilePath]", previewSource);
             Assert.DoesNotContain(" Item(global::Moq.Arg<string> name)", previewSource);
             Assert.DoesNotContain("this[global::System.Predicate<string>", previewSource);
         }
@@ -1589,9 +1633,9 @@ namespace Moq.CodeAnalysis.UnitTests
             => GeneratorTester.MembersOf(output, $"Moq.IMock<{mockedType}>", name);
 
         static IParameterSymbol[] LogicalParameters(IMethodSymbol method)
-            => method.IsExtensionMethod && method.ReducedFrom is null && method.Parameters.Length > 0
-                ? method.Parameters.Skip(1).ToArray()
-                : method.Parameters.ToArray();
+            => method.Parameters.Skip(method.IsExtensionMethod && method.ReducedFrom is null ? 1 : 0)
+                .Where(p => !p.GetAttributes().Any(a => a.AttributeClass?.Name is "CallerFilePathAttribute" or "CallerLineNumberAttribute"))
+                .ToArray();
 
         static string[] Members(Compilation output, string mockedType) => GeneratedMembers(output, mockedType)
             .Select(member => member switch

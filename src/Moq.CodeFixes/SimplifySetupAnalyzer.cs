@@ -437,10 +437,13 @@ namespace Moq.CodeFixes
 
         static bool ParametersMatch(ImmutableArray<IParameterSymbol> generated, ImmutableArray<IParameterSymbol> original)
         {
-            if (generated.Length != original.Length)
+            if (generated.Length != original.Length &&
+                !(generated.Length == original.Length + 2 &&
+                  generated[original.Length].GetAttributes().Any(a => a.AttributeClass?.Name == "CallerFilePathAttribute") &&
+                  generated[original.Length + 1].GetAttributes().Any(a => a.AttributeClass?.Name == "CallerLineNumberAttribute")))
                 return false;
 
-            for (var i = 0; i < generated.Length; i++)
+            for (var i = 0; i < original.Length; i++)
             {
                 var g = generated[i];
                 var o = original[i];

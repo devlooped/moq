@@ -75,6 +75,28 @@ public class RecursiveSurfaceTests
     {
         int Count { get; set; }
         string? Label { get; }
+        IManager Manager { get; set; }
+    }
+
+    [Fact]
+    public void PropertyInterfacesForwardTheGetterAndSetterCallSites()
+    {
+        var settings = new Mock<ISettings>();
+        IPropertySetup<System.Func<int>, System.Action<int>, int> count = settings.Count;
+        IRecursivePropertySetup<System.Func<IManager>, System.Action<IManager>, IManager> manager = settings.Manager;
+        Assert.Empty(settings.Sdk.Setups);
+#line 80 "PropertySetup.cs"
+        count.Get();
+        count.Set(4);
+        manager.Get();
+        manager.Set(Arg<IManager>.Any);
+        count.Set(5, new SetupLocation("Helper.cs", 24));
+#line default
+        var failure = Assert.Throws<VerifyException>(() => settings.VerifyAll());
+        Assert.Equal(5, failure.Setups.Length);
+        Assert.Contains("Helper.cs:24", failure.Message);
+        foreach (var line in new[] { 80, 81, 82, 83 })
+            Assert.Contains($"PropertySetup.cs:{line}", failure.Message);
     }
 
     [Fact]

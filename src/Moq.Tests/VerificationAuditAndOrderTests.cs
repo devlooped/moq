@@ -31,6 +31,103 @@ namespace Moq.Tests
             int VerifyNoOtherCalls();
         }
 
+        public interface ILocated
+        {
+            int Read(int __file);
+            int Read(string __line);
+            int Lookup(int id);
+            int Lookup(int id, string name);
+            void Reset();
+            void Save(int id, string name);
+            int Once(int id);
+            int Sum(params int[] values);
+            int Value { get; set; }
+            int Total { get; }
+            int this[int key] { get; set; }
+        }
+
+        [Fact]
+        public void VerifyAllIdentifiesEachSetupAtItsOriginalCall()
+        {
+            var mock = new Mock<ILocated>();
+#line 101 "Setups.cs"
+            mock.Read(1)
+                .Returns(42);
+            mock.Read((string name) => name.Length > 0);
+            mock.Save(id => id > 0, name => name != "ignored");
+            ILocated.Once(mock, id => id > 1);
+            mock.Save(Arg.AnyArgs()).Returns();
+#line default
+            var failure = Assert.Throws<VerifyException>(() => mock.VerifyAll());
+            Assert.Equal(5, failure.Setups.Length);
+            foreach (var line in new[] { 101, 103, 104, 105, 106 })
+                Assert.Contains($"Setups.cs:{line}", failure.Message);
+            Assert.DoesNotContain(".g.cs", failure.Message);
+        }
+
+        [Fact]
+        public void ShorterOverloadUsesReturnsAndLongerOverloadKeepsItsStringArgument()
+        {
+            var mock = new Mock<ILocated>();
+#line 110 "Overloads.cs"
+            var shorter = mock.Lookup(id => id > 0);
+            shorter.Returns(1);
+            mock.Lookup(2, "two").Returns(2);
+            mock.Reset();
+#line default
+            var failure = Assert.Throws<VerifyException>(() => mock.VerifyAll());
+            Assert.DoesNotContain("Overloads.cs:110", failure.Message);
+            Assert.Contains("Overloads.cs:111", failure.Message);
+            Assert.Contains("Reset() at ", failure.Message);
+            Assert.Contains("Overloads.cs:112", failure.Message);
+            Assert.Contains("Overloads.cs:113", failure.Message);
+            Assert.Equal(1, mock.Object.Lookup(1));
+            Assert.Equal(2, mock.Object.Lookup(2, "two"));
+            mock.Verify.Lookup(2, "two").Once();
+        }
+
+        [Fact]
+        public void FluentOperationsFillInMissingLocationsAndIndexersStayLazy()
+        {
+            var mock = new Mock<ILocated>();
+            var property = mock.Value;
+#line 201 "Properties.cs"
+            var item = mock[1];
+#line default
+            Assert.Empty(mock.Sdk.Setups);
+            var sum = mock.Sum(1, 2, 3);
+#line 210 "Properties.cs"
+            sum.Returns(6);
+            property.Returns(() => 7);
+            property.Set(8);
+            item.Set(9);
+            mock[2] = 10;
+            mock.Total.Get().Once();
+#line default
+            var failure = Assert.Throws<VerifyException>(() => mock.VerifyAll());
+            Assert.Equal(6, failure.Setups.Length);
+            foreach (var line in new[] { 201, 210, 211, 212, 214, 215 })
+                Assert.Contains($"Properties.cs:{line}", failure.Message);
+            Assert.Equal(6, mock.Object.Sum(1, 2, 3));
+            mock.Verify.Sum(1, 2, 3).Once();
+        }
+
+        [Fact]
+        public void LocationDoesNotAffectIdentityOrAppearOnDirectPropertyAssignment()
+        {
+            var mock = new Mock<ILocated>();
+            var first = mock.Read(1).Sdk;
+            var second = mock.Read(1).Sdk;
+            Assert.Equal(first, second);
+            Assert.Equal(first.GetHashCode(), second.GetHashCode());
+            Assert.Single(mock.Sdk.Setups);
+
+            var other = new Mock<ILocated>();
+            other.Value = 4;
+            var failure = Assert.Throws<VerifyException>(() => other.VerifyAll());
+            Assert.DoesNotContain(" at ", failure.Message);
+        }
+
         [Fact]
         public void VerifyAllPassesWhenAllSetupsSatisfiedAndFailsWhenMissing()
         {

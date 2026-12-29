@@ -114,13 +114,21 @@ namespace Moq.Sdk
         /// Captures a typed setup member invocation on <paramref name="mock"/> in isolation and returns the setup.
         /// </summary>
         public static ISetup<TDelegate, TResult> Capture<TDelegate, TResult>(IMock mock, Action invoke, params IArgumentMatcher[] matchers)
-            => new SetupHandle<TDelegate, TResult>(CaptureSetup(mock, default(TResult), invoke, Snapshot(matchers)));
+            => Capture<TDelegate, TResult>(mock, default, invoke, matchers);
+
+        /// <summary>Captures a generated setup with its source location.</summary>
+        public static ISetup<TDelegate, TResult> Capture<TDelegate, TResult>(IMock mock, SetupLocation location, Action invoke, params IArgumentMatcher[] matchers)
+            => new SetupHandle<TDelegate, TResult>(CaptureSetup(mock, default(TResult), invoke, Snapshot(matchers), location));
 
         /// <summary>
         /// Captures a void typed setup member invocation on <paramref name="mock"/> in isolation and returns the setup.
         /// </summary>
         public static ISetup<TDelegate> Capture<TDelegate>(IMock mock, Action invoke, params IArgumentMatcher[] matchers)
-            => new SetupHandle<TDelegate>(CaptureSetup(mock, null, invoke, Snapshot(matchers)));
+            => Capture<TDelegate>(mock, default, invoke, matchers);
+
+        /// <summary>Captures a generated setup with its source location.</summary>
+        public static ISetup<TDelegate> Capture<TDelegate>(IMock mock, SetupLocation location, Action invoke, params IArgumentMatcher[] matchers)
+            => new SetupHandle<TDelegate>(CaptureSetup(mock, null, invoke, Snapshot(matchers), location));
 
         /// <summary>
         /// Creates a lazy setup for a read-only property.
@@ -138,13 +146,21 @@ namespace Moq.Sdk
         /// Creates a lazy setup for a read-only indexer, retaining its key matchers.
         /// </summary>
         public static IPropertySetup<TGetter, TValue> Indexer<T, TGetter, TValue>(IMock<T> mock, string name, Action<T> getter, params IArgumentMatcher[] matchers) where T : class
-            => new PropertySetupHandle<T, TGetter, Action<TValue>, TValue>(mock, name, getter, null, Snapshot(matchers));
+            => Indexer<T, TGetter, TValue>(mock, default, name, getter, matchers);
+
+        /// <summary>Captures a generated setup with its source location.</summary>
+        public static IPropertySetup<TGetter, TValue> Indexer<T, TGetter, TValue>(IMock<T> mock, SetupLocation location, string name, Action<T> getter, params IArgumentMatcher[] matchers) where T : class
+            => new PropertySetupHandle<T, TGetter, Action<TValue>, TValue>(mock, name, getter, null, Snapshot(matchers), location);
 
         /// <summary>
         /// Creates a lazy setup for a read-write indexer, retaining its key matchers.
         /// </summary>
         public static IPropertySetup<TGetter, TSetter, TValue> Indexer<T, TGetter, TSetter, TValue>(IMock<T> mock, string name, Action<T> getter, Action<T, TValue> setter, params IArgumentMatcher[] matchers) where T : class
-            => new PropertySetupHandle<T, TGetter, TSetter, TValue>(mock, name, getter, setter, Snapshot(matchers));
+            => Indexer<T, TGetter, TSetter, TValue>(mock, default, name, getter, setter, matchers);
+
+        /// <summary>Captures a generated setup with its source location.</summary>
+        public static IPropertySetup<TGetter, TSetter, TValue> Indexer<T, TGetter, TSetter, TValue>(IMock<T> mock, SetupLocation location, string name, Action<T> getter, Action<T, TValue> setter, params IArgumentMatcher[] matchers) where T : class
+            => new PropertySetupHandle<T, TGetter, TSetter, TValue>(mock, name, getter, setter, Snapshot(matchers), location);
 
         /// <summary>
         /// Gets the handlers currently subscribed to the given event on the mock, if any.
@@ -284,6 +300,8 @@ namespace Moq.Sdk
                     Occurrence = oldSetup.Occurrence,
                 };
                 newSetup.State.Set(condition);
+                if (oldSetup.State.TryGetValue<SetupLocation>(out var location))
+                    newSetup.State.TryAdd(location);
 
                 var ownedOldPipeline = oldPipeline != null && ReferenceEquals(oldPipeline.Setup, oldSetup);
 
@@ -371,7 +389,7 @@ namespace Moq.Sdk
         /// builds the setup after restoring the previous frame, and either registers it or runs
         /// the typed verifier check.
         /// </summary>
-        internal static IMockSetup CaptureSetup(IMock mock, object? defaultResult, Action invoke, IArgumentMatcher[] matchers)
+        internal static IMockSetup CaptureSetup(IMock mock, object? defaultResult, Action invoke, IArgumentMatcher[] matchers, SetupLocation location = default)
         {
             if (mock == null)
                 throw new ArgumentNullException(nameof(mock));
@@ -380,6 +398,7 @@ namespace Moq.Sdk
 
             var runtime = mock.Sdk;
             var setup = Identify(runtime, defaultResult, invoke, matchers);
+            setup.SetLocation(location);
             if (Moq.Verify.IsVerifying(runtime))
             {
                 Moq.Verify.VerifyTyped(runtime, setup);

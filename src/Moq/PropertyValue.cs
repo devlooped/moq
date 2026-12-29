@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Moq.Sdk;
 
 namespace Moq
@@ -42,7 +43,8 @@ namespace Moq
         public IMockSetup Sdk => Setup.Sdk;
 
         /// <inheritdoc/>
-        public ISetup<TGetter, TValue> Get() => Setup.Get();
+        public ISetup<TGetter, TValue> Get(SetupLocation source = default, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
+            => Setup.Get(source, file, line);
     }
 
     /// <summary>A live property setup on read or a constant getter value on assignment.</summary>
@@ -84,10 +86,12 @@ namespace Moq
         public IMockSetup Sdk => Setup.Sdk;
 
         /// <inheritdoc/>
-        public ISetup<TGetter, TValue> Get() => Setup.Get();
+        public ISetup<TGetter, TValue> Get(SetupLocation source = default, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
+            => Setup.Get(source, file, line);
 
         /// <inheritdoc/>
-        public ISetup<TSetter> Set(Arg<TValue> value) => Setup.Set(value);
+        public ISetup<TSetter> Set(Arg<TValue> value, SetupLocation source = default, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
+            => Setup.Set(value, source, file, line);
     }
 }
 
@@ -97,6 +101,6 @@ namespace Moq.Sdk
     {
         /// <summary>Configures a constant return on a property getter.</summary>
         public static void Assign<TGetter, TValue>(IPropertySetup<TGetter, TValue> property, TValue value)
-            => property.Get().SetReturnValue((object?)value);
+            => property.SetReturnValue((object?)value);
     }
 }
