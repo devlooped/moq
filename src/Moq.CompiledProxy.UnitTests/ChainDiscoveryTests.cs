@@ -94,6 +94,37 @@ namespace Moq.CompiledProxy.UnitTests
         }
 
         [Fact]
+        public void RegistersOnlyTheChildUsedForQualifiedSetup()
+        {
+            var compilation = CompiledProxyTester.CreateCompilation(
+                """
+                using Moq;
+
+                public interface IChild { int Get(string key); }
+                public interface IOther { int Once(); }
+                public interface IParent { IChild Child { get; } IOther Other { get; } }
+
+                static class Helper { public static void Once(object value) { } }
+
+                static class Usage
+                {
+                    static void Run()
+                    {
+                        var m = new Mock<IParent>();
+                        IChild.Get(m.Child, default).Returns(7);
+                        IOther.Once(m.Verify.Other).Never();
+                        Helper.Once(m.Other);
+                    }
+                }
+                """);
+
+            var result = CompiledProxyTester.CreateDriver().RunGenerators(compilation).GetRunResult();
+
+            Assert.Empty(result.Diagnostics);
+            Assert.Equal(new[] { "global::IChild", "global::IParent" }, CompiledProxyTester.GetRegisteredProxyTypes(result));
+        }
+
+        [Fact]
         public void EmitsNoChildProxiesForTerminalConfigurationVerifyOrTrailingDotCompletion()
         {
             var compilation = CompiledProxyTester.CreateCompilation(CompanyContracts,

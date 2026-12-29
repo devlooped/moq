@@ -73,6 +73,8 @@ namespace Moq.CodeAnalysis
             "Once", "Never", "AtLeastOnce", "AtMostOnce", "Exactly", "AtLeast", "AtMost", "Between", "Occurs", "Verifiable",
         };
 
+        internal static bool IsFluentName(string name) => fluentNames.Contains(name);
+
         [ThreadStatic]
         static BuilderPool? threadBuilders;
 
@@ -557,7 +559,7 @@ namespace Moq.CodeAnalysis
                             eventsList.Add(eventPlan);
                         }
 
-                        if (!eventReserved || fluentNames.Contains(ev.Name))
+                        if (!eventReserved || IsFluentName(ev.Name))
                             GetGroup(ref unreachable, ev).Events.Add(eventPlan);
                         continue;
                     }
@@ -579,7 +581,7 @@ namespace Moq.CodeAnalysis
                                 methods.Add(methodPlan);
                             }
 
-                            if (!methodReserved || fluentNames.Contains(method.Name))
+                            if (!methodReserved || IsFluentName(method.Name))
                                 GetGroup(ref unreachable, method).Methods.Add(methodPlan);
                             break;
                         case IPropertySymbol { IsIndexer: false } property when IsSupportedProperty(property, ref obsolete):
@@ -591,7 +593,7 @@ namespace Moq.CodeAnalysis
                                 properties.Add(propertyPlan);
                             }
 
-                            if (!propertyReserved || fluentNames.Contains(property.Name))
+                            if (!propertyReserved || IsFluentName(property.Name))
                                 GetGroup(ref unreachable, property).Properties.Add(propertyPlan);
                             break;
                         case IPropertySymbol { IsIndexer: true } property when IsSupportedProperty(property, ref obsolete):

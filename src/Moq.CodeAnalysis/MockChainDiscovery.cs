@@ -13,6 +13,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
+using Moq.CodeAnalysis;
 
 namespace Moq.Discovery
 {
@@ -1189,12 +1190,14 @@ namespace Moq.Discovery
             Dictionary<string, IPropertySymbol> properties,
             Dictionary<string, ImmutableArray<IMethodSymbol>> methods,
             ImmutableArray<IPropertySymbol> indexers,
-            HashSet<string> events)
+            HashSet<string> events,
+            ImmutableArray<ISymbol> qualifiedMembers)
         {
             Properties = properties;
             Methods = methods;
             Indexers = indexers;
             Events = events;
+            QualifiedMembers = qualifiedMembers;
         }
 
         public Dictionary<string, IPropertySymbol> Properties { get; }
@@ -1204,6 +1207,8 @@ namespace Moq.Discovery
         public ImmutableArray<IPropertySymbol> Indexers { get; }
 
         public HashSet<string> Events { get; }
+
+        public ImmutableArray<ISymbol> QualifiedMembers { get; }
 
         public static ContractMemberTable Build(INamedTypeSymbol type, Compilation compilation, HashSet<string> reserved)
         {
@@ -1215,6 +1220,7 @@ namespace Moq.Discovery
             var kinds = new Dictionary<string, byte>(StringComparer.Ordinal); // 1 = Method, 2 = Property
             var signatures = new HashSet<string>(StringComparer.Ordinal);
             var indexerSigs = new HashSet<string>(StringComparer.Ordinal);
+            List<ISymbol>? qualified = null;
 
             for (var i = 0; i < raw.Count; i++)
             {
@@ -1229,16 +1235,15 @@ namespace Moq.Discovery
                 switch (member)
                 {
                     case IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.DelegateInvoke } method:
-                        if (reserved.Contains(method.Name) ||
-                            (kinds.TryGetValue(method.Name, out var mk) && mk != 1) ||
-                            method.ReturnsByRef || method.ReturnsByRefReadonly ||
-                            !AreTypesSupported(method))
-                        {
+                        if (method.ReturnsByRef || method.ReturnsByRefReadonly || !AreTypesSupported(method))
                             continue;
-                        }
 
-                        var sig = BuildSignatureKey(method.Name, method.TypeParameters.Length, method.Parameters);
-                        if (!signatures.Add(sig))
+                        var hidden = reserved.Contains(method.Name) ||
+                            (kinds.TryGetValue(method.Name, out var mk) && mk != 1) ||
+                            !signatures.Add(BuildSignatureKey(method.Name, method.TypeParameters.Length, method.Parameters));
+                        if (hidden || MockSetupRenderer.IsFluentName(method.Name))
+                            (qualified ??= new()).Add(method);
+                        if (hidden)
                             continue;
 
                         kinds[method.Name] = 1;
@@ -1248,14 +1253,16 @@ namespace Moq.Discovery
                         break;
 
                     case IPropertySymbol { IsIndexer: false } prop:
-                        if (reserved.Contains(prop.Name) ||
-                            kinds.ContainsKey(prop.Name) ||
-                            prop.ReturnsByRef || prop.ReturnsByRefReadonly ||
+                        if (prop.ReturnsByRef || prop.ReturnsByRefReadonly ||
                             !CanGet(prop, compilation) ||
                             !IsSupportedType(prop.Type))
-                        {
                             continue;
-                        }
+
+                        var propertyHidden = reserved.Contains(prop.Name) || kinds.ContainsKey(prop.Name);
+                        if (propertyHidden || MockSetupRenderer.IsFluentName(prop.Name))
+                            (qualified ??= new()).Add(prop);
+                        if (propertyHidden)
+                            continue;
 
                         kinds[prop.Name] = 2;
                         properties.Add(prop.Name, prop);
@@ -1272,12 +1279,17 @@ namespace Moq.Discovery
 
                         var idxSig = BuildSignatureKey("this[]", 0, indexer.Parameters);
                         if (!indexerSigs.Add(idxSig))
+                        {
+                            (qualified ??= new()).Add(indexer);
                             continue;
+                        }
 
                         indexers.Add(indexer);
                         break;
 
                     case IEventSymbol ev:
+                        if (reserved.Contains(ev.Name) || kinds.ContainsKey(ev.Name) || MockSetupRenderer.IsFluentName(ev.Name))
+                            (qualified ??= new()).Add(ev);
                         events.Add(ev.Name);
                         break;
                 }
@@ -1287,7 +1299,8 @@ namespace Moq.Discovery
             foreach (var kv in methodLists)
                 methods.Add(kv.Key, kv.Value.ToImmutableArray());
 
-            return new ContractMemberTable(properties, methods, indexers.ToImmutableArray(), events);
+            return new ContractMemberTable(properties, methods, indexers.ToImmutableArray(), events,
+                qualified?.ToImmutableArray() ?? ImmutableArray<ISymbol>.Empty);
         }
 
         static List<ISymbol> CollectOverridableMembers(INamedTypeSymbol type)
@@ -1802,6 +1815,13 @@ namespace Moq.Discovery
                 proxyCandidateSet ??= new HashSet<(SyntaxNode, INamedTypeSymbol)>(ProxyCandidateComparer.Instance);
                 if (proxyCandidateSet.Add((source, type)))
                     (proxyCandidates ??= new List<(SyntaxNode, INamedTypeSymbol)>()).Add((source, type));
+            }
+
+            void RecordNavigation(ChainValue receiver, SyntaxNode access)
+            {
+                RecordSetupType(receiver.ContractType!, isChild: receiver.IsChild);
+                if (receiver.IsSetupChild && receiver.ProxyType != null)
+                    RecordProxyCandidate(receiver.SourceNode ?? access, receiver.ProxyType);
             }
 
             void RecordAmbiguity(AmbiguityRecord record)
@@ -2514,29 +2534,13 @@ namespace Moq.Discovery
                 if (!table.Properties.TryGetValue(name, out var prop))
                 {
                     if (!receiver.IsAmbient && !receiver.IsVerify && table.Events.Contains(name))
-                    {
-                        RecordSetupType(receiver.ContractType, isChild: receiver.IsChild);
-                        if (receiver.IsSetupChild && receiver.ProxyType != null)
-                            RecordProxyCandidate(receiver.SourceNode ?? accessNode, receiver.ProxyType);
-                    }
+                        RecordNavigation(receiver, accessNode);
 
                     return default;
                 }
 
-                // Receiver was genuinely navigated!
-                RecordSetupType(receiver.ContractType, isChild: receiver.IsChild);
-                if (receiver.IsSetupChild && receiver.ProxyType != null)
-                    RecordProxyCandidate(receiver.SourceNode ?? accessNode, receiver.ProxyType);
-
-                if (prop.Type is INamedTypeSymbol nextType && index.CanBeImplicitChild(nextType))
-                {
-                    var nextMode = receiver.IsAmbient
-                        ? (receiver.IsVerify ? ChainMode.AmbientChildVerify : ChainMode.AmbientChildSetup)
-                        : (receiver.IsVerify ? ChainMode.ChildVerify : ChainMode.ChildSetup);
-                    return new ChainValue(nextType, nextMode, accessNode);
-                }
-
-                return default;
+                RecordNavigation(receiver, accessNode);
+                return BuildNextChainValue(prop.Type, receiver, accessNode);
             }
 
             ChainValue EvaluateInvocation(InvocationExpressionSyntax inv)
@@ -2547,6 +2551,9 @@ namespace Moq.Discovery
                     var receiver = EvaluateExpression(ma.Expression);
                     if (receiver.IsValid || receiver.IsAmbiguous)
                         return StepInvocation(receiver, ma.Name, inv.ArgumentList, inv);
+
+                    if (EvaluateQualifiedInvocation(inv, ma) is { } qualified)
+                        return qualified;
 
                     // Not a mock chain receiver — check if this is a static/helper mock factory call
                     // (e.g. Mock.Get(x), Verify.Called(m), TestHelpers.CreateCompany()).
@@ -2569,6 +2576,58 @@ namespace Moq.Discovery
                     return EvaluateRootFactoryInvocation(inv, simpleName);
 
                 return default;
+            }
+
+            // IChild.Get(m.Child, key) cannot bind until generation. Check the receiver and
+            // member name before binding the qualifier. A bound static helper is unrelated.
+            ChainValue? EvaluateQualifiedInvocation(InvocationExpressionSyntax inv, MemberAccessExpressionSyntax access)
+            {
+                var args = inv.ArgumentList.Arguments;
+                if (args.Count == 0 || access.Expression is not (SimpleNameSyntax or MemberAccessExpressionSyntax or AliasQualifiedNameSyntax))
+                    return null;
+
+                var receiver = EvaluateExpression(args[0].Expression);
+                if (!receiver.IsValid || receiver.IsAmbient || receiver.IsDirectMock)
+                    return null;
+
+                var name = access.Name.Identifier.ValueText;
+                INamedTypeSymbol? declaringType = null;
+                ImmutableArray<IMethodSymbol>.Builder? methods = null;
+                ImmutableArray<IPropertySymbol>.Builder? indexers = null;
+                foreach (var member in index.GetMembers(receiver.ContractType!).QualifiedMembers)
+                {
+                    if ((member is IPropertySymbol { IsIndexer: true } ? member.MetadataName : member.Name) != name)
+                        continue;
+
+                    if (declaringType == null)
+                    {
+                        declaringType = semantic.GetSymbolInfo(access.Expression, cancellation).Symbol as INamedTypeSymbol;
+                        if (declaringType == null || semantic.GetSymbolInfo(inv, cancellation).Symbol != null)
+                            return null;
+                    }
+
+                    if (!SymbolEqualityComparer.Default.Equals(member.ContainingType, declaringType))
+                        continue;
+
+                    if (member is IMethodSymbol method)
+                        (methods ??= ImmutableArray.CreateBuilder<IMethodSymbol>()).Add(method);
+                    else if (member is IPropertySymbol { IsIndexer: true } indexer)
+                        (indexers ??= ImmutableArray.CreateBuilder<IPropertySymbol>()).Add(indexer);
+                    else if (args.Count == 1 && access.Name is IdentifierNameSyntax && !(receiver.IsVerify && member is IEventSymbol))
+                    {
+                        RecordNavigation(receiver, inv);
+                        return member is IPropertySymbol property ? BuildNextChainValue(property.Type, receiver, inv) : default(ChainValue);
+                    }
+                }
+
+                if (methods == null && indexers == null)
+                    return null;
+
+                return ResolveOverloadAndStep(receiver, name,
+                    methods?.ToImmutable() ?? ImmutableArray<IMethodSymbol>.Empty,
+                    indexers?.ToImmutable() ?? ImmutableArray<IPropertySymbol>.Empty,
+                    access.Name is GenericNameSyntax generic ? generic.TypeArgumentList.Arguments : default,
+                    new CallArguments(args, 1), isElementAccess: false, inv);
             }
 
             ChainValue EvaluateRootFactoryInvocation(InvocationExpressionSyntax inv, SimpleNameSyntax nameSyntax)
@@ -2774,7 +2833,7 @@ namespace Moq.Discovery
                     methodCandidates.IsDefault ? ImmutableArray<IMethodSymbol>.Empty : methodCandidates,
                     includeIndexers ? table.Indexers : ImmutableArray<IPropertySymbol>.Empty,
                     explicitTypeArgs,
-                    argumentList.Arguments,
+                    new CallArguments(argumentList.Arguments),
                     isElementAccess: false,
                     inv);
             }
@@ -2836,9 +2895,16 @@ namespace Moq.Discovery
                     ImmutableArray<IMethodSymbol>.Empty,
                     table.Indexers,
                     default,
-                    arguments,
+                    new CallArguments(arguments),
                     isElementAccess: true,
                     accessNode);
+            }
+
+            // Keep the original syntax nodes for semantic queries when skipping a qualified receiver.
+            readonly struct CallArguments(SeparatedSyntaxList<ArgumentSyntax> arguments, int offset = 0)
+            {
+                public int Count => arguments.Count - offset;
+                public ArgumentSyntax this[int index] => arguments[index + offset];
             }
 
             ChainValue ResolveOverloadAndStep(
@@ -2847,7 +2913,7 @@ namespace Moq.Discovery
                 ImmutableArray<IMethodSymbol> methodCandidates,
                 ImmutableArray<IPropertySymbol> indexerCandidates,
                 SeparatedSyntaxList<TypeSyntax> explicitTypeArgs,
-                SeparatedSyntaxList<ArgumentSyntax> arguments,
+                CallArguments arguments,
                 bool isElementAccess,
                 ExpressionSyntax callNode)
             {
@@ -2899,9 +2965,7 @@ namespace Moq.Discovery
                     return default;
 
                 // Receiver IS genuinely navigated because at least one contract overload structurally matches!
-                RecordSetupType(contractType, isChild: receiver.IsChild);
-                if (receiver.IsSetupChild && receiver.ProxyType != null)
-                    RecordProxyCandidate(receiver.SourceNode ?? callNode, receiver.ProxyType);
+                RecordNavigation(receiver, callNode);
 
                 // Fast path: single non-generic candidate (or normal+expanded forms of the same non-generic symbol) -> no argument inspection needed!
                 if (AllSameNonGenericSymbol(structural, out var singleReturn))
@@ -3011,7 +3075,7 @@ namespace Moq.Discovery
                 ImmutableArray<IParameterSymbol> parameters,
                 bool isGeneric,
                 INamedTypeSymbol receiverType,
-                SeparatedSyntaxList<ArgumentSyntax> arguments,
+                CallArguments arguments,
                 List<OverloadMatch> results)
             {
                 var depth = GetDeclaringDepth(symbol.ContainingType, receiverType);
@@ -3052,7 +3116,7 @@ namespace Moq.Discovery
 
             static bool TryBindArguments(
                 ImmutableArray<IParameterSymbol> parameters,
-                SeparatedSyntaxList<ArgumentSyntax> arguments,
+                CallArguments arguments,
                 bool expandedParams,
                 out int[] argToParam,
                 out int usedDefaults)
@@ -3189,7 +3253,7 @@ namespace Moq.Discovery
                 return true;
             }
 
-            ArgDescriptor[] ExtractArgDescriptors(SeparatedSyntaxList<ArgumentSyntax> arguments, SyntaxNode callNode)
+            ArgDescriptor[] ExtractArgDescriptors(CallArguments arguments, SyntaxNode callNode)
             {
                 var result = new ArgDescriptor[arguments.Count];
                 for (var i = 0; i < arguments.Count; i++)
