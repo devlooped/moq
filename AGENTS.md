@@ -7,7 +7,10 @@ cover local preview. The guide documents generated members and the `Mock` classe
 as source. Lunet builds the API reference from the Moq, Moq.Sdk and Moq.Extensions projects.
 `docs/.lunet/layouts/_default.api-dotnet-member.sbn-md` adds a `Package` line (mapped from
 `api.dotnet.packages` in `docs/config.scriban`, linking to NuGet) to the Definition section
-of every API type and member page. `docs/filter-api.ps1` excludes `[EditorBrowsable(Never)]`
+of every API type and member page. It also lists the extension members of generic types and of
+the base types and interfaces of a type, which Lunet does not attach. An extension of a specific
+construction, such as `ISetup<TDelegate, Task<TResult>>`, or of a constrained type parameter is
+only on the page of its own class. `docs/filter-api.ps1` excludes `[EditorBrowsable(Never)]`
 types and members unless a hidden type contains at least one non-hidden public extension method
 (keeping only its non-hidden extension methods so they attach to the extended types).
 
