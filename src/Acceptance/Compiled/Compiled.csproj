@@ -18,6 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\Moq.Tests\ProtectedSetupTests.cs" Link="ProtectedSetupTests.cs" />
     <Compile Include="..\..\Moq.Tests\RecursiveSurfaceTests.cs" Link="RecursiveSurfaceTests.cs" />
     <Compile Include="..\..\Sample\*.cs" Link="Sample\%(Filename)%(Extension)" />
   </ItemGroup>

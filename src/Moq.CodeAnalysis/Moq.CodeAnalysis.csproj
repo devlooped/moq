@@ -11,7 +11,10 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Moq.CompiledProxy" />
+    <InternalsVisibleTo Include="Moq.CodeAnalysis.UnitTests" />
     <PackageReference Include="NuGetizer" PrivateAssets="all" />
+    <!-- Supplies Stunts.CodeAnalysis for both proxy engines. -->
+    <PackageReference Include="Stunts.CompiledProxy" />
     <PackageReference Include="Microsoft.CodeAnalysis.Common" Pack="false" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Pack="false" />
   </ItemGroup>

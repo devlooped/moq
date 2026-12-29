@@ -46,9 +46,13 @@ calc.Verify.Add(0, 7).Once();
 | `new MockRepository(MockBehavior.Strict)` | `new MockRepository(MockBehavior.Strict)` |
 | `repo.OneOf<ICalculator>(c => c.Add(2, 3) == 5)` | `repo.Of<ICalculator>(m => m.Add(2, 3).Returns(5))` |
 
-Review tests that rely on protected members, generic type matchers, or LINQ to
-Mocks individually. The preview has no direct typed replacement for these
-patterns. See the [migration coverage matrix](https://github.com/devlooped/moq/blob/main/docs/setup-migration.md).
+For [overridable protected members](generation.md#mock-protected-members)
+on .NET 10 or later with C# 14 or later, replace a string-based
+`Protected().Setup<string>("Load", 7)` with `mock.Load(7)`. Verify the
+call with `mock.Verify.Load(7).Once()`.
+
+Review tests that rely on generic type matchers or LINQ to Mocks individually.
+The preview has no direct typed replacement for these patterns. See the [migration coverage matrix](https://github.com/devlooped/moq/blob/main/docs/setup-migration.md).
 
 ## Lambda setups in Moq 5
 

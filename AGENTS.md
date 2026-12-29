@@ -26,8 +26,8 @@ from the same run's configuration and summary.
 
 Moq builds on [Stunts](https://github.com/devlooped/stunts). `StuntsVersion` in `src/Directory.Packages.props`
 pins one exact published version for every Stunts package: `Stunts`, `Stunts.CompiledProxy`
-and `Stunts.DynamicProxy`. `Stunts.CodeAnalysis` has no package of its own: `Moq.CodeFixes`
-and `Moq.Vsix` get it from `Stunts.CompiledProxy`.
+and `Stunts.DynamicProxy`. `Moq.CodeAnalysis`, `Moq.CompiledProxy`, `Moq.CodeFixes` and
+`Moq.Vsix` get `Stunts.CodeAnalysis` from `Stunts.CompiledProxy`.
 
 A sibling `..\stunts` clone replaces it with its locally packed `42.42.42` build when `..\stunts\bin`
 holds `Stunts.CompiledProxy.42.42.42.nupkg` (`StuntsLocalBuild` in `src/Directory.props`). The check
@@ -67,6 +67,10 @@ accessing the pipeline. The shared helper delegates misses to `StuntDispatch.Exe
 which runs the configured behaviors, including target forwarding. The forwarding table
 stays on the proxy and initializes only when the pipeline needs it. Older Stunts versions
 and contracts that collide with the helper names keep inline implementations.
+
+Stunts supplies closed generic method metadata. Keep the Native AOT test in
+`Compiled.Aot` when updating Stunts. It checks that setup and dispatch agree on
+the closed method across two mocks and that inherited accessors reach the pipeline.
 
 Stunts qualifies the generated `pipeline` and `implementation` field accesses with `this`, and keeps
 its locals and lambda parameters clear of the names of the intercepted signature, so `CSharpMocked`
@@ -287,6 +291,19 @@ members use extension blocks. The generated setups take explicit `Arg<T>` descri
 (`src/Moq/Arg.cs`, a `readonly struct` with implicit conversion
 from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)`).
 
+- `SetupAccess` shares member selection between rendering and chain discovery.
+  For classes it queries `Stunts.CodeAnalysis.ProxyAssembly` for the compiled assembly
+  or Castle DynamicProxy. Use `GetOverridableGetter` and `GetOverridableSetter` for
+  each property and indexer. An override can inherit one accessor from a different
+  declaring type. Moq checks whether setup code can name the signature and gives
+  directly accessible overloads priority.
+  For C# 14+ consumers with .NET 10+ core references and `UnsafeAccessorAttribute`, an
+  overridable protected method or accessor can use a static `UnsafeAccessor` on its
+  declaring type. Setup and verification share the entry point. Each passes its own
+  receiver and arguments through `SetupFactory.Identify`, so the proxy supplies the
+  invocation even before the first real call. Keep generic type parameters on the
+  accessor container and method parameters on the method. Protected events use the
+  existing event handle.
 - Ordinary methods emit one main method with `Arg<T>` inputs (preserving `ref`, `in`, and
   `ref readonly`, keeping `out T` unconditional, using `= default` for optional parameters so
   omission and bare `default` resolve to the declared default while explicit values like `0` or

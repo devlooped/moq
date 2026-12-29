@@ -43,19 +43,18 @@ namespace Moq.CompiledProxy.UnitTests
         public static SyntaxTree ParseText(string source, string path)
             => CSharpSyntaxTree.ParseText(source, parseOptions, path: path);
 
-        public static GeneratorDriver CreateDriver(string? cacheDir = null)
+        public static GeneratorDriver CreateDriver(string? cacheDir = null, bool publishAot = false)
         {
-            AnalyzerConfigOptionsProvider? options = cacheDir != null
-                ? new DictionaryConfigOptionsProvider(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["build_property.StuntsCacheDir"] = cacheDir,
-                })
-                : null;
+            var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (cacheDir != null)
+                properties["build_property.StuntsCacheDir"] = cacheDir;
+            if (publishAot)
+                properties["build_property.PublishAot"] = "true";
 
             return CSharpGeneratorDriver.Create(
                 new[] { new MockGenerator().AsSourceGenerator() },
                 parseOptions: parseOptions,
-                optionsProvider: options,
+                optionsProvider: properties.Count == 0 ? null : new DictionaryConfigOptionsProvider(properties),
                 driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
         }
 

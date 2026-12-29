@@ -1,5 +1,6 @@
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Moq.Discovery;
 
 namespace Moq.CodeAnalysis
 {
@@ -17,7 +18,7 @@ namespace Moq.CodeAnalysis
         /// Whether <paramref name="type"/> is an interface or class that code in the assembly of
         /// <paramref name="compilation"/> can implement or inherit, and that has members to set up.
         /// </summary>
-        public static bool IsRecursive(ITypeSymbol type, Compilation compilation)
+        public static bool IsRecursive(ITypeSymbol type, Compilation compilation, SetupAccess access)
         {
             if (type is not INamedTypeSymbol named || !compilation.IsSymbolAccessibleWithin(named, compilation.Assembly))
                 return false;
@@ -26,8 +27,9 @@ namespace Moq.CodeAnalysis
             {
                 TypeKind.Interface => CanImplement(named, compilation) && named.AllInterfaces.All(x => CanImplement(x, compilation)),
                 TypeKind.Class => !named.IsSealed && !named.IsStatic && !IsExcluded(named) &&
-                    named.InstanceConstructors.Any(x => x.Parameters.IsEmpty && IsInheritable(x, compilation)) &&
-                    HasOverridableMembers(named, compilation),
+                    access.HasAccessibleParameterlessConstructor(named) &&
+                    (!named.IsAbstract || CanDerive(named, access)) &&
+                    access.Proxy.GetOverridableMembers(named).Any(member => !OverridesObject(member)),
                 _ => false,
             };
         }
@@ -51,26 +53,22 @@ namespace Moq.CodeAnalysis
         static bool CanImplement(INamedTypeSymbol iface, Compilation compilation)
             => iface.GetMembers().All(x => !x.IsAbstract || (!x.IsStatic && compilation.IsSymbolAccessibleWithin(x, compilation.Assembly)));
 
-        static bool HasOverridableMembers(INamedTypeSymbol type, Compilation compilation)
+        // An abstract member the proxy cannot implement prevents construction even when
+        // other members are overridable. Stunts omits inaccessible members from its result.
+        static bool CanDerive(INamedTypeSymbol type, SetupAccess access)
         {
-            var found = false;
-            for (var current = type; current is { SpecialType: not SpecialType.System_Object }; current = current.BaseType)
+            for (var current = type; current is { IsAbstract: true }; current = current.BaseType)
             {
                 foreach (var member in current.GetMembers())
                 {
-                    if (member.IsStatic || member is not (IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol or IEventSymbol))
-                        continue;
-
-                    var inheritable = IsInheritable(member, compilation);
-                    // An abstract member that can't be overridden makes the class impossible to inherit.
-                    if (member.IsAbstract && !inheritable)
+                    if (member.IsAbstract && !member.IsStatic &&
+                        member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol or IEventSymbol &&
+                        !access.Proxy.CanOverride(member))
                         return false;
-
-                    found |= inheritable && !member.IsSealed && (member.IsAbstract || member.IsVirtual || member.IsOverride) && !OverridesObject(member);
                 }
             }
 
-            return found;
+            return true;
         }
 
         static bool OverridesObject(ISymbol member)
@@ -81,14 +79,5 @@ namespace Moq.CodeAnalysis
 
             return method?.ContainingType.SpecialType == SpecialType.System_Object;
         }
-
-        static bool IsInheritable(ISymbol member, Compilation compilation) => member.DeclaredAccessibility switch
-        {
-            Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
-            Accessibility.Internal or Accessibility.ProtectedAndInternal =>
-                SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, compilation.Assembly) ||
-                member.ContainingAssembly.GivesAccessTo(compilation.Assembly),
-            _ => false,
-        };
     }
 }

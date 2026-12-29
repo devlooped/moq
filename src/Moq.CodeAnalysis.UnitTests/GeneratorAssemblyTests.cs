@@ -27,11 +27,13 @@ namespace Moq.CodeAnalysis.UnitTests
         }
 
         [Fact]
-        public void ReferencesOnlyCompilerProvidedAssemblies()
+        public void ReferencesOnlyCompilerAssembliesAndStuntsCodeAnalysis()
         {
             var roslyn = new[] { typeof(Compilation).Assembly, typeof(Microsoft.CodeAnalysis.CSharp.CSharpCompilation).Assembly };
             var allowed = roslyn
                 .SelectMany(compiler => compiler.GetReferencedAssemblies().Append(compiler.GetName()))
+                // The Stunts package supplies this analyzer even when compile-time proxies are disabled.
+                .Append(typeof(Stunts.CodeAnalysis.ProxyAssembly).Assembly.GetName())
                 .Select(name => name.Name)
                 .Append("netstandard")
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
