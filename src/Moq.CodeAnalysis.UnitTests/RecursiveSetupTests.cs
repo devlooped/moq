@@ -9,8 +9,7 @@ using Xunit;
 namespace Moq.CodeAnalysis.UnitTests
 {
     /// <summary>
-    /// Compiles consumers of the generated setups and verifications. Every nested type is the root of a
-    /// mock too, so that the tests depend on what is rendered and not on how nested types are found.
+    /// Compiles consumers of the generated setups and verifications.
     /// </summary>
     public class RecursiveSetupTests
     {
@@ -205,6 +204,40 @@ namespace Moq.CodeAnalysis.UnitTests
         [InlineData("m.Value ??= \"a\";", "CS0019")]
         public void RejectsCompoundAssignments(string statement, string error)
             => Assert.Equal(new[] { error }, Errors(Contract("string"), "IContract", statement));
+
+        [Theory]
+        [InlineData("IChild.Get(m.Child, default).Returns(7);")]
+        [InlineData("IChild.Get(m.Verify.Child, default).Never();")]
+        public void QualifiedCallDiscoversChildWithoutSeparateRoot(string statement)
+        {
+            const string source =
+                """
+                public interface IChild { int Get(string key); }
+                public interface IParent { IChild Child { get; } }
+                """;
+
+            Assert.Empty(Errors(source, "IParent", statement, messages: true));
+        }
+
+        [Fact]
+        public void QualifiedMembersContinueTheChainOnTheSelectedReturnType()
+        {
+            const string source =
+                """
+                namespace Sample
+                {
+                    public interface ILeaf { int Read(); }
+                    public interface IBase { ILeaf Get(string key); int Get(int key); }
+                    public interface IChild : IBase { ILeaf Object { get; } }
+                    public interface IParent { IChild Child { get; } }
+                }
+                """;
+
+            Assert.Empty(Errors(source, "Sample.IParent",
+                "var key = \"x\"; Sample.IBase.Get(m.Child, key).Read().Returns(7);", messages: true));
+            Assert.Empty(Errors(source, "Sample.IParent",
+                "Sample.IChild.Object(m.Verify.Child).Read().Never();", messages: true));
+        }
 
         [Fact]
         public void MembersWithTakenNamesHaveQualifiedAlternative()
