@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Moq.CompiledProxy.UnitTests
 {
-    public class GenerateMockAttributeTests
+    public class MockAttributeTests
     {
         [Fact]
         public void GeneratesProxyForSingleInterfaceAssemblyAttribute()
@@ -14,7 +14,7 @@ namespace Moq.CompiledProxy.UnitTests
                 """
                 using Moq;
 
-                [assembly: GenerateMock<Domain.IRegistered>]
+                [assembly: Mock<Domain.IRegistered>]
 
                 namespace Domain
                 {
@@ -47,9 +47,9 @@ namespace Moq.CompiledProxy.UnitTests
                 $$"""
                 using Moq;
 
-                [assembly: GenerateMock<{{arity10Args}}>]
-                [assembly: GenerateMock<{{arity17Args}}>]
-                [assembly: GenerateMock<{{baseWith16Args}}>]
+                [assembly: Mock<{{arity10Args}}>]
+                [assembly: Mock<{{arity17Args}}>]
+                [assembly: Mock<{{baseWith16Args}}>]
 
                 namespace Domain
                 {
@@ -111,7 +111,7 @@ namespace Moq.CompiledProxy.UnitTests
                 """
                 using Moq;
 
-                [assembly: GenerateMock<Domain.IService>]
+                [assembly: Mock<Domain.IService>]
 
                 namespace Domain
                 {

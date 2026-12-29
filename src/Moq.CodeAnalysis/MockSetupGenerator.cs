@@ -58,7 +58,7 @@ namespace Moq.CodeAnalysis
     /// instance member of each distinct mocked <c>T</c>, which set up the member and 
     /// return a typed <c>ISetup</c>. Mocked types are discovered from generic invocations 
     /// of <c>[MockGenerator]</c> methods, object creations of <c>[MockGenerator]</c> types 
-    /// and constructors, assembly-level <c>[assembly: GenerateMock&lt;...&gt;]</c> attributes,
+    /// and constructors, assembly-level <c>[assembly: Mock&lt;...&gt;]</c> attributes,
     /// <c>Get</c> invocations returning mocks (i.e. <c>Mock.Get(instance)</c>)
     /// and any reference to a closed <c>IMock&lt;T&gt;</c> or <c>Mock&lt;T&gt;</c>.
     /// </summary>
@@ -429,7 +429,7 @@ namespace Moq.CodeAnalysis
             {
                 cancellation.ThrowIfCancellationRequested();
                 var attrClass = attributes[i].AttributeClass;
-                if (IsGenerateMockAttribute(attrClass))
+                if (IsMockAttribute(attrClass))
                     AddTypes(attrClass!.TypeArguments, ref found);
             }
 
@@ -1019,9 +1019,9 @@ namespace Moq.CodeAnalysis
             ContainingNamespace: { Name: "Moq", ContainingNamespace.IsGlobalNamespace: true }
         };
 
-        static bool IsGenerateMockAttribute(INamedTypeSymbol? type) => type is
+        static bool IsMockAttribute(INamedTypeSymbol? type) => type is
         {
-            Name: "GenerateMockAttribute",
+            Name: "MockAttribute",
             ContainingType: null,
             ContainingNamespace: { Name: "Moq", ContainingNamespace.IsGlobalNamespace: true },
             IsGenericType: true,

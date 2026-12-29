@@ -19,19 +19,19 @@ the consuming assembly. Keep a concrete creation site such as
 `new Mock<IClock>()`, `IClock.Mock()`, or `Mock.Of<IClock>()` visible to the
 generator.
 
-For types discovered only at run time (for example via reflection, generic test
-helpers, or cross-assembly factories), register them explicitly at the assembly
-level with `[assembly: GenerateMock<T>]` (supporting up to 16 additional
-interfaces):
+If a type is discovered only at run time through reflection, a generic test
+helper, or a cross-assembly factory, register it with `[assembly: Mock<T>]`.
+You can specify up to 16 additional interfaces.
 
 ```csharp
+using System;
 using Moq;
 
-[assembly: GenerateMock<IClock>]
-[assembly: GenerateMock<ICalculator, IDisposable>]
+[assembly: Mock<IClock>]
+[assembly: Mock<ICalculator, IDisposable>]
 ```
 
-`GenerateMock<...>` emits both the compile-time proxy and its typed setup
+The assembly attribute requests both the compile-time proxy and its typed setup
 extensions. The Stunts `[assembly: Stunt<T>]` attribute requests a stunt and
 does not register a Moq mock.
 
