@@ -1502,13 +1502,13 @@ namespace Moq.CodeAnalysis.UnitTests
         }
 
         [Fact]
-        public void DiscoversMockedTypesFromAssemblyGenerateMockAttribute()
+        public void DiscoversMockedTypesFromAssemblyMockAttribute()
         {
             var compilation = GeneratorTester.CreateCompilation(Calculator,
                 """
                 using Moq;
 
-                [assembly: GenerateMock<Sample.ICalculator>]
+                [assembly: Mock<Sample.ICalculator>]
                 """);
 
             var result = new MockSetupGenerator().Run(compilation, out var output);
@@ -1522,7 +1522,7 @@ namespace Moq.CodeAnalysis.UnitTests
         }
 
         [Fact]
-        public void DiscoversAllTypeArgumentsFromMultiInterfaceGenerateMockAttribute()
+        public void DiscoversAllTypeArgumentsFromMultiInterfaceMockAttribute()
         {
             var interfaces = string.Join("\n", Enumerable.Range(0, 17).Select(i =>
                 $"public interface IMulti{i} {{ int Read{i}(int x); }}"));
@@ -1533,10 +1533,10 @@ namespace Moq.CodeAnalysis.UnitTests
                 using Moq;
                 using Stunts;
 
-                [assembly: GenerateMock<{{typeArgs}}>]
-                [assembly: GenerateMock<SealedTarget, int>]
+                [assembly: Mock<{{typeArgs}}>]
+                [assembly: Mock<SealedTarget, int>]
                 [assembly: Stunt<IStuntOnly>]
-                [assembly: Other.GenerateMock<IOtherOnly>]
+                [assembly: Other.Mock<IOtherOnly>]
 
                 {{interfaces}}
                 public sealed class SealedTarget { }
@@ -1546,7 +1546,7 @@ namespace Moq.CodeAnalysis.UnitTests
                 namespace Other
                 {
                     [System.AttributeUsage(System.AttributeTargets.Assembly, AllowMultiple = true)]
-                    public sealed class GenerateMockAttribute<T> : System.Attribute where T : class { }
+                    public sealed class MockAttribute<T> : System.Attribute where T : class { }
                 }
                 """);
 

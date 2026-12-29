@@ -5,17 +5,17 @@ using Moq;
 using Moq.Sdk;
 using Xunit;
 
-[assembly: GenerateMock<IAssemblyRegistered>]
-[assembly: GenerateMock<IAssemblyOnlyNoUsage>]
-[assembly: GenerateMock<IM0, IM1, IM2, IM3, IM4, IM5, IM6, IM7, IM8, IM9, IM10, IM11, IM12, IM13, IM14, IM15, IM16>]
+[assembly: Mock<IAssemblyRegistered>]
+[assembly: Mock<IAssemblyOnlyNoUsage>]
+[assembly: Mock<IM0, IM1, IM2, IM3, IM4, IM5, IM6, IM7, IM8, IM9, IM10, IM11, IM12, IM13, IM14, IM15, IM16>]
 
-public class GenerateMockTests
+public class MockAttributeTests
 {
     [Fact]
     public void SingleInterfaceAssemblyAttributeProducesCompiledProxyAndTypedSetup()
     {
         var instance = MockInitializer.CreateRegistered<IAssemblyRegistered>(
-            typeof(GenerateMockTests).Assembly,
+            typeof(MockAttributeTests).Assembly,
             MockBehavior.Loose,
             Array.Empty<Type>(),
             Array.Empty<object>());
@@ -33,7 +33,7 @@ public class GenerateMockTests
     [Fact]
     public void AssemblyAttributeWithNoCodeUsageGeneratesCompiledProxyAndTypedSetup()
     {
-        var assembly = typeof(GenerateMockTests).Assembly;
+        var assembly = typeof(MockAttributeTests).Assembly;
         var types = assembly.GetTypes();
 
         Assert.Contains(types, type =>
@@ -65,7 +65,7 @@ public class GenerateMockTests
         };
 
         var instance = MockInitializer.CreateRegistered<IM0>(
-            typeof(GenerateMockTests).Assembly,
+            typeof(MockAttributeTests).Assembly,
             MockBehavior.Loose,
             additional,
             Array.Empty<object>());

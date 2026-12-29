@@ -31,7 +31,7 @@ namespace Moq
             generator = new StuntGenerator()
                 .WithNamingConvention(new MockNamingConvention())
                 .WithGeneratorAttribute(typeof(MockGeneratorAttribute))
-                .WithRegistrationAttribute(typeof(GenerateMockAttribute<>))
+                .WithRegistrationAttribute(typeof(MockAttribute<>))
                 .WithProcessor(new CSharpMocked())
                 .WithCandidateProvider(new MockCandidatesProvider(typeof(MockGeneratorAttribute)));
         }
@@ -54,7 +54,7 @@ namespace Moq
 
             // Initialize MockFactory.Default when the consumer module loads so callers that
             // invoke MockInitializer.CreateRegistered or MockFactory.Default before touching
-            // Moq.Mock (e.g. [assembly: GenerateMock<T>] tests) do not observe NotImplemented.
+            // Moq.Mock (e.g. [assembly: Mock<T>] tests) do not observe NotImplemented.
             context.RegisterSourceOutput(context.CompilationProvider.Select(static (compilation, _) =>
             {
                 if (compilation is not CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp9 })

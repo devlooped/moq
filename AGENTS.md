@@ -49,7 +49,7 @@ binds to its own wrappers and extensions. Multiple contracts can mark the same p
 
 - `MockNamingConvention`: namespace `Mocks`, suffix `Mock`.
 - `[MockGenerator]` as the attribute that marks generator methods and constructors.
-- `[assembly: GenerateMock<T>]` (with up to 16 additional interfaces `T1..T16`) as the registration attribute (`StuntGenerator.WithRegistrationAttribute`).
+- `[assembly: Mock<T>]` (with up to 16 additional interfaces `T1..T16`) as the registration attribute (`StuntGenerator.WithRegistrationAttribute`).
 - One additional processor after the Stunts ones, `CSharpMocked` (`ProcessorPhase.Fixup`), adds
   `global::Moq.Sdk.IMocked` to generated classes and records. It also adds lazy storage and a
   conditional dispatch to eligible expression-bodied methods on single-contract proxies.
@@ -210,11 +210,11 @@ without it because the mock generator needs the Stunts generator). Installing th
 ### Known limits
 
 - `[assembly: Stunt<T>]` asks for a stunt, and `MockGenerator` does not read it. Use
-  `[assembly: GenerateMock<T>]` (or `GenerateMock<T, T1, ..., T16>`, supporting up to 16
+  `[assembly: Mock<T>]` (or `Mock<T, T1, ..., T16>`, supporting up to 16
   additional interfaces) to explicitly register compile-time mocks and typed setups for types that
   no generator call and no access through a mock names.
 - A mock that was not generated throws the `NotSupportedException` of `CompiledStuntFactory`, whose
-  message suggests `[assembly: Stunt<...>]`. Use `[assembly: GenerateMock<...>]` instead.
+  message suggests `[assembly: Stunt<...>]`. Use `[assembly: Mock<...>]` instead.
 
 ## Recursive mocks
 
