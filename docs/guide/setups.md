@@ -44,10 +44,12 @@ explicitly match zero.
 
 ### Match collections
 
-Typed and lambda setups and verifications check object equality first. If two
-`IEnumerable` values differ, Moq compares their elements in order, including
-nested collections. An array and a list can match. A null argument and an empty
-collection are distinct. For example, given a service with
+Constant arguments in typed and lambda setups and verifications use object
+equality first. If object equality fails and both values implement
+`IEnumerable`, Moq compares their elements in order, including nested
+collections. Negating a constant with `Arg<T>.Not(value)` or `Not(value)`
+inverts the same comparison. An array and a list can match. A null argument
+and an empty collection are distinct. For example, given a mock `service` with
 `int Sum(IEnumerable<int> values)`, the setup below accepts a fresh list.
 
 ```csharp
@@ -60,7 +62,7 @@ service.Verify.Sum(Arg.IsSameAs(expected)).Never();
 ```
 
 Use finite, repeatable sequences because Moq reads them when matching each call.
-Strings, mocks and `IQueryable` values keep their usual equality behavior.
+Strings, mock objects (`IMocked`) and `IQueryable` values use object equality only.
 The sequence comparison stops with a mismatch if it encounters a cycle or
 needs to descend beyond 64 levels. Use `Arg.IsSameAs(instance)` to require
 the original collection.
@@ -70,10 +72,11 @@ or use a single `Arg<T[]>` to match the entire array.
 
 ### Match generic type arguments
 
-Use `AnyType` when a generic method can be called with a type your test cannot
-name. For example, `LogInformation` calls `ILogger.Log<TState>` with an internal
-state type. Verify the log level and the rendered message with a two-argument
-predicate.
+Use `AnyType` in a setup or verification when a generic method can be called
+with a type your test cannot name. For example, `LogInformation` calls
+`ILogger.Log<TState>` with an internal state type. With
+`using Microsoft.Extensions.Logging;`, verify the log level and rendered
+message with a two-argument predicate.
 
 ```csharp
 var logger = new Mock<ILogger>();
@@ -84,11 +87,12 @@ logger.Verify.Log<AnyType>(LogLevel.Information, Arg.Any(),
     Arg.Any(), Arg.Any()).Once();
 ```
 
-The predicate receives the boxed value and the closed parameter type. For a
-call to `Write<object>("text")`, the type is `typeof(object)`. It stays available
-even if the value is null. In a lambda setup or verification use
-`AnyWithType<AnyType>((value, type) => ...)` and
-`Any<Func<AnyType, Exception?, string>>()` for the formatter.
+`Arg<T>.IsWithType` (also `Arg.IsWithType<T>`) receives the boxed value and the
+closed parameter type. For a call to `Write<object>("text")`, the type is
+`typeof(object)`. It stays available even if the value is null. In a lambda setup
+or verification, use `AnyWithType<AnyType>((value, type) => ...)` from
+`Moq.Syntax` or qualify it as `Arg.AnyWithType<AnyType>(...)`. The formatter
+matcher in a lambda is `Any<Func<AnyType, Exception?, string>>()`.
 
 | Type argument | Matches |
 | --- | --- |
@@ -97,10 +101,12 @@ even if the value is null. In a lambda setup or verification use
 | `AnyValueType` | Value types, including nullable value types |
 | `IEnumerable<AnyType>` | Any closed `IEnumerable<T>` |
 
-Moq checks the same generic method overload and keeps every other type
-argument exact. C# still checks constraints on the marker itself. For example,
-`AnyValueType` satisfies `where T : struct`. Use a parameterless callback when
-the actual arguments cannot be cast to the marker types.
+Moq checks the same generic method overload, preserves fixed type arguments
+and matches markers inside constructed generic types and arrays. `Subtype<T>`
+tests the closed type argument, so `Write<object>("text")` does not match
+`Write<Subtype<string>>(...)`. C# still checks constraints on the marker itself.
+For example, `AnyValueType` satisfies `where T : struct`. Use a parameterless
+callback when the actual arguments cannot be cast to the marker types.
 
 ### Capture matched arguments
 

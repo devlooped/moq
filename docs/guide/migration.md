@@ -38,6 +38,7 @@ calc.Verify.Add(0, 7).Once();
 | `It.IsRegex("^[a-z]+$")` | `Arg.Matches("^[a-z]+$")` |
 | `calc.SetupGet(c => c.IsOn).Returns(true)` | `calc.IsOn = true` |
 | `calc.SetupSet(c => c.Mode = mode)` | `calc.Mode.Set(mode)` |
+| Constant array or sequence argument | [Constant collection matching](setups.md#match-collections) also compares elements in order. Use `Arg.IsSameAs(instance)` for identity. |
 | `calc.Setup(c => c.Memory.Recall()).Returns(42)` | `calc.Memory.Recall().Returns(42)` |
 | `calc.SetupSequence(c => c.Add(1, 2)).Returns(3).Returns(6)` | `calc.Add(1, 2).ReturnsMany(3, 6)` or `.Returns(3).Then().Returns(6)` |
 | `calc.Raise(c => c.TurnedOn += null, EventArgs.Empty)` | `calc.TurnedOn.Raise()` |
@@ -45,11 +46,12 @@ calc.Verify.Add(0, 7).Once();
 | `calc.VerifyAll()` / `calc.VerifyNoOtherCalls()` | `calc.VerifyAll()` / `calc.VerifyNoOtherCalls()` |
 | `calc.VerifyAdd(c => c.TurnedOn += handler, Times.Once())` | `calc.Verify.TurnedOn.Add(handler).Once()` |
 | `calc.VerifyRemove(c => c.TurnedOn -= It.IsAny<EventHandler>())` | `calc.Verify.TurnedOn.Remove().AtLeastOnce()` |
-| `SetupAdd(...).Callback<EventHandler>(callback)` | `calc.TurnedOn.OnSubscribe<EventHandler>(callback)` |
-| `SetupRemove(...).Callback<EventHandler>(callback)` | `calc.TurnedOn.OnUnsubscribe<EventHandler>(callback)` |
-| `MockSequence` + `InSequence(...)` | `Verify.InOrder(() => { ... })` |
+| `SetupAdd(...).Callback<EventHandler>(callback)` | `calc.TurnedOn.OnSubscribe<EventHandler>(callback)` for actual subscription changes |
+| `SetupRemove(...).Callback<EventHandler>(callback)` | `calc.TurnedOn.OnUnsubscribe<EventHandler>(callback)` for actual subscription changes |
+| `MockSequence` + `InSequence(...)` | Assert order after the calls with [`Verify.InOrder(() => { ... })`](verification.md#verify-call-order-across-mocks). |
 | `calc.Reset()` | `calc.Reset(Reset.All)` *(default `Reset()` clears calls only)* |
 | `new MockRepository(MockBehavior.Strict)` | `new MockRepository(MockBehavior.Strict)` |
+| `Mock.Of<ICalculator>(c => c.Add(2, 3) == 5)` | `Mock.Of<ICalculator>(m => m.Add(2, 3).Returns(5))` |
 | `repo.OneOf<ICalculator>(c => c.Add(2, 3) == 5)` | `repo.Of<ICalculator>(m => m.Add(2, 3).Returns(5))` |
 
 For [overridable protected members](generation.md#mock-protected-members)
@@ -57,14 +59,22 @@ on .NET 10 or later with C# 14 or later, replace a string-based
 `Protected().Setup<string>("Load", 7)` with `mock.Load(7)`. Verify the
 call with `mock.Verify.Load(7).Once()`.
 
-Review LINQ to Mocks queries individually. The preview has no direct typed
-replacement for these queries. See the [migration coverage matrix](https://github.com/devlooped/moq/blob/main/docs/setup-migration.md).
+See [event handles](members.md#events) for nullable handlers and qualified events,
+and [creating mocks](creating.md#configure-a-mock-inline) for inline configuration
+actions and repository defaults. For [internal members](generation.md#mock-internal-members),
+compile-time mocks can use direct project references to access internals by default.
+
+Translate simple predicates into configuration actions as shown above. Review
+arbitrary LINQ to Mocks queries individually using the
+[migration coverage matrix](https://github.com/devlooped/moq/blob/main/docs/setup-migration.md).
 
 ## Lambda setups in Moq 5
 
 For older C# projects, import `using static Moq.Syntax;` and invoke a member
 on the actual object inside the setup lambda. Use `Any<T>()` with these
-lambdas. Keep `Arg.Any()` and `Arg<T>.Any` for typed setups.
+lambdas. For predicates that need the closed parameter type, use
+[`AnyWithType<T>(predicate)`](setups.md#match-generic-type-arguments). Keep `Arg.Any()`
+and `Arg<T>.Any` for typed setups.
 
 ```csharp
 var calc = new Mock<ICalculator>();

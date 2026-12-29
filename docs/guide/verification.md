@@ -35,8 +35,8 @@ Every assertion accepts an optional custom failure message, for example
 `calc.Verify.Add(2, 3).Once("expected checkout total")`.
 
 On a loose mock, even calls without a matching setup are recorded.
-A failed count throws `VerifyException`. Leaving out the count on a typed
-verification triggers [MOQ007](diagnostics.md).
+A failed count throws `VerifyException`. Discarding a typed verification
+selector triggers [MOQ007](diagnostics.md#setups-and-verification).
 
 For [events](members.md#events), select the accessor before specifying the count.
 For example, `calc.Verify.TurnedOn.Add().Once()` checks all subscriptions and
@@ -64,9 +64,8 @@ there is no history available to check.
 
 ## Verify all setups and unexpected calls
 
-- `calc.VerifyAll()` (or `Verify.All(calc)`) verifies that every configured setup
-  on the mock was invoked at least once (and satisfies any explicit occurrence
-  constraint).
+- `calc.VerifyAll()` (or `Verify.All(calc)`) checks each setup's explicit
+  occurrence constraint, or requires at least one call if it has none.
 - `calc.VerifyNoOtherCalls()` (or `Verify.NoOtherCalls(calc)`) fails if any
   recorded invocation was not matched by a prior verification.
 
@@ -81,9 +80,9 @@ calc.Verify.Add(2, 3).Once();
 calc.VerifyNoOtherCalls();
 ```
 
-When `VerifyAll()` fails, Moq shows the file and line of each typed setup
-when the compiler supplied them. A method or indexer normally points to
-the start of the setup, even when `Returns` is on a later line.
+When `VerifyAll()` fails, Moq includes the file and line of each failing typed
+setup when available. Methods and indexers that capture caller information
+point to the start of the setup, even when `Returns` is on a later line.
 
 - Shorter overloads, all overloads in a `params` family, and `Arg.AnyArgs()`
   keep their original parameter lists. So do unqualified parameterless
@@ -91,8 +90,9 @@ the start of the setup, even when `Returns` is on a later line.
   can get a location from a fluent call such as `Returns(5)`. For example,
   the two-argument `calc.Add(2, 3)` above uses the line of `Returns`.
 - Property setups capture the line of `Get()`, `Set(value)` or `Returns(value)`,
-  including calls through the property setup interfaces and recursive
-  properties. Direct assignment such as `calc.IsOn = true` has no location.
+  including through property setup interfaces and recursive properties.
+  Direct assignment to a named property such as `calc.IsOn = true` has no
+  location. Extension indexer assignments can use the indexer's location.
 - Without a location from the initial call, a bare setup or a chain using only
   operations such as `Once`, `Callback`, `Throws` or `ReturnsMany` has no
   location. The same applies to async handlers that take individual arguments.
@@ -102,24 +102,32 @@ use [`MockRepository`](creating.md#manage-mocks-with-mockrepository).
 
 ## Verify call order across mocks
 
-Use `Verify.InOrder(...)` to verify that calls occurred in chronological order —
-within a single mock or across multiple mocks:
+Use `Verify.InOrder(...)` to verify methods, properties and
+[event accessors](members.md#events) in chronological order on one or more
+mocks. This example checks that the handler was added before the save and
+removed afterward.
 
 ```csharp
-var auth = new Mock<IAuth>();
 var store = new Mock<IStore>();
+var calc = new Mock<ICalculator>();
+EventHandler handler = (_, _) => { };
 
-auth.Object.SignIn("alice");
+calc.Object.TurnedOn += handler;
 store.Object.Save("order-1");
-auth.Object.SignOut("alice");
+calc.Object.TurnedOn -= handler;
 
 Verify.InOrder(() =>
 {
-    auth.Verify.SignIn("alice").Once();
+    calc.Verify.TurnedOn.Add(handler).Once();
     store.Verify.Save("order-1").Once();
-    auth.Verify.SignOut("alice").Once();
+    calc.Verify.TurnedOn.Remove(handler).Once();
 });
 ```
+
+A step that requires calls consumes the earliest matches it needs after the
+previous step. For example, `Once()` consumes one match in order. A standalone
+`Once()` checks the total count. A successful block marks the calls it matched
+as verified for `VerifyNoOtherCalls()`.
 
 ## Inspect calls and diagnostics
 

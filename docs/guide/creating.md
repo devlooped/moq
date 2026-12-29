@@ -33,6 +33,11 @@ Use `Mock.Get(instance)` to recover the wrapper later. The factory uses
 var strict = Mock.Of<ICalculator>(m => m.TurnOn(), MockBehavior.Strict);
 ```
 
+The inline overload takes no constructor arguments. For a class with required
+constructor arguments, create a wrapper first and configure it before passing
+its `Object` to the test subject. In older C# or Visual Basic, use
+[lambda setups](migration.md#lambda-setups-in-moq-5) inside the action.
+
 ## Loose and strict mocks
 
 A loose mock supplies defaults for unconfigured members, such as zero for an
@@ -51,9 +56,9 @@ The bare `calc.TurnOn()` setup permits the call. A call to `calc.Object.Add(3, 2
 would throw `StrictMockException`. Strictness checks calls as they happen.
 Use [verification](verification.md) to catch a call that never happened.
 
-To change the default behavior globally for all parameterless factories
-(`new Mock<T>()`, `T.Mock()`, `Mock.Of<T>()`, `Mock.Wrap<T>()`, and
-`new MockRepository()`), set `Mock.DefaultBehavior`:
+`Mock.DefaultBehavior` starts at `MockBehavior.Loose`. Set it to change the
+behavior of future factories that omit a behavior, including `new Mock<T>()`,
+`T.Mock()`, `Mock.Of<T>()`, `Mock.Wrap<T>(target)`, and `new MockRepository()`.
 
 ```csharp
 Mock.DefaultBehavior = MockBehavior.Strict;
@@ -133,15 +138,17 @@ repo.VerifyNoOtherCalls();
 repo.Reset(Reset.Calls);
 ```
 
-Each `repo.Of` call copies `repo.CallBase` (initially `false`) and the current
+Each `repo.Of` overload copies `repo.CallBase` (initially `false`) and the current
 `repo.DefaultValue` provider reference to the new mock. Changing `CallBase`
 or replacing the provider affects future mocks only. Registering a value on
-the provider affects every mock that shares it. `Wrap` and `Track` ignore
-these defaults.
+the provider affects every mock that shares it. `Wrap` uses the repository's
+behavior by default and leaves `CallBase` and `DefaultValue` at the wrapped
+mock's own defaults. `Track` adds an existing mock as configured.
 
 To get a `T` directly, configure the mock inline. The action can override
 both defaults. The repository tracks the mock after the action succeeds.
-It uses `repo.Behavior` unless you pass a behavior after the action.
+It uses `repo.Behavior` unless you pass a behavior after the action. For a class
+that requires constructor arguments, use the overload that returns a wrapper.
 
 ```csharp
 var repo = new MockRepository(MockBehavior.Strict);
@@ -167,7 +174,7 @@ recreating it. `Reset` is a `[Flags]` enum that defaults to `Reset.Calls`.
 | `Reset.Calls` *(default)* | Recorded invocations and setup call counts | Setups, stubbed property values, event subscriptions, custom state, configuration |
 | `Reset.Setups` | Configured setups and auto-tracked property values | Recorded invocations, event subscriptions, custom state, configuration |
 | `Reset.State` | Custom entries in `mock.Sdk.State` (including state-machine state) | Recorded invocations, setups, event subscriptions, configuration |
-| `Reset.All` | Calls, setups, property values, event subscriptions, and custom state | `Behavior`, `DefaultValue`, `CallBase`, `Name`, and attached target |
+| `Reset.All` | Calls, setups, property values, event subscriptions and hooks, and custom state | `Behavior`, `DefaultValue`, `CallBase`, `Name`, and attached target |
 
 Flags combine freely, for example `calc.Reset(Reset.Calls | Reset.State)`.
 

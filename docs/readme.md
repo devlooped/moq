@@ -77,7 +77,7 @@ var calc = new Mock<ICalculator>();
 calc.TurnOn().Throws(new InvalidOperationException());
 
 Assert.Throws<InvalidOperationException>(() => calc.Object.TurnOn());
-calc.Verify.Add(Arg<int>.Any, Arg<int>.Any).Never();
+calc.Verify.TurnOn().Once();
 ```
 
 [Check which calls happened after a failure](./guide/verification.md)
@@ -88,6 +88,6 @@ calc.Verify.Add(Arg<int>.Any, Arg<int>.Any).Never();
 
 <div class="moq-links">
   <a href="{{site.basepath}}/guide/migration/"><i class="bi bi-arrow-left-right" aria-hidden="true"></i><strong>Moving from Moq 4</strong>Translate a test from expression trees to generated members.</a>
-  <a href="{{site.basepath}}/guide/generation/"><i class="bi bi-cpu" aria-hidden="true"></i><strong>Behind the proxy</strong>Choose a proxy, inspect calls and customize mock creation.</a>
+  <a href="{{site.basepath}}/guide/generation/"><i class="bi bi-cpu" aria-hidden="true"></i><strong>Proxies and the SDK</strong>Choose a proxy, mock internal and protected members, and inspect calls.</a>
   <a href="{{site.basepath}}/guide/benchmarks/"><i class="bi bi-bar-chart" aria-hidden="true"></i><strong>Compare five libraries</strong>Explore build time, runtime and allocations for 4,000 mocks.</a>
 </div>

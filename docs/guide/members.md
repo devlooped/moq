@@ -56,12 +56,15 @@ For a child method such as `Get(string key)`, spell out the type in
 `parent.Child.Get(default(string))`. A bare `default` can bind to the optional
 source location on `IPropertySetup.Get`.
 
+See [protected members](generation.md#mock-protected-members) for class
+properties, indexers and events whose accessors have restricted visibility.
+
 ## Events
 
-Each event on a mocked contract exposes a typed handle directly on the wrapper.
-Subscribe on `.Object`, inspect subscriptions with `Subscribers`, `WasSubscribed`,
-`OnSubscribe`, and `OnUnsubscribe`, raise imperatively with `.Raise(...)`, or raise
-automatically from a setup with `.Raises(...)`.
+Subscribe on `.Object` and use the typed event handle on the wrapper to inspect
+or raise the event. `Subscribers` is the current count. `WasSubscribed` stays
+true after the last handler is removed. `Reset(Reset.All)` clears both the
+subscription state and the hooks.
 
 ```csharp
 var calc = new Mock<ICalculator>();
@@ -79,7 +82,6 @@ Assert.True(calc.TurnedOn.WasSubscribed);
 calc.TurnedOn.Raise();
 Assert.True(fired);
 
-// Automatically raise after a setup succeeds
 calc.TurnOn().Raises(calc.TurnedOn);
 calc.Object.TurnOn();
 
@@ -89,14 +91,17 @@ calc.Verify.TurnedOn.Remove(handler).Once("expected cleanup");
 ```
 
 `Add()` and `Remove()` count every recorded `+=` and `-=` call, including a null
-handler or an attempt to remove an absent handler. Pass a delegate or a matcher
-such as `Arg<EventHandler>.Is(h => h?.Target == view)` to narrow the assertion.
-For an event declared as `EventHandler?`, use `Arg<EventHandler?>`. These
-assertions support the same [counts and ordering](verification.md) as methods.
+handler, duplicate subscriptions and attempts to remove an absent handler.
+Pass a delegate, method group or `Arg<THandler>` to narrow the assertion.
+For an event declared as `EventHandler?`, use `Arg<EventHandler?>` or
+`Arg.IsNull()` to select null handlers. Finish with an occurrence assertion
+such as `.Once()`. Discarding the selector result triggers
+[MOQ007](diagnostics.md#setups-and-verification).
 
 Hooks run in registration order after a non-null handler is added or successfully
-removed. Specify the event's delegate type to inspect the handler or throw from
-a hook. Exceptions propagate to the caller after the subscription has changed.
+removed. Specify the event's delegate type to receive the actual handler, or
+use a parameterless callback. Exceptions propagate to the caller after the
+subscription has changed.
 
 ```csharp
 EventHandler? observed = null;
@@ -105,10 +110,15 @@ calc.TurnedOn
     .OnUnsubscribe((EventHandler h) => Assert.Same(observed, h));
 ```
 
-For generic `EventHandler<TEventArgs>` or custom delegate events, `.Raise(...)`
-and `.Raises(...)` accept the typed payload directly — or a factory that computes
-the event payload from the invocation arguments. If an event name collides with a
-member on the mock, append `Event` to its name and qualify it with the declaring
-type, as in `IView.OnceEvent(mock).Raise()` and `IView.OnceEvent(mock.Verify).Add().Once()`.
-If the contract already declares that name, Moq appends `_` until it is unique.
-For a name known only at run time, `mock.Event("EventName")` returns an untyped handle.
+For generic `EventHandler<TEventArgs>` and supported custom delegates,
+`.Raise(...)` takes a typed payload. `.Raises(...)` raises after a successful
+setup invocation and accepts a payload or a factory that computes it.
+
+When a fluent or wrapper member hides an event, Moq generates a qualified
+extension on the declaring type. Append `Event` to the event name, as in
+`IView.OnceEvent(mock).Raise()` and `IView.OnceEvent(mock.Verify).Add().Once()`.
+This also works on children, for example
+`IView.OnceEvent(parent.Verify.View).Remove(handler).Once()`. If the contract
+already declares that extension name, Moq appends `_` until it is unique.
+For a name known only at run time, `mock.Event("EventName")` returns an untyped
+handle for inspection, hooks and raising.
