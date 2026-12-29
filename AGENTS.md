@@ -1,5 +1,14 @@
 # Moq design notes
 
+## GitHub issues and pull requests
+
+When submitting an issue or pull request, apply the existing repository labels that
+describe it. Use `bug` for defects and fixes, `enhancement` for new features and
+improvements, `docs` or `documentation` for documentation, and `dependencies` for
+dependency updates. Add labels such as `performance` or `breaking change` when they
+also apply. Check the [current labels](https://github.com/devlooped/moq/labels)
+or run `gh label list --repo devlooped/moq --limit 100` before submitting.
+
 ## Website and package icon
 
 The Lunet site lives in `docs/`. The [build instructions](readme.md#building-the-documentation)
