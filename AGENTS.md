@@ -355,6 +355,14 @@ from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)
   `SimplifySetupAnalyzer` translates safe queue matchers and rebinds the whole fluent chain
   (including recursive chains) or skips the suggestion.
 
+## Constant arguments
+
+Typed descriptors and lambda captures both use `ValueMatcher` for constants.
+`ValueMatcher.MatchesValue` and its negation in `NotMatcher<T>` apply object equality
+first, then compare eligible sequences recursively (see [Match collections](docs/guide/setups.md#match-collections)).
+Keep enumeration out of matcher equality and hashing. The runtime uses matchers
+as setup keys, and a collection can change or run user code when enumerated.
+
 ## Queue-based argument matchers (lambda setups)
 
 For lambda setups (`Setup(() => ...)`, `SetupRef`, `using (Setup())`, and lambda `Verify.*`),

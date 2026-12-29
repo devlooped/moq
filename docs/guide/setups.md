@@ -42,6 +42,29 @@ when a predicate overload exists. With optional parameters, omission and bare
 `default` match the declared default. Pass `0` or `Arg<int>.Equal(default)` to
 explicitly match zero.
 
+### Match collections
+
+Typed and lambda setups and verifications check object equality first. If two
+`IEnumerable` values differ, Moq compares their elements in order, including
+nested collections. An array and a list can match. A null argument and an empty
+collection are distinct. For example, given a service with
+`int Sum(IEnumerable<int> values)`, the setup below accepts a fresh list.
+
+```csharp
+var expected = new[] { 1, 2 };
+service.Sum(expected).Returns(3);
+
+Assert.Equal(3, service.Object.Sum(new List<int> { 1, 2 }));
+service.Verify.Sum(new[] { 1, 2 }).Once();
+service.Verify.Sum(Arg.IsSameAs(expected)).Never();
+```
+
+Use finite, repeatable sequences because Moq reads them when matching each call.
+Strings, mocks and `IQueryable` values keep their usual equality behavior.
+The sequence comparison stops with a mismatch if it encounters a cycle or
+needs to descend beyond 64 levels. Use `Arg.IsSameAs(instance)` to require
+the original collection.
+
 For `params`, give one descriptor per element to match length and order,
 or use a single `Arg<T[]>` to match the entire array.
 

@@ -27,7 +27,7 @@ namespace Moq.Sdk
         /// Evaluates whether the given value matches this instance, which is always 
         /// the case unless the initial value equals the <paramref name="value"/>.
         /// </summary>
-        public bool Matches(object? value) => !(Equals(this.value, value));
+        public bool Matches(object? value) => !ValueMatcher.MatchesValue(this.value, value);
 
         /// <summary>
         /// Gets a friendly representation of the object.
