@@ -1,6 +1,7 @@
 using System;
 using Moq;
 using Moq.Sdk;
+using Stunts;
 using Xunit;
 
 public interface IRepoOnlyService
@@ -42,6 +43,31 @@ public class MockRepositoryTests
         Assert.Throws<StrictMockException>(() => service.Compute(0));
         Assert.Single(repo.Mocks);
         repo.VerifyAll();
+    }
+
+    [Fact]
+    public void CompiledMocksKeepCreationDefaultsUntilThePipelineIsNeeded()
+    {
+        var repo = new MockRepository();
+        var provider = repo.DefaultValue;
+        provider.Register(() => 42);
+        var first = repo.Of<IRepoOnlyService>();
+
+        repo.DefaultValue = new DefaultValueProvider();
+        repo.CallBase = true;
+        var second = repo.Of<IRepoOnlyService>(m => m.Compute(1).Returns(10));
+        repo.CallBase = false;
+
+        var firstSlim = Assert.IsAssignableFrom<IMockSlim>(first.Object).Slim;
+        var secondSlim = Assert.IsAssignableFrom<IMockSlim>(second).Slim;
+        Assert.False(firstSlim!.Materialized);
+        Assert.False(secondSlim!.Materialized);
+        Assert.Equal(42, first.Object.Compute(0));
+        Assert.Same(provider, first.DefaultValue);
+        Assert.False(first.CallBase);
+        Assert.Equal(10, second.Compute(1));
+        Assert.True(Mock.Get(second).CallBase);
+        Assert.Same(repo.DefaultValue, Mock.Get(second).DefaultValue);
     }
 
     [Fact]

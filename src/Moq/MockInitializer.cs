@@ -228,6 +228,21 @@ namespace Moq
             }
         }
 
+        /// <summary>Applies repository defaults without forcing a compiled interface mock to create its pipeline.</summary>
+        public static void ApplyDefaults(IMock mock, bool callBase, DefaultValueProvider defaultValue)
+        {
+            if (mock == null)
+                throw new ArgumentNullException(nameof(mock));
+            if (defaultValue == null)
+                throw new ArgumentNullException(nameof(defaultValue));
+
+            if (mock.Object is IMockSlim { Slim: { } slim } && slim.TrySetDefaults(callBase, defaultValue))
+                return;
+
+            mock.CallBase = callBase;
+            mock.DefaultValue = defaultValue;
+        }
+
         /// <summary>Defers the standard pipeline only for generated interface mocks.</summary>
         public static BehaviorPipeline? CreatePipeline<TProxy>(Type contract)
         {

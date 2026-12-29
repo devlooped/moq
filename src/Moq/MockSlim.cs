@@ -21,6 +21,8 @@ namespace Moq
     {
         readonly Type contract;
         readonly MockBehavior behavior;
+        bool callBase;
+        DefaultValueProvider? defaultValue;
         BehaviorPipeline? pipeline;
         volatile IMockRuntime? runtime;
         UnarySetup? firstSetup;
@@ -40,6 +42,19 @@ namespace Moq
 
         /// <summary>Gets whether the full SDK runtime and behavior pipeline have been materialized.</summary>
         public bool Materialized => pipeline != null;
+
+        internal bool TrySetDefaults(bool callBase, DefaultValueProvider defaultValue)
+        {
+            lock (this)
+            {
+                if (Materialized)
+                    return false;
+
+                this.callBase = callBase;
+                this.defaultValue = defaultValue;
+                return true;
+            }
+        }
 
         /// <summary>Gets the SDK view, publishing it after all earlier calls have been recorded.</summary>
         public IMockRuntime Runtime => runtime ?? Initialize();
@@ -157,10 +172,13 @@ namespace Moq
 
                 // DefaultMockRuntime reads IStunt.Behaviors. Isolated capture also
                 // re-enters the proxy while the setup list is being transferred.
-                var defaults = new DefaultValueProvider();
+                var defaults = defaultValue ?? new DefaultValueProvider();
+                defaultValue = null;
                 pipeline = new BehaviorPipeline(MockInitializer.CreateBehaviors(defaults));
                 var initialized = new DefaultMockRuntime((IStunt)Target);
                 MockInitializer.Configure(initialized, behavior, defaults);
+                if (callBase)
+                    initialized.CallBase = true;
                 while (firstSetup is { } setup)
                 {
                     setup.Register(initialized);

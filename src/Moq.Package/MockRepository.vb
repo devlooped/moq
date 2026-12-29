@@ -5,6 +5,7 @@ Imports System.Collections.Generic
 Imports System.Diagnostics.CodeAnalysis
 Imports System.Runtime.CompilerServices
 Imports Moq.Sdk
+Imports Stunts
 
 Namespace Global.Moq
 
@@ -17,6 +18,7 @@ Namespace Global.Moq
     Partial Friend Class MockRepository
 
         Private ReadOnly trackedMocks As New List(Of IMock)()
+        Private provider As New DefaultValueProvider()
 
         ''' <summary>
         ''' Creates a repository using <see cref="Global.Moq.Mock.DefaultBehavior"/> for mocks it creates.
@@ -36,6 +38,20 @@ Namespace Global.Moq
         ''' Gets the default <see cref="MockBehavior"/> used by this repository.
         ''' </summary>
         Public ReadOnly Property Behavior As MockBehavior
+
+        ''' <summary>Whether new mocks created by Of call base implementations by default.</summary>
+        Public Property CallBase As Boolean
+
+        ''' <summary>The provider shared by new mocks created by Of for members without setups.</summary>
+        Public Property DefaultValue As DefaultValueProvider
+            Get
+                Return provider
+            End Get
+            Set(value As DefaultValueProvider)
+                If value Is Nothing Then Throw New ArgumentNullException(NameOf(value))
+                provider = value
+            End Set
+        End Property
 
         ''' <summary>
         ''' Gets all mocks tracked by this repository.
@@ -70,9 +86,17 @@ Namespace Global.Moq
         ''' <exception cref="ArgumentNullException"><paramref name="configure"/> is Nothing.</exception>
         <MockGenerator>
         Public Function [Of](Of T As Class)(configure As Action(Of IMock(Of T)), Optional behavior As MockBehavior? = Nothing) As T
-            Dim mock = Global.Moq.Mock.CreateConfigured(configure, If(behavior, Me.Behavior))
+            If configure Is Nothing Then Throw New ArgumentNullException(NameOf(configure))
+
+            Return Create(Global.Moq.Mock.Create(Of T)(If(behavior, Me.Behavior), Array.Empty(Of Object)()), configure).Object
+        End Function
+
+        Private Function Create(Of T As Class)(instance As T, Optional configure As Action(Of IMock(Of T)) = Nothing) As Mock(Of T)
+            Dim mock = New Mock(Of T)(New MockView(Of T)(instance), True)
+            MockInitializer.ApplyDefaults(mock, CallBase, DefaultValue)
+            configure?.Invoke(mock)
             Track(mock)
-            Return mock.Object
+            Return mock
         End Function
 
         ''' <summary>
@@ -88,9 +112,7 @@ Namespace Global.Moq
         ''' </summary>
         <MockGenerator>
         Public Function [Of](Of T As Class)(behavior As MockBehavior, ParamArray constructorArgs As Object()) As Mock(Of T)
-            Dim mock = New Mock(Of T)(New MockView(Of T)(Global.Moq.Mock.Create(Of T)(behavior, constructorArgs)), True)
-            Track(mock)
-            Return mock
+            Return Create(Global.Moq.Mock.Create(Of T)(behavior, constructorArgs))
         End Function
 
         ''' <summary>
@@ -106,9 +128,7 @@ Namespace Global.Moq
         ''' </summary>
         <MockGenerator>
         Public Function [Of](Of T As Class, T1)(behavior As MockBehavior, ParamArray constructorArgs As Object()) As Mock(Of T)
-            Dim mock = New Mock(Of T)(New MockView(Of T)(Global.Moq.Mock.Create(Of T)(behavior, constructorArgs, GetType(T1))), True)
-            Track(mock)
-            Return mock
+            Return Create(Global.Moq.Mock.Create(Of T)(behavior, constructorArgs, GetType(T1)))
         End Function
 
         ''' <summary>
@@ -124,9 +144,7 @@ Namespace Global.Moq
         ''' </summary>
         <MockGenerator>
         Public Function [Of](Of T As Class, T1, T2)(behavior As MockBehavior, ParamArray constructorArgs As Object()) As Mock(Of T)
-            Dim mock = New Mock(Of T)(New MockView(Of T)(Global.Moq.Mock.Create(Of T)(behavior, constructorArgs, GetType(T1), GetType(T2))), True)
-            Track(mock)
-            Return mock
+            Return Create(Global.Moq.Mock.Create(Of T)(behavior, constructorArgs, GetType(T1), GetType(T2)))
         End Function
 
         ''' <summary>
@@ -142,9 +160,7 @@ Namespace Global.Moq
         ''' </summary>
         <MockGenerator>
         Public Function [Of](Of T As Class, T1, T2, T3)(behavior As MockBehavior, ParamArray constructorArgs As Object()) As Mock(Of T)
-            Dim mock = New Mock(Of T)(New MockView(Of T)(Global.Moq.Mock.Create(Of T)(behavior, constructorArgs, GetType(T1), GetType(T2), GetType(T3))), True)
-            Track(mock)
-            Return mock
+            Return Create(Global.Moq.Mock.Create(Of T)(behavior, constructorArgs, GetType(T1), GetType(T2), GetType(T3)))
         End Function
 
         ''' <summary>

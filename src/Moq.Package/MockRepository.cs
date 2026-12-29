@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Moq.Sdk;
+using Stunts;
 
 #nullable enable
 
@@ -18,6 +19,7 @@ namespace Moq
     partial class MockRepository
     {
         readonly List<IMock> mocks = new List<IMock>();
+        DefaultValueProvider defaultValue = new DefaultValueProvider();
 
         /// <summary>
         /// Creates a repository using <see cref="Mock.DefaultBehavior"/> for mocks it creates.
@@ -36,6 +38,16 @@ namespace Moq
         /// Gets the default <see cref="MockBehavior"/> used by this repository.
         /// </summary>
         public MockBehavior Behavior { get; }
+
+        /// <summary>Whether new mocks created by Of call base implementations by default.</summary>
+        public bool CallBase { get; set; }
+
+        /// <summary>The provider shared by new mocks created by Of for members without setups.</summary>
+        public DefaultValueProvider DefaultValue
+        {
+            get => defaultValue;
+            set => defaultValue = value ?? throw new ArgumentNullException(nameof(value));
+        }
 
         /// <summary>
         /// Gets all mocks tracked by this repository.
@@ -72,9 +84,19 @@ namespace Moq
         [MockGenerator]
         public T Of<T>(Action<IMock<T>> configure, MockBehavior? behavior = null) where T : class
         {
-            var mock = Mock.CreateConfigured(configure, behavior ?? Behavior);
+            if (configure == null)
+                throw new ArgumentNullException(nameof(configure));
+
+            return Create(Mock.Create<T>(behavior ?? Behavior, Array.Empty<object>()), configure).Object;
+        }
+
+        Mock<T> Create<T>(T instance, Action<IMock<T>>? configure = null) where T : class
+        {
+            var mock = new Mock<T>(new MockView<T>(instance), created: true);
+            MockInitializer.ApplyDefaults(mock, CallBase, DefaultValue);
+            configure?.Invoke(mock);
             Track(mock);
-            return mock.Object;
+            return mock;
         }
 
         /// <summary>
@@ -89,11 +111,7 @@ namespace Moq
         /// </summary>
         [MockGenerator]
         public Mock<T> Of<T>(MockBehavior behavior, params object[] constructorArgs) where T : class
-        {
-            var mock = new Mock<T>(new MockView<T>(Mock.Create<T>(behavior, constructorArgs)), created: true);
-            Track(mock);
-            return mock;
-        }
+            => Create(Mock.Create<T>(behavior, constructorArgs));
 
         /// <summary>
         /// Creates and tracks a mock implementing <typeparamref name="T"/> and <typeparamref name="T1"/>.
@@ -107,11 +125,7 @@ namespace Moq
         /// </summary>
         [MockGenerator]
         public Mock<T> Of<T, T1>(MockBehavior behavior, params object[] constructorArgs) where T : class
-        {
-            var mock = new Mock<T>(new MockView<T>(Mock.Create<T>(behavior, constructorArgs, typeof(T1))), created: true);
-            Track(mock);
-            return mock;
-        }
+            => Create(Mock.Create<T>(behavior, constructorArgs, typeof(T1)));
 
         /// <summary>
         /// Creates and tracks a mock implementing <typeparamref name="T"/>, <typeparamref name="T1"/>, and <typeparamref name="T2"/>.
@@ -125,11 +139,7 @@ namespace Moq
         /// </summary>
         [MockGenerator]
         public Mock<T> Of<T, T1, T2>(MockBehavior behavior, params object[] constructorArgs) where T : class
-        {
-            var mock = new Mock<T>(new MockView<T>(Mock.Create<T>(behavior, constructorArgs, typeof(T1), typeof(T2))), created: true);
-            Track(mock);
-            return mock;
-        }
+            => Create(Mock.Create<T>(behavior, constructorArgs, typeof(T1), typeof(T2)));
 
         /// <summary>
         /// Creates and tracks a mock implementing <typeparamref name="T"/>, <typeparamref name="T1"/>, <typeparamref name="T2"/>, and <typeparamref name="T3"/>.
@@ -143,11 +153,7 @@ namespace Moq
         /// </summary>
         [MockGenerator]
         public Mock<T> Of<T, T1, T2, T3>(MockBehavior behavior, params object[] constructorArgs) where T : class
-        {
-            var mock = new Mock<T>(new MockView<T>(Mock.Create<T>(behavior, constructorArgs, typeof(T1), typeof(T2), typeof(T3))), created: true);
-            Track(mock);
-            return mock;
-        }
+            => Create(Mock.Create<T>(behavior, constructorArgs, typeof(T1), typeof(T2), typeof(T3)));
 
         /// <summary>
         /// Creates and tracks a wrap mock around <paramref name="target"/> using this repository's <see cref="Behavior"/>.

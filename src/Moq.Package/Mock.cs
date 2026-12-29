@@ -35,16 +35,13 @@ namespace Moq
         /// <exception cref="ArgumentNullException"><paramref name="configure"/> is null.</exception>
         [MockGenerator]
         public static T Of<T>(Action<IMock<T>> configure, MockBehavior? behavior = null) where T : class
-            => CreateConfigured(configure, behavior ?? DefaultBehavior).Object;
-
-        internal static Mock<T> CreateConfigured<T>(Action<IMock<T>> configure, MockBehavior behavior) where T : class
         {
             if (configure == null)
                 throw new ArgumentNullException(nameof(configure));
 
-            var mock = new Mock<T>(behavior);
+            var mock = new Mock<T>(behavior ?? DefaultBehavior);
             configure(mock);
-            return mock;
+            return mock.Object;
         }
 
         /// <summary>
