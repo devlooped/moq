@@ -2,6 +2,7 @@
   <PropertyGroup>
     <TargetFrameworks>net48;net10.0</TargetFrameworks>
     <LangVersion>14.0</LangVersion>
+    <DefineConstants>$(DefineConstants);CSHARP14</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -11,6 +12,7 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Moq" />
     <PackageReference Include="Moq.DynamicProxy" />
+    <Compile Include="..\..\Moq.Tests\ProtectedSetupTests.cs" Link="ProtectedSetupTests.cs" />
     <Compile Include="..\..\Moq.Tests\RecursiveSurfaceTests.cs" Link="RecursiveSurfaceTests.cs" />
   </ItemGroup>
 </Project>

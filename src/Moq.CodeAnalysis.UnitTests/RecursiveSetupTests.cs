@@ -335,6 +335,8 @@ namespace Moq.CodeAnalysis.UnitTests
                 using System.Threading.Tasks;
 
                 public class Virtual { public virtual int Value => 0; }
+                public class SealedOverride : Virtual { public sealed override int Value => 1; }
+                public class HiddenVirtual : Virtual { public new int Value => 2; }
                 public class NoVirtual { public int Value => 0; public override string ToString() => ""; }
                 public class WithArguments { public WithArguments(int x) { } public virtual int Value => 0; }
                 public class Hidden { private Hidden() { } public virtual int Value => 0; }
@@ -346,6 +348,8 @@ namespace Moq.CodeAnalysis.UnitTests
                     IList<int> Constructed();
                     IList<T> Generic<T>();
                     Virtual Virtual();
+                    SealedOverride SealedOverride();
+                    HiddenVirtual HiddenVirtual();
                     NoVirtual NoVirtual();
                     WithArguments WithArguments();
                     Hidden Hidden();

@@ -135,6 +135,7 @@ namespace Moq.Discovery
         ChainCompilationIndex(Compilation compilation)
         {
             Compilation = compilation;
+            Access = new SetupAccess(compilation);
             IMockType = compilation.GetTypeByMetadataName("Moq.IMock`1");
             ArgType = compilation.GetTypeByMetadataName("Moq.Arg`1");
             PredicateType = compilation.GetTypeByMetadataName("System.Predicate`1");
@@ -280,6 +281,8 @@ namespace Moq.Discovery
                 static c => new Lazy<ChainCompilationIndex>(() => new ChainCompilationIndex(c), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
 
         public Compilation Compilation { get; }
+
+        public SetupAccess Access { get; }
 
         public bool HasMoq { get; }
 
@@ -476,14 +479,14 @@ namespace Moq.Discovery
                     return true;
 
                 if (t.TypeKind == TypeKind.Class && !t.IsSealed && !t.IsStatic)
-                    return HasAccessibleParameterlessConstructor(t);
+                    return Access.HasAccessibleParameterlessConstructor(t);
 
                 return false;
             });
         }
 
         public ContractMemberTable GetMembers(INamedTypeSymbol contractType)
-            => memberTables.GetOrAdd(contractType, t => ContractMemberTable.Build(t, Compilation, ReservedMockMembers));
+            => memberTables.GetOrAdd(contractType, t => ContractMemberTable.Build(t, Access, ReservedMockMembers));
 
         public static bool IsClosed(ITypeSymbol type) => type switch
         {
@@ -513,33 +516,6 @@ namespace Moq.Discovery
                    (TaskOfTType != null && SymbolEqualityComparer.Default.Equals(def, TaskOfTType)) ||
                    (ValueTaskType != null && SymbolEqualityComparer.Default.Equals(def, ValueTaskType)) ||
                    (ValueTaskOfTType != null && SymbolEqualityComparer.Default.Equals(def, ValueTaskOfTType));
-        }
-
-        bool HasAccessibleParameterlessConstructor(INamedTypeSymbol type)
-        {
-            var sameOrFriendAssembly =
-                SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, Compilation.Assembly) ||
-                type.ContainingAssembly.GivesAccessTo(Compilation.Assembly);
-
-            var ctors = type.InstanceConstructors;
-            for (var i = 0; i < ctors.Length; i++)
-            {
-                var ctor = ctors[i];
-                if (ctor.Parameters.Length != 0)
-                    continue;
-
-                var accessible = ctor.DeclaredAccessibility switch
-                {
-                    Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
-                    Accessibility.Internal or Accessibility.ProtectedAndInternal => sameOrFriendAssembly,
-                    _ => false,
-                };
-
-                if (accessible)
-                    return true;
-            }
-
-            return false;
         }
 
         bool HasMockGeneratorOnTypeHierarchy(INamedTypeSymbol type)
@@ -1210,9 +1186,9 @@ namespace Moq.Discovery
 
         public ImmutableArray<ISymbol> QualifiedMembers { get; }
 
-        public static ContractMemberTable Build(INamedTypeSymbol type, Compilation compilation, HashSet<string> reserved)
+        public static ContractMemberTable Build(INamedTypeSymbol type, SetupAccess access, HashSet<string> reserved)
         {
-            var raw = CollectOverridableMembers(type);
+            var raw = access.Members(type);
             var properties = new Dictionary<string, IPropertySymbol>(StringComparer.Ordinal);
             var methodLists = new Dictionary<string, List<IMethodSymbol>>(StringComparer.Ordinal);
             var indexers = new List<IPropertySymbol>();
@@ -1225,11 +1201,7 @@ namespace Moq.Discovery
             for (var i = 0; i < raw.Count; i++)
             {
                 var member = raw[i];
-                if (member.IsStatic)
-                    continue;
-                if (member.IsImplicitlyDeclared && member is not IMethodSymbol { MethodKind: MethodKind.DelegateInvoke })
-                    continue;
-                if (IsObsoleteError(member) || !compilation.IsSymbolAccessibleWithin(member, compilation.Assembly))
+                if (IsObsoleteError(member))
                     continue;
 
                 switch (member)
@@ -1254,7 +1226,7 @@ namespace Moq.Discovery
 
                     case IPropertySymbol { IsIndexer: false } prop:
                         if (prop.ReturnsByRef || prop.ReturnsByRefReadonly ||
-                            !CanGet(prop, compilation) ||
+                            !CanGet(prop, access) ||
                             !IsSupportedType(prop.Type))
                             continue;
 
@@ -1270,7 +1242,7 @@ namespace Moq.Discovery
 
                     case IPropertySymbol { IsIndexer: true } indexer:
                         if (indexer.ReturnsByRef || indexer.ReturnsByRefReadonly ||
-                            !CanGet(indexer, compilation) ||
+                            !CanGet(indexer, access) ||
                             !IsSupportedType(indexer.Type) ||
                             !AreParametersSupported(indexer.Parameters))
                         {
@@ -1303,72 +1275,8 @@ namespace Moq.Discovery
                 qualified?.ToImmutableArray() ?? ImmutableArray<ISymbol>.Empty);
         }
 
-        static List<ISymbol> CollectOverridableMembers(INamedTypeSymbol type)
-        {
-            if (type.TypeKind == TypeKind.Delegate)
-                return type.DelegateInvokeMethod is { } invoke ? new List<ISymbol>(1) { invoke } : new List<ISymbol>(0);
-
-            if (type.TypeKind == TypeKind.Interface)
-            {
-                // BFS through Interfaces ensures derived interfaces are always visited before base interfaces.
-                var result = new List<ISymbol>();
-                var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-                var queue = new Queue<INamedTypeSymbol>();
-                visited.Add(type);
-                queue.Enqueue(type);
-
-                while (queue.Count > 0)
-                {
-                    var current = queue.Dequeue();
-                    var members = current.GetMembers();
-                    for (var i = 0; i < members.Length; i++)
-                    {
-                        var m = members[i];
-                        if (m.IsAbstract || m.IsVirtual)
-                            result.Add(m);
-                    }
-
-                    var bases = current.Interfaces;
-                    for (var i = 0; i < bases.Length; i++)
-                    {
-                        if (visited.Add(bases[i]))
-                            queue.Enqueue(bases[i]);
-                    }
-                }
-
-                return result;
-            }
-
-            var list = new List<ISymbol>();
-            var overridden = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-            for (var current = type; current is { SpecialType: not SpecialType.System_Object }; current = current.BaseType)
-            {
-                var members = current.GetMembers();
-                for (var i = 0; i < members.Length; i++)
-                {
-                    var m = members[i];
-                    var ov = m switch
-                    {
-                        IMethodSymbol method => (ISymbol?)method.OverriddenMethod,
-                        IPropertySymbol prop => prop.OverriddenProperty,
-                        IEventSymbol ev => ev.OverriddenEvent,
-                        _ => null,
-                    };
-                    if (ov != null)
-                        overridden.Add(ov);
-
-                    if (!overridden.Contains(m) && (m.IsAbstract || m.IsVirtual || m.IsOverride) && !m.IsSealed)
-                        list.Add(m);
-                }
-            }
-
-            return list;
-        }
-
-        static bool CanGet(IPropertySymbol prop, Compilation compilation)
-            => prop.GetMethod is { } getter &&
-               !IsObsoleteError(getter) &&
-               compilation.IsSymbolAccessibleWithin(getter, compilation.Assembly);
+        static bool CanGet(IPropertySymbol prop, SetupAccess access)
+            => access.Getter(prop) is { } getter && !IsObsoleteError(getter) && access.Classify(getter) != MemberAccess.None;
 
         static bool IsObsoleteError(ISymbol member)
         {

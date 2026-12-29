@@ -1159,18 +1159,35 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Equal(new[] { "Flush()" }, Members(output, "IBuffer"));
         }
 
+        [Theory]
+        [InlineData("System.Runtime", 8, true, false)]
+        [InlineData("System.Runtime", 9, true, false)]
+        [InlineData("System.Runtime", 10, false, false)]
+        [InlineData("System.Runtime", 10, true, true)]
+        [InlineData("System.Private.CoreLib", 11, true, true)]
+        [InlineData("mscorlib", 10, true, false)]
+        public void GatesProtectedAccessOnTargetReferences(string assembly, int major, bool attribute, bool expected)
+            => Assert.Equal(expected, Discovery.SetupAccess.SupportsProtected(
+                new AssemblyIdentity(assembly, new Version(major, 0, 0, 0)), attribute));
+
         [Fact]
         public void IncludesOnlyOverridableAccessibleClassMembers()
         {
-            new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
+            var result = new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
                 """
                 public abstract class Base
                 {
                     public abstract int Abstract();
                     public virtual void Virtual() { }
                     public virtual void Sealed() { }
+                    public virtual void Replaced<T>(T value) { }
                     public virtual int Value { get; protected set; }
                     protected virtual void Protected() { }
+                    protected class Hidden { }
+                    protected virtual Hidden[] BadResult() => throw null!;
+                    protected virtual void BadArgument(Hidden arg) { }
+                    protected virtual void BadConstraint<T>() where T : Hidden { }
+                    protected void NotVirtual() { }
                     public void NonVirtual() { }
                     public static void Static() { }
                 }
@@ -1179,19 +1196,136 @@ namespace Moq.CodeAnalysis.UnitTests
                 {
                     public override int Abstract() => 0;
                     public sealed override void Sealed() { }
+                    public new void Replaced<U>(U value) { }
                     public virtual event System.EventHandler? Changed;
                     public override string ToString() => "";
                 }
                 """,
                 Usage("Derived")), out var output);
 
+            var source = GetSource(result, "Derived");
+#if NET10_0_OR_GREATER
+            Assert.Contains("private static extern void", source);
+            Assert.Equal(1, source.Split(new[] { "Name = \"Protected\"" }, StringSplitOptions.None).Length - 1);
+            Assert.DoesNotContain("GetMethod(", source);
+            Assert.DoesNotContain("MakeGenericMethod", source);
+            Assert.DoesNotContain("CreateDelegate", source);
+#else
+            Assert.DoesNotContain("UnsafeAccessor", source);
+#endif
             Assert.Equal(
+#if NET10_0_OR_GREATER
+                new[] { "Abstract()", "Changed", "Protected()", "Value", "Virtual()" },
+#else
                 new[] { "Abstract()", "Changed", "Value", "Virtual()" },
+#endif
                 Members(output, "Derived"));
             Assert.Equal(
+#if NET10_0_OR_GREATER
+                "Moq.PropertyValue<System.Func<int>, System.Action<int>, int>",
+#else
                 "Moq.PropertyValue<System.Func<int>, int>",
+#endif
                 GeneratedMembers(output, "Derived", "Value").OfType<IPropertySymbol>().Single().Type.ToDisplayString());
             Assert.Empty(GeneratedDiagnostics(output));
+        }
+
+#if NET10_0_OR_GREATER
+        [Theory]
+        [InlineData("DynamicProxyGenAssembly2", true)]
+        [InlineData("TestProject", false)]
+        public void PrivateProtectedRequiresAccessForDynamicProxyAssembly(string friend, bool accessible)
+        {
+            var result = new MockSetupGenerator().Run(GeneratorTester.CreateCompilation($$"""
+                [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("{{friend}}")]
+                namespace Moq.Sdk { public class DynamicMockFactory { } }
+                public abstract class Contract
+                {
+                    public abstract void Visible();
+                    private protected virtual void Restricted() { }
+                    internal virtual void Internal() { }
+                    public virtual int Value { get; private protected set; }
+                    public virtual int Other { private protected get; set; }
+                }
+                """, Usage("Contract")), out var output);
+            Assert.Empty(GeneratedDiagnostics(output));
+            var source = GetSource(result, "Contract");
+            Assert.Equal(accessible, source.Contains("Restricted"));
+            Assert.Equal(accessible, GeneratedMembers(output, "Contract", "Internal").Any());
+            Assert.Equal(accessible, source.Contains("set_Value"));
+            Assert.Equal(accessible, GeneratedMembers(output, "Contract", "Other").Any());
+            Assert.NotEmpty(GeneratedMembers(output, "Contract", "Value"));
+        }
+
+        [Fact]
+        public void ProtectedSignaturesPreservePublicOverloadsAndMatchers()
+        {
+            var result = new MockSetupGenerator().Run(GeneratorTester.CreateCompilation("""
+                using Moq;
+                public abstract class Parent
+                {
+                    public abstract int Read(int key, int mode);
+                    public abstract string Match(int value);
+                    public virtual int Value { get; private set; }
+                }
+                public abstract class Catalog : Parent
+                {
+                    protected abstract int Read(string key);
+                    protected abstract int Match(long value);
+                    protected abstract int Verify();
+                    protected abstract void Write(ref int mock, in int x, out int target);
+                    protected abstract int Sum(int start = 1, params int[] rest);
+                    protected abstract T Find<T>(T key) where T : class, new();
+                    protected internal abstract int Shared();
+                    private protected abstract int Local();
+                    protected virtual int Initial { get; init; }
+                }
+                class Usage
+                {
+                    void Run()
+                    {
+                        var mock = new Mock<Catalog>();
+                        mock.Read(Arg.AnyArgs()).Returns(1);
+                        mock.Read(i => i > 0, 1).Returns(2);
+                        mock.Read("key").Returns(3);
+                        mock.Match(x => x > 0).Returns("public");
+                        mock.Match(Arg<long>.Any).Returns(4);
+                        mock.Value = 4;
+                        Catalog.Verify(mock).Returns(5);
+                        Arg<int> arg = 0;
+                        mock.Write(ref arg, in arg, out _);
+                        mock.Verify.Write(ref arg, in arg, out _).Never();
+                        mock.Sum().Returns(6);
+                        mock.Sum(1, 2, 3).Returns(7);
+                        mock.Sum(1, Arg<int[]>.Any).Returns(8);
+                        mock.Find<object>(Arg<object>.Any);
+                        mock.Shared();
+                        mock.Local();
+                    }
+                }
+                """), out var output);
+            Assert.Empty(GeneratedDiagnostics(output));
+            var source = GetSource(result, "Catalog");
+            Assert.Contains("ref int arg0, in int arg1, out int arg2", source);
+            Assert.Contains("where T : class, new()", source);
+            Assert.DoesNotContain("set_Initial", source);
+            Assert.DoesNotContain("set_Value", source);
+            Assert.DoesNotContain("Name = \"Shared\"", source);
+            Assert.Contains("Name = \"Local\"", source);
+        }
+#endif
+
+        [Fact]
+        public void ProtectedSetupDoesNotExposeTheMemberOnObject()
+        {
+            var compilation = GeneratorTester.CreateCompilation("""
+                public abstract class Catalog { protected abstract int Load(); }
+                class Usage { int Read() => new Moq.Mock<Catalog>().Object.Load(); }
+                """);
+            GeneratorTester.CreateDriver(new MockSetupGenerator())
+                .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+
+            Assert.Equal("CS0122", Assert.Single(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)).Id);
         }
 
         [Fact]

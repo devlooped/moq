@@ -34,6 +34,25 @@ namespace Moq.CompiledProxy.UnitTests
         }
 
         [Fact]
+        public void ProtectedGenericOverrideUsesClosedMethodMetadataUnderNativeAot()
+        {
+            var compilation = CompiledProxyTester.CreateCompilation("""
+                using Moq;
+                public abstract class Catalog
+                {
+                    protected abstract T Read<T>(T value) where T : class;
+                }
+                public class Test { void Run() { var mock = new Mock<Catalog>(); } }
+                """);
+            var result = CompiledProxyTester.CreateDriver(publishAot: true)
+                .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _).GetRunResult();
+            Assert.Empty(result.Diagnostics);
+            Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error));
+            var source = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("CatalogMock.cs")).ToString();
+            Assert.DoesNotContain("MakeGenericMethod", source);
+        }
+
+        [Fact]
         public void ParameterlessClassProxyKeepsItsBaseConstructorAndOverrides()
         {
             var compilation = CompiledProxyTester.CreateCompilation("""

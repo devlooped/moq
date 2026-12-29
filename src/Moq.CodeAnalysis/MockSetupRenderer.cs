@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Moq.Discovery;
 
 namespace Moq.CodeAnalysis
 {
@@ -116,6 +117,7 @@ namespace Moq.CodeAnalysis
             public RenderContext(Compilation compilation, INamedTypeSymbol mockType, bool indexers)
             {
                 Compilation = compilation;
+                Access = ChainCompilationIndex.Get(compilation).Access;
                 MockNamespace = compilation.GetCompilationNamespace(mockType.ContainingNamespace)!;
                 HasLocations = compilation.GetTypeByMetadataName("Moq.Sdk.SetupLocation") != null;
                 HasUnaryCapture = compilation.GetTypeByMetadataName("Moq.Sdk.UnaryMethod`2") != null;
@@ -132,6 +134,8 @@ namespace Moq.CodeAnalysis
             }
 
             public Compilation Compilation { get; }
+
+            public SetupAccess Access { get; }
 
             public bool HasLocations { get; }
 
@@ -161,7 +165,7 @@ namespace Moq.CodeAnalysis
             /// Whether the setup of a member that returns <paramref name="type"/> is also a mock of it.
             /// </summary>
             public bool IsRecursive(ITypeSymbol type)
-                => type is INamedTypeSymbol && RecursiveTypes.GetOrAdd(type, t => RecursiveResult.IsRecursive(t, Compilation));
+                => type is INamedTypeSymbol && RecursiveTypes.GetOrAdd(type, t => RecursiveResult.IsRecursive(t, Compilation, Access));
 
             /// <summary>
             /// Formats the type a member returns as the result of its setup. A setup that is also a mock needs a
@@ -428,7 +432,7 @@ namespace Moq.CodeAnalysis
         struct TypeRenderer
         {
             readonly RenderContext ctx;
-            readonly Compilation compilation;
+            readonly SetupAccess access;
             readonly INamedTypeSymbol type;
             readonly string typeName;
             readonly string delegatesClass;
@@ -450,6 +454,8 @@ namespace Moq.CodeAnalysis
             Dictionary<string, string>? aliases;
             HashSet<string>? parameterNames;
             StringBuilder? unaryFields;
+            StringBuilder? accessors;
+            Dictionary<IMethodSymbol, string>? accessorNames;
             int unaryIndex;
             string self;
             string file = "__file";
@@ -467,7 +473,7 @@ namespace Moq.CodeAnalysis
             public TypeRenderer(RenderContext ctx, INamedTypeSymbol type, string safeName, CancellationToken cancellation)
             {
                 this.ctx = ctx;
-                compilation = ctx.Compilation;
+                access = ctx.Access;
                 this.type = type;
                 typeName = ctx.FormatType(type);
                 delegatesClass = safeName.Replace('.', '_').Replace('-', '_');
@@ -497,20 +503,15 @@ namespace Moq.CodeAnalysis
 
             public string? Render(out bool usesPriority)
             {
-                var rawMembers = GetMembers(type);
+                var rawMembers = access.Members(type);
                 var candidates = new List<(ISymbol Member, AttributeData? Obsolete)>(rawMembers.Count);
                 HashSet<string>? paramNames = null;
 
                 for (var i = 0; i < rawMembers.Count; i++)
                 {
                     var member = rawMembers[i];
-                    if (member.IsStatic)
-                        continue;
-                    if (member.IsImplicitlyDeclared && member is not IMethodSymbol { MethodKind: MethodKind.DelegateInvoke })
-                        continue;
-
                     var obsolete = FindObsolete(member);
-                    if (IsObsoleteError(obsolete) || !IsAccessible(member))
+                    if (IsObsoleteError(obsolete))
                         continue;
 
                     candidates.Add((member, obsolete));
@@ -678,6 +679,7 @@ namespace Moq.CodeAnalysis
 
                 if (unaryFields != null)
                     source.Append(unaryFields).Append('\n');
+                source.Append(accessors);
                 source.Append(extensions);
                 if (setups.Length > 0)
                     AppendExtension("global::Moq.IMock", setups);
@@ -758,7 +760,8 @@ namespace Moq.CodeAnalysis
                     var group = pair.Value;
                     if (members.Length > 0)
                         members.Append('\n');
-                    members.Append(ExtensionDeclaration).Append(group.ClassName).Append('\n')
+                    // Class extensions share private accessors with their qualified forms.
+                    members.Append(ExtensionDeclaration).Append(type.TypeKind == TypeKind.Class ? extensionClass : group.ClassName).Append('\n')
                         .Append("    {\n")
                         .Append("        extension(").Append(group.ReceiverType).Append(")\n")
                         .Append("        {\n");
@@ -958,6 +961,7 @@ namespace Moq.CodeAnalysis
                     !method.IsGenericMethod && !method.ReturnsVoid && method.ReturnType.IsValueType &&
                     parameters.Length == 1 && parameters[0] is { RefKind: RefKind.None, IsOptional: false, IsParams: false } &&
                     parameters[0].Type.TypeKind != TypeKind.Dynamic && CanUseStandardDelegate(parameters);
+                var priority = OverloadPriority(method, allMethods);
                 var setup = GetReturnType(method, typeParameters, constraints, unary, out var capture);
                 if (!method.IsGenericMethod)
                     setup = Alias(setup);
@@ -972,6 +976,7 @@ namespace Moq.CodeAnalysis
                     constraints,
                     setup,
                     capture,
+                    priority,
                     unary,
                     expandParams: plan.HasParamsArray,
                     requireAllParameters: false);
@@ -991,6 +996,7 @@ namespace Moq.CodeAnalysis
                             constraints,
                             setup,
                             capture,
+                            priority,
                             unary: false,
                             expandParams: false,
                             requireAllParameters: true);
@@ -999,7 +1005,7 @@ namespace Moq.CodeAnalysis
 
                 // 2b. Arg.AnyArgs() shortcut overload for unique-name non-generic methods with >= 2 matchable parameters.
                 if (!qualified && ctx.HasAnyArgs && !method.IsGenericMethod && parameters.Length >= 2 &&
-                    IsUniqueMethodName(method.Name, allMethods) && AllAnyArgsCompatible(parameters))
+                    IsUniqueMethodName(method, allMethods) && AllAnyArgsCompatible(parameters))
                 {
                     var anyArgsKey = method.Name + "`0(global::Moq.AnyArgs)";
                     if (signatures.Add(anyArgsKey))
@@ -1033,7 +1039,7 @@ namespace Moq.CodeAnalysis
                             expandParams: plan.HasParamsArray,
                             predSlot0: slot,
                             predSlot1: -1,
-                            priority: -1);
+                            priority: priority - 1);
                     }
                 }
 
@@ -1058,27 +1064,44 @@ namespace Moq.CodeAnalysis
                                 expandParams: plan.HasParamsArray,
                                 predSlot0: s0,
                                 predSlot1: s1,
-                                priority: -2);
+                                priority: priority - 2);
                         }
                     }
                 }
             }
 
-            static bool IsUniqueMethodName(string name, List<MethodPlan> allMethods)
+            int OverloadPriority(IMethodSymbol method, List<MethodPlan> allMethods)
             {
-                var count = 0;
-                for (var i = 0; i < allMethods.Count; i++)
+                if (type.TypeKind == TypeKind.Class && access.Classify(method) == MemberAccess.Protected)
                 {
-                    if (string.Equals(allMethods[i].Method.Name, name, StringComparison.Ordinal))
-                    {
-                        count++;
-                        if (count > 1)
-                            return false;
-                    }
+                    // Existing overloads include predicate forwarders with priorities -1 and -2.
+                    foreach (var plan in allMethods)
+                        if (plan.Method.Name == method.Name && access.Classify(plan.Method) == MemberAccess.Direct)
+                            return -3;
                 }
 
-                return count == 1;
+                return 0;
             }
+
+            bool IsUniqueMethodName(IMethodSymbol method, List<MethodPlan> allMethods)
+            {
+                foreach (var plan in allMethods)
+                {
+                    var other = plan.Method;
+                    if (ReferenceEquals(other, method) || other.Name != method.Name)
+                        continue;
+
+                    // A newly visible overload must not remove a public AnyArgs shortcut.
+                    if (!IsNewOverload(method, other))
+                        return false;
+                }
+
+                return true;
+            }
+
+            bool IsNewOverload(IMethodSymbol method, IMethodSymbol other)
+                => type.TypeKind == TypeKind.Class && access.Classify(method) == MemberAccess.Direct &&
+                    access.Classify(other) == MemberAccess.Protected;
 
             static bool AllAnyArgsCompatible(ImmutableArray<IParameterSymbol> parameters)
             {
@@ -1106,8 +1129,7 @@ namespace Moq.CodeAnalysis
                 AppendReceiverParameter(hasParameters: true);
                 members.Append("global::Moq.AnyArgs _)\n");
                 members.Append("                => ").Append(capture).Append(verify ? "static " : "");
-                AppendInvocationTarget("x", cast);
-                members.Append('.').Append(name).Append('(');
+                AppendInvocation(method, "x", cast, name, "");
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (i > 0)
@@ -1134,12 +1156,15 @@ namespace Moq.CodeAnalysis
                 string constraints,
                 string setup,
                 string capture,
+                int priority,
                 bool unary,
                 bool expandParams,
                 bool requireAllParameters)
             {
                 var parameters = method.Parameters;
                 AppendMethodDocs(method, obsolete);
+                if (priority != 0)
+                    AppendPriority(priority);
                 AppendModifiers();
                 members.Append(setup).Append(' ').Append(name).Append(typeParameters).Append('(');
                 AppendReceiverParameter(hasParameters: parameters.Length > 0);
@@ -1183,8 +1208,8 @@ namespace Moq.CodeAnalysis
                 if (parameters.Length == 0)
                 {
                     members.Append("                => ").Append(capture).Append(LocationArgument).Append(verify ? "static " : "");
-                    AppendInvocationTarget("x", cast);
-                    members.Append('.').Append(name).Append(typeParameters).Append("());\n\n");
+                    AppendInvocation(method, "x", cast, name, typeParameters);
+                    members.Append("));\n\n");
                     return;
                 }
 
@@ -1209,8 +1234,7 @@ namespace Moq.CodeAnalysis
                 }
 
                 members.Append("                return ").Append(capture).Append(LocationArgument);
-                AppendInvocationTarget(Escape(Unique("x", used)), cast);
-                members.Append('.').Append(name).Append(typeParameters).Append('(');
+                AppendInvocation(method, Escape(Unique("x", used)), cast, name, typeParameters);
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (i > 0)
@@ -1258,18 +1282,83 @@ namespace Moq.CodeAnalysis
             /// Appends the start of the lambda that invokes a method. A verification invokes it
             /// on each of the mocks its path reached, so it takes the target.
             /// </summary>
-            void AppendInvocationTarget(string x, string? cast)
+            void AppendInvocation(IMethodSymbol method, string x, string? cast, string name, string typeParameters)
             {
+                members.Append(verify ? x + " => " : "() => ");
+                if (Accessor(method) is { } accessor)
+                {
+                    members.Append(accessor).Append(typeParameters).Append('(').Append(verify ? x : self + ".Object");
+                    if (method.Parameters.Length != 0)
+                        members.Append(", ");
+                    return;
+                }
+
                 if (verify)
-                {
-                    members.Append(x).Append(" => ");
                     AppendCast(members, x, cast);
-                }
                 else
-                {
-                    members.Append("() => ");
                     AppendTarget(members, self, cast);
+                members.Append('.').Append(name).Append(typeParameters).Append('(');
+            }
+
+            // One unbound entry point per slot. Identify captures a fresh invocation on every call.
+            string? Accessor(IMethodSymbol method)
+            {
+                if (type.TypeKind != TypeKind.Class || access.Classify(method) != MemberAccess.Protected)
+                    return null;
+
+                accessorNames ??= new(SymbolEqualityComparer.Default);
+                if (accessorNames.TryGetValue(method, out var existing))
+                    return existing;
+
+                var name = methodPrefix + accessorNames.Count.ToString(CultureInfo.InvariantCulture);
+                while (names.ContainsKey(name) || parameterNames?.Contains(name) == true)
+                    name += "_";
+                accessors ??= new StringBuilder();
+                var call = name;
+                var indent = "        ";
+                // UnsafeAccessor resolves type and method parameters by their original positions.
+                if (method.ContainingType.IsGenericType)
+                {
+                    var owners = new Stack<INamedTypeSymbol>();
+                    for (var owner = method.ContainingType; owner != null; owner = owner.ContainingType)
+                        owners.Push(owner);
+
+                    var parameters = owners.SelectMany(t => t.TypeParameters).ToImmutableArray();
+                    var arguments = owners.SelectMany(t => t.TypeArguments).Select(ctx.FormatType);
+                    accessors.Append(indent).Append("private static class ").Append(name)
+                        .Append(FormatTypeParameters(parameters)).Append(RenderConstraints(parameters)).Append("\n        {\n");
+                    call += "<" + string.Join(", ", arguments) + ">.Invoke";
+                    name = "Invoke";
+                    indent += "    ";
                 }
+                accessorNames.Add(method, call);
+                method = method.OriginalDefinition;
+                accessors.Append(indent).Append("[global::System.Runtime.CompilerServices.UnsafeAccessor(")
+                    .Append("global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = \"")
+                    .Append(method.MetadataName).Append("\")]\n")
+                    .Append(indent).Append(method.ContainingType.IsGenericType ? "internal" : "private")
+                    .Append(" static extern ").Append(ctx.FormatType(method.ReturnType)).Append(' ').Append(name);
+                if (method.IsGenericMethod)
+                    accessors.Append(FormatTypeParameters(method.TypeParameters));
+                accessors.Append('(').Append(ctx.FormatType(method.ContainingType)).Append(" target");
+                for (var i = 0; i < method.Parameters.Length; i++)
+                {
+                    accessors.Append(", ");
+                    AppendRawParameter(accessors, method.Parameters[i], "arg" + i.ToString(CultureInfo.InvariantCulture), withDefault: false);
+                }
+
+                accessors.Append(')').Append(RenderConstraints(method.TypeParameters)).Append(";\n");
+                if (method.ContainingType.IsGenericType)
+                    accessors.Append("        }\n");
+                accessors.Append('\n');
+                return call;
+            }
+
+            void AppendPriority(int priority)
+            {
+                needsPriority = true;
+                members.Append("            [").Append(ctx.UseAliases ? Alias(PriorityAttribute + "Attribute") : PriorityAttribute)
+                    .Append('(').Append(priority.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
             }
 
             void EmitPredicateForwarder(
@@ -1288,9 +1377,7 @@ namespace Moq.CodeAnalysis
                 var lastPred = predSlot1 >= 0 ? predSlot1 : predSlot0;
 
                 AppendMethodDocs(method, obsolete);
-                needsPriority = true;
-                members.Append("            [").Append(ctx.UseAliases ? Alias(PriorityAttribute + "Attribute") : PriorityAttribute)
-                    .Append('(').Append(priority.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
+                AppendPriority(priority);
                 AppendModifiers();
                 members.Append(setup).Append(' ').Append(name).Append(typeParameters).Append('(');
                 AppendReceiverParameter(hasParameters: true);
@@ -1429,7 +1516,7 @@ namespace Moq.CodeAnalysis
                     var other = allMethods[i].Method;
                     if (ReferenceEquals(other, method) ||
                         !string.Equals(other.Name, method.Name, StringComparison.Ordinal) ||
-                        other.TypeParameters.Length != method.TypeParameters.Length)
+                        other.TypeParameters.Length != method.TypeParameters.Length || IsNewOverload(method, other))
                         continue;
 
                     if (CompetingParametersAcceptDelegate(other.Parameters, pos, sMin, sMax))
@@ -1557,13 +1644,11 @@ namespace Moq.CodeAnalysis
                 members.Append('\n')
                     .Append(assignable ? "            {\n                get => " : "                => ")
                     .Append(open).Append("static x => _ = ");
-                AppendCast(members, "x", plan.Cast);
-                members.Append('.').Append(escapedName);
+                AppendPropertyAccess(property, "x", plan.Cast);
                 if (setter != null)
                 {
                     members.Append(", static (x, value) => ");
-                    AppendCast(members, "x", plan.Cast);
-                    members.Append('.').Append(escapedName).Append(" = value");
+                    AppendPropertyAccess(property, "x", plan.Cast, value: "value");
                 }
 
                 members.Append(assignable ? "));\n" : ");\n");
@@ -1699,13 +1784,12 @@ namespace Moq.CodeAnalysis
                 }
 
                 members.Append(indent).Append("return ").Append(open).Append(x).Append(" => _ = ");
-                AppendIndexerAccess(members, x, plan.Cast, parameters, locals);
+                AppendPropertyAccess(property, x, plan.Cast, locals);
 
                 if (setter != null)
                 {
                     members.Append(", (").Append(x).Append(", ").Append(v).Append(") => ");
-                    AppendIndexerAccess(members, x, plan.Cast, parameters, locals);
-                    members.Append(" = ").Append(v);
+                    AppendPropertyAccess(property, x, plan.Cast, locals, v);
                 }
 
                 for (var i = 0; i < parameters.Length; i++)
@@ -1738,18 +1822,37 @@ namespace Moq.CodeAnalysis
                 members.Append("            }\n\n");
             }
 
-            static void AppendIndexerAccess(StringBuilder sb, string x, string? cast, ImmutableArray<IParameterSymbol> parameters, string[] locals)
+            void AppendPropertyAccess(IPropertySymbol property, string x, string? cast, string[]? keys = null, string? value = null)
             {
-                AppendCast(sb, x, cast);
-                sb.Append('[');
-                for (var i = 0; i < parameters.Length; i++)
+                var method = value == null ? access.Getter(property)! : access.Setter(property)!;
+                var accessor = Accessor(method);
+                if (accessor != null)
+                    members.Append(accessor).Append('(').Append(x);
+                else
                 {
-                    if (i > 0)
-                        sb.Append(", ");
-                    AppendArgument(sb, parameters[i], locals[i]);
+                    AppendCast(members, x, cast);
+                    if (keys == null)
+                        members.Append('.').Append(Escape(property.Name));
+                    else
+                        members.Append('[');
                 }
 
-                sb.Append(']');
+                if (keys != null)
+                {
+                    for (var i = 0; i < keys.Length; i++)
+                    {
+                        if (i > 0 || accessor != null)
+                            members.Append(", ");
+                        AppendArgument(members, property.Parameters[i], keys[i]);
+                    }
+                    if (accessor == null)
+                        members.Append(']');
+                }
+
+                if (value != null)
+                    members.Append(accessor == null ? " = " : ", ").Append(value);
+                if (accessor != null)
+                    members.Append(')');
             }
 
             void RenderEvent(EventPlan plan)
@@ -2017,11 +2120,11 @@ namespace Moq.CodeAnalysis
                 }
             }
 
-            bool IsAccessible(ISymbol member) => compilation.IsSymbolAccessibleWithin(member, compilation.Assembly);
+            bool IsAccessible(ISymbol member) => access.Classify(member) != MemberAccess.None;
 
             bool CanGet(IPropertySymbol property, out AttributeData? obsolete)
             {
-                if (property.GetMethod is { } getter)
+                if (access.Getter(property) is { } getter)
                 {
                     obsolete = FindObsolete(getter);
                     return !IsObsoleteError(obsolete) && IsAccessible(getter);
@@ -2033,7 +2136,7 @@ namespace Moq.CodeAnalysis
 
             bool CanSet(IPropertySymbol property, out AttributeData? obsolete)
             {
-                if (property.SetMethod is { IsInitOnly: false } setter)
+                if (access.Setter(property) is { IsInitOnly: false } setter)
                 {
                     obsolete = FindObsolete(setter);
                     return !IsObsoleteError(obsolete) && IsAccessible(setter);
@@ -2405,61 +2508,6 @@ namespace Moq.CodeAnalysis
                     break;
             }
         }
-
-        static List<ISymbol> GetMembers(INamedTypeSymbol type)
-        {
-            if (type.TypeKind == TypeKind.Delegate)
-                return type.DelegateInvokeMethod is { } invoke ? new List<ISymbol>(1) { invoke } : new List<ISymbol>(0);
-
-            if (type.TypeKind == TypeKind.Interface)
-            {
-                var result = new List<ISymbol>();
-                AddInterfaceMembers(type, result);
-                var all = type.AllInterfaces;
-                for (var i = 0; i < all.Length; i++)
-                    AddInterfaceMembers(all[i], result);
-                return result;
-            }
-
-            // Base members overridden further down the hierarchy (i.e. by a sealed override)
-            // dispatch to the override, so they can only be intercepted via the override itself.
-            var members = new List<ISymbol>();
-            var overridden = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-            for (var current = type; current is { SpecialType: not SpecialType.System_Object }; current = current.BaseType)
-            {
-                var currentMembers = current.GetMembers();
-                for (var i = 0; i < currentMembers.Length; i++)
-                {
-                    var member = currentMembers[i];
-                    if (GetOverridden(member) is { } overriddenMember)
-                        overridden.Add(overriddenMember);
-
-                    if (!overridden.Contains(member) && (member.IsAbstract || member.IsVirtual || member.IsOverride) && !member.IsSealed)
-                        members.Add(member);
-                }
-            }
-
-            return members;
-        }
-
-        static void AddInterfaceMembers(INamedTypeSymbol iface, List<ISymbol> target)
-        {
-            var members = iface.GetMembers();
-            for (var i = 0; i < members.Length; i++)
-            {
-                var m = members[i];
-                if (m.IsAbstract || m.IsVirtual)
-                    target.Add(m);
-            }
-        }
-
-        static ISymbol? GetOverridden(ISymbol member) => member switch
-        {
-            IMethodSymbol method => method.OverriddenMethod,
-            IPropertySymbol property => property.OverriddenProperty,
-            IEventSymbol @event => @event.OverriddenEvent,
-            _ => null,
-        };
 
         static bool IsObsoleteError(AttributeData? attribute) => attribute is not null &&
             attribute.ConstructorArguments.Length == 2 &&

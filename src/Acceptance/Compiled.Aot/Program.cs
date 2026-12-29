@@ -1,6 +1,48 @@
 using System;
+using System.Linq;
 using Contracts;
 using Moq;
+
+CheckCatalog("first", 1);
+CheckCatalog("second", 2);
+
+static void CheckCatalog(string expected, int id)
+{
+    var mock = new Mock<Catalog>(MockBehavior.Strict);
+    mock.Verify.Count().Never();
+    mock.Load(id).Returns(expected);
+    mock.Count().Returns(id);
+    mock.Load(expected).Returns("overload");
+    mock.Convert<string>(expected).Returns("converted");
+    mock.Current = id;
+    mock.Current.Set(id);
+    mock[id].Returns(42);
+    mock[id].Set(id);
+    if (mock.Sdk.Invocations.Count != 0)
+        throw new InvalidOperationException("Capture recorded a protected call.");
+
+    if (mock.Object.Find(id) != expected || mock.Object.ReadCount() != id ||
+        mock.Object.Find(expected) != "overload" || mock.Object.Read(expected) != "converted" ||
+        mock.Object.Update(id) != 42)
+        throw new InvalidOperationException("Protected dispatch missed a setup.");
+
+    mock.Verify.Load(id).Once();
+    mock.Verify.Count().Once();
+    mock.Verify.Load(expected).Once();
+    mock.Verify.Convert<string>(expected).Once();
+    mock.Verify.Current.Get().Once();
+    mock.Verify.Current.Set(id).Once();
+    mock.Verify[id].Get().Once();
+    mock.Verify[id].Set(id).Once();
+    if (mock.Sdk.Invocations.Count != 8)
+        throw new InvalidOperationException("Verification changed protected call history.");
+    foreach (var call in mock.Sdk.Invocations)
+    {
+        var matched = mock.Sdk.Setups.Single(p => p.Setup.AppliesTo(call)).Setup;
+        if (!Equals(matched.Invocation.MethodBase, call.MethodBase))
+            throw new InvalidOperationException("Capture and dispatch used different methods.");
+    }
+}
 
 var calculator = new Mock<Calculator>();
 calculator.Double(7).Returns(20);

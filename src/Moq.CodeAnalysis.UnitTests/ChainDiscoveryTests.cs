@@ -1005,6 +1005,50 @@ namespace Moq.CodeAnalysis.UnitTests
         }
 
         [Fact]
+        public void DiscoversInheritedProtectedPathsOnlyOnSupportedTargets()
+        {
+            var result = RunGenerator("""
+                using Moq;
+                public interface ISetupChild { int Read(); }
+                public interface IVerifiedChild { int Read(); }
+                public interface IHidden { int Read(); }
+                public abstract class Parent
+                {
+                    protected abstract ISetupChild Find();
+                    public virtual IVerifiedChild Child { protected get; set; } = null!;
+                    protected class Key { }
+                    protected virtual IHidden Hidden(Key key) => throw null!;
+                    protected virtual IHidden Replaced() => throw null!;
+                }
+                public abstract class Derived : Parent
+                {
+                    public override IVerifiedChild Child { set { } }
+                    protected new IHidden Replaced() => throw null!;
+                }
+                class Usage
+                {
+                    void Run()
+                    {
+                        var mock = new Mock<Derived>();
+                        mock.Find().Read().Returns(42);
+                        mock.Verify.Child.Read().Never();
+                        mock.Hidden(default!).Read();
+                        mock.Replaced().Read();
+                    }
+                }
+                """);
+            var names = SetupHintNames(result);
+#if NET10_0_OR_GREATER
+            Assert.Contains("MockSetupExtensions.ISetupChild.g.cs", names);
+            Assert.Contains("MockSetupExtensions.IVerifiedChild.g.cs", names);
+#else
+            Assert.DoesNotContain("MockSetupExtensions.ISetupChild.g.cs", names);
+            Assert.DoesNotContain("MockSetupExtensions.IVerifiedChild.g.cs", names);
+#endif
+            Assert.DoesNotContain("MockSetupExtensions.IHidden.g.cs", names);
+        }
+
+        [Fact]
         public void ChainDiscoveryAndAmbiguousDiagnosticsAreIncrementallyCached()
         {
             var compilation = GeneratorTester.CreateCompilation(CompanyContracts,

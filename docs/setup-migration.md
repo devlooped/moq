@@ -18,7 +18,7 @@ The generated surface requires C# 14. These mappings describe the migration boun
 | Property tracking | A constant getter and a configured setter do not establish mutable storage. Retain the existing stub behavior. | Acceptance/Compiled/Tests.cs StubProperties and v4 Mock<T>.SetupProperty |
 | Call order and sequences | A callback can compute successive returns. Ordered cross-mock verification needs shared sequencing behavior. | v4 MockSequenceFixture and SequenceExtensionsFixture |
 | Async Result paths | Configure the returned task directly. Traversal through a task result needs an awaitable adapter. | v4 Async/AwaitableFixture |
-| Protected contracts | Generated public receiver calls cannot express a protected contract by name. A separate protected facade or SDK hook is required. | v4 ProtectedMockFixture and ProtectedAsMockFixture |
+| Protected contracts | On .NET 10+ with C# 14+, [set up overridable protected members](guide/generation.md#mock-protected-members) with `mock.Load(7).Returns("sample")` and verify with `mock.Verify.Load(7).Once()`. | ProtectedSetupTests.FindCallsLoad on both proxy engines |
 | Generic type matchers | Arg<T> describes values. Matching arbitrary closed generic instantiations needs type matching at invocation time. | v4 CustomTypeMatchersFixture and NestedTypeMatchersFixture |
 | LINQ to Mocks | Translating a query expression remains outside generated member calls. | v4 Linq/QueryableMocksFixture |
 

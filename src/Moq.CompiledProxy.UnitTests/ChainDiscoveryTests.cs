@@ -58,6 +58,39 @@ namespace Moq.CompiledProxy.UnitTests
             """;
 
         [Fact]
+        public void RegistersOnlyProtectedSetupNavigationOnSupportedTargets()
+        {
+            var compilation = CompiledProxyTester.CreateCompilation("""
+                using Moq;
+                public interface IChild { int Read(); }
+                public interface IOther { int Read(); }
+                public abstract class Parent
+                {
+                    protected abstract IChild Find();
+                    protected abstract IOther Other { get; }
+                }
+                class Usage
+                {
+                    void Run()
+                    {
+                        var mock = new Mock<Parent>();
+                        mock.Find().Read().Returns(42);
+                        mock.Verify.Other.Read().Never();
+                    }
+                }
+                """);
+            var result = CompiledProxyTester.CreateDriver().RunGenerators(compilation).GetRunResult();
+            Assert.Empty(result.Diagnostics);
+            var types = CompiledProxyTester.GetRegisteredProxyTypes(result);
+#if NET10_0_OR_GREATER
+            Assert.Contains("global::IChild", types);
+#else
+            Assert.DoesNotContain("global::IChild", types);
+#endif
+            Assert.DoesNotContain("global::IOther", types);
+        }
+
+        [Fact]
         public void RegistersOnlyNecessaryProxiesForAcceptanceExample()
         {
             var compilation = CompiledProxyTester.CreateCompilation(CompanyContracts,

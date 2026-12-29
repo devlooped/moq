@@ -89,8 +89,52 @@ test project. To keep access to selected references, add one
 
 Package and transitive references require explicit selection. The compiler
 reference must contain the internal members. Existing `InternalsVisibleTo`
-grants still apply. Class members must be overridable. A `protected` member
-still requires a derived caller. Run-time proxies do not enable this feature.
+grants still apply. Class members must be overridable. Run-time proxies do
+not enable automatic access to internals.
+
+## Mock protected members
+
+With C# 14 or later targeting .NET 10 or later, both proxy engines let you
+set up and verify protected members through the typed mock. For example,
+a catalog can expose a public entry point and delegate the lookup to a
+protected method.
+
+```csharp
+public abstract class Catalog
+{
+    public string Find(int id) => Load(id);
+    protected abstract string Load(int id);
+}
+```
+
+```csharp
+var mock = new Mock<Catalog>();
+mock.Load(Arg<int>.Any).Returns("sample");
+Assert.Empty(mock.Sdk.Invocations);
+
+Assert.Equal("sample", mock.Object.Find(7));
+mock.Verify.Load(7).Once();
+Assert.Single(mock.Sdk.Invocations);
+```
+
+The class keeps its original visibility rules. Calling `mock.Object.Load(7)`
+from the test still fails to compile.
+
+The generator includes inherited and declared `protected` and
+`protected internal` members that the proxy can override. It must be able to
+name the declaring type, parameter and result types, and generic constraints.
+A `private protected` member also requires internal access for the proxy
+assembly. Properties and indexers need an eligible getter. Use `.Set(...)`
+for an eligible setter. Private and init-only setters are excluded.
+Use the usual event handle to raise a protected event.
+
+If a property or indexer overrides just one accessor, you can still set up
+and verify the inherited accessor when the proxy can override it.
+For example, a getter-only override can keep the base property's protected
+setter available through `.Set(...)`.
+
+On earlier targets, typed setups require direct access from the test assembly.
+For example, a public getter with a protected setter exposes only the getter.
 
 ## Inspect a mock
 
