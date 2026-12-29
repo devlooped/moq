@@ -1,8 +1,5 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
 using System.Runtime.ExceptionServices;
-using System.Threading;
 using Stunts;
 
 namespace Moq.Sdk
@@ -71,11 +68,11 @@ namespace Moq.Sdk
                         if (adding)
                         {
                             CombineDelegate(name, handler, mock);
-                            RecordSubscribe(mock, name);
+                            RecordSubscribe(mock, name, handler);
                         }
                         else if (RemoveDelegate(name, handler, mock))
                         {
-                            RecordUnsubscribe(mock, name);
+                            RecordUnsubscribe(mock, name, handler);
                         }
                     }
                 }
@@ -131,16 +128,18 @@ namespace Moq.Sdk
         /// </summary>
         public static void OnSubscribe(IMockRuntime runtime, string eventName, Action callback)
         {
-            if (runtime == null)
-                throw new ArgumentNullException(nameof(runtime));
-            if (eventName == null)
-                throw new ArgumentNullException(nameof(eventName));
-            if (callback == null)
-                throw new ArgumentNullException(nameof(callback));
-
-            var state = runtime.State.GetOrAdd(new SubscriptionsKey(eventName), static () => new EventSubscriptionState());
+            var state = GetSubscriptionState(runtime, eventName, callback);
             lock (state)
-                (state.OnSubscribeCallbacks ??= new List<Action>(1)).Add(callback);
+                state.OnSubscribeCallbacks += _ => callback();
+        }
+
+        /// <summary>Invokes the callback with the handler added to the event.</summary>
+        public static void OnSubscribe<THandler>(IMockRuntime runtime, string eventName, Action<THandler> callback)
+            where THandler : Delegate?
+        {
+            var state = GetSubscriptionState(runtime, eventName, callback);
+            lock (state)
+                state.OnSubscribeCallbacks += handler => callback((THandler)handler);
         }
 
         /// <summary>
@@ -148,16 +147,18 @@ namespace Moq.Sdk
         /// </summary>
         public static void OnUnsubscribe(IMockRuntime runtime, string eventName, Action callback)
         {
-            if (runtime == null)
-                throw new ArgumentNullException(nameof(runtime));
-            if (eventName == null)
-                throw new ArgumentNullException(nameof(eventName));
-            if (callback == null)
-                throw new ArgumentNullException(nameof(callback));
-
-            var state = runtime.State.GetOrAdd(new SubscriptionsKey(eventName), static () => new EventSubscriptionState());
+            var state = GetSubscriptionState(runtime, eventName, callback);
             lock (state)
-                (state.OnUnsubscribeCallbacks ??= new List<Action>(1)).Add(callback);
+                state.OnUnsubscribeCallbacks += _ => callback();
+        }
+
+        /// <summary>Invokes the callback with the handler removed from the event.</summary>
+        public static void OnUnsubscribe<THandler>(IMockRuntime runtime, string eventName, Action<THandler> callback)
+            where THandler : Delegate?
+        {
+            var state = GetSubscriptionState(runtime, eventName, callback);
+            lock (state)
+                state.OnUnsubscribeCallbacks += handler => callback((THandler)handler);
         }
 
         /// <summary>
@@ -410,42 +411,46 @@ namespace Moq.Sdk
             }
         }
 
-        static void RecordSubscribe(IMockRuntime runtime, string eventName)
+        static EventSubscriptionState GetSubscriptionState(IMockRuntime runtime, string eventName, Delegate callback)
+        {
+            if (runtime == null)
+                throw new ArgumentNullException(nameof(runtime));
+            if (eventName == null)
+                throw new ArgumentNullException(nameof(eventName));
+            if (callback == null)
+                throw new ArgumentNullException(nameof(callback));
+
+            return runtime.State.GetOrAdd(new SubscriptionsKey(eventName), static () => new EventSubscriptionState());
+        }
+
+        static void RecordSubscribe(IMockRuntime runtime, string eventName, Delegate handler)
         {
             var state = runtime.State.GetOrAdd(new SubscriptionsKey(eventName), static () => new EventSubscriptionState());
-            Action[]? callbacks;
+            Action<Delegate>? callbacks;
             lock (state)
             {
                 state.WasSubscribed = true;
                 state.SubscriberCount++;
-                callbacks = state.OnSubscribeCallbacks is { Count: > 0 } list ? list.ToArray() : null;
+                callbacks = state.OnSubscribeCallbacks;
             }
 
-            if (callbacks != null)
-            {
-                for (var i = 0; i < callbacks.Length; i++)
-                    callbacks[i]();
-            }
+            callbacks?.Invoke(handler);
         }
 
-        static void RecordUnsubscribe(IMockRuntime runtime, string eventName)
+        static void RecordUnsubscribe(IMockRuntime runtime, string eventName, Delegate handler)
         {
             if (!runtime.State.TryGetValue<EventSubscriptionState>(new SubscriptionsKey(eventName), out var state) || state == null)
                 return;
 
-            Action[]? callbacks;
+            Action<Delegate>? callbacks;
             lock (state)
             {
                 if (state.SubscriberCount > 0)
                     state.SubscriberCount--;
-                callbacks = state.OnUnsubscribeCallbacks is { Count: > 0 } list ? list.ToArray() : null;
+                callbacks = state.OnUnsubscribeCallbacks;
             }
 
-            if (callbacks != null)
-            {
-                for (var i = 0; i < callbacks.Length; i++)
-                    callbacks[i]();
-            }
+            callbacks?.Invoke(handler);
         }
 
         static void CombineDelegate(string name, Delegate handler, IMockRuntime mock)
@@ -525,8 +530,8 @@ namespace Moq.Sdk
         {
             public volatile bool WasSubscribed;
             public volatile int SubscriberCount;
-            public List<Action>? OnSubscribeCallbacks;
-            public List<Action>? OnUnsubscribeCallbacks;
+            public Action<Delegate>? OnSubscribeCallbacks;
+            public Action<Delegate>? OnUnsubscribeCallbacks;
         }
     }
 }

@@ -1,11 +1,13 @@
 using System;
 using Moq;
+using Moq.Sdk;
 using Sample;
 using Xunit;
 
 public interface IEventChild
 {
     event EventHandler? Changed;
+    event Action<string>? Once;
     event EventHandler<string>? Updated;
 }
 
@@ -17,6 +19,35 @@ public interface IEventHost
 
 public class EventTests
 {
+    [Fact]
+    public void CompiledProxyVerifiesNullableHandlersAndQualifiedEvents()
+    {
+        var mock = new Mock<IEventChild>();
+        EventHandler? added = null;
+        EventHandler? removed = null;
+        mock.Changed.OnSubscribe<EventHandler>(h => added = h)
+            .OnUnsubscribe((EventHandler h) => removed = h);
+        EventHandler handler = (_, _) => { };
+        Action<string> other = _ => { };
+        mock.Object.Changed += handler;
+        mock.Object.Once += other;
+        mock.Object.Changed -= handler;
+        mock.Object.Once -= other;
+
+        Verify.InOrder(() =>
+        {
+            mock.Verify.Changed.Add(Arg<EventHandler?>.Is(h => h == handler)).Once();
+            IEventChild.OnceEvent(mock.Verify).Add(other).Once();
+            mock.Verify.Changed.Remove(handler).Occurs(Times.Once);
+            IEventChild.OnceEvent(mock.Verify).Remove().Once();
+        });
+        mock.Verify.Changed.Add(Arg.IsNull()).Never();
+        mock.VerifyNoOtherCalls();
+        Assert.Same(handler, added);
+        Assert.Same(handler, removed);
+        Assert.Equal("missing", Assert.Throws<VerifyException>(() => mock.Verify.Changed.Add().Exactly(2, "missing")).Message);
+    }
+
     [Fact]
     public void UnmaterializedMockSlimDoesNotMaterializeOnInspectOrRaise()
     {
@@ -88,5 +119,7 @@ public class EventTests
         host.Object.Trigger();
         Assert.Equal(2, changedCount);
         Assert.Equal("done", lastUpdate);
+        host.Verify.Child.Updated.Add().Once();
+        host.Verify.Child.Changed.Remove().Never();
     }
 }

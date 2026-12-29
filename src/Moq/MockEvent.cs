@@ -87,6 +87,13 @@ namespace Moq
             return this;
         }
 
+        /// <summary>Invokes the callback with the handler added to this event.</summary>
+        public MockEvent OnSubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
+            EventBehavior.OnSubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
         /// <summary>
         /// Registers a callback invoked whenever a subscribed handler unsubscribes from this event.
         /// </summary>
@@ -95,6 +102,13 @@ namespace Moq
             if (callback == null)
                 throw new ArgumentNullException(nameof(callback));
 
+            EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
+        /// <summary>Invokes the callback with the handler removed from this event.</summary>
+        public MockEvent OnUnsubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
             EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
             return this;
         }
@@ -184,6 +198,13 @@ namespace Moq
             return this;
         }
 
+        /// <summary>Invokes the callback with the handler added to this event.</summary>
+        public MockEvent<TEventArgs> OnSubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
+            EventBehavior.OnSubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
         /// <summary>
         /// Registers a callback invoked whenever a subscribed handler unsubscribes from this event.
         /// </summary>
@@ -192,6 +213,13 @@ namespace Moq
             if (callback == null)
                 throw new ArgumentNullException(nameof(callback));
 
+            EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
+        /// <summary>Invokes the callback with the handler removed from this event.</summary>
+        public MockEvent<TEventArgs> OnUnsubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
             EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
             return this;
         }
@@ -261,6 +289,13 @@ namespace Moq
             return this;
         }
 
+        /// <summary>Invokes the callback with the handler added to this event.</summary>
+        public MockDelegateEvent OnSubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
+            EventBehavior.OnSubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
         /// <summary>
         /// Registers a callback invoked whenever a subscribed handler unsubscribes from this event.
         /// </summary>
@@ -269,6 +304,13 @@ namespace Moq
             if (callback == null)
                 throw new ArgumentNullException(nameof(callback));
 
+            EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
+        /// <summary>Invokes the callback with the handler removed from this event.</summary>
+        public MockDelegateEvent OnUnsubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
             EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
             return this;
         }
@@ -329,6 +371,13 @@ namespace Moq
             return this;
         }
 
+        /// <summary>Invokes the callback with the handler added to this event.</summary>
+        public MockDelegateEvent<T1> OnSubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
+            EventBehavior.OnSubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
         /// <summary>
         /// Registers a callback invoked whenever a subscribed handler unsubscribes from this event.
         /// </summary>
@@ -337,6 +386,13 @@ namespace Moq
             if (callback == null)
                 throw new ArgumentNullException(nameof(callback));
 
+            EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
+        /// <summary>Invokes the callback with the handler removed from this event.</summary>
+        public MockDelegateEvent<T1> OnUnsubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
             EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
             return this;
         }
@@ -398,6 +454,13 @@ namespace Moq
             return this;
         }
 
+        /// <summary>Invokes the callback with the handler added to this event.</summary>
+        public MockDelegateEvent<T1, T2> OnSubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
+            EventBehavior.OnSubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
         /// <summary>
         /// Registers a callback invoked whenever a subscribed handler unsubscribes from this event.
         /// </summary>
@@ -406,6 +469,13 @@ namespace Moq
             if (callback == null)
                 throw new ArgumentNullException(nameof(callback));
 
+            EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
+        /// <summary>Invokes the callback with the handler removed from this event.</summary>
+        public MockDelegateEvent<T1, T2> OnUnsubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
             EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
             return this;
         }
@@ -468,6 +538,13 @@ namespace Moq
             return this;
         }
 
+        /// <summary>Invokes the callback with the handler added to this event.</summary>
+        public MockDelegateEvent<T1, T2, T3> OnSubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
+            EventBehavior.OnSubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
         /// <summary>
         /// Registers a callback invoked whenever a subscribed handler unsubscribes from this event.
         /// </summary>
@@ -476,6 +553,13 @@ namespace Moq
             if (callback == null)
                 throw new ArgumentNullException(nameof(callback));
 
+            EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
+        /// <summary>Invokes the callback with the handler removed from this event.</summary>
+        public MockDelegateEvent<T1, T2, T3> OnUnsubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
             EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
             return this;
         }
@@ -539,6 +623,13 @@ namespace Moq
             return this;
         }
 
+        /// <summary>Invokes the callback with the handler added to this event.</summary>
+        public MockDelegateEvent<T1, T2, T3, T4> OnSubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
+            EventBehavior.OnSubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
         /// <summary>
         /// Registers a callback invoked whenever a subscribed handler unsubscribes from this event.
         /// </summary>
@@ -547,6 +638,13 @@ namespace Moq
             if (callback == null)
                 throw new ArgumentNullException(nameof(callback));
 
+            EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
+            return this;
+        }
+
+        /// <summary>Invokes the callback with the handler removed from this event.</summary>
+        public MockDelegateEvent<T1, T2, T3, T4> OnUnsubscribe<THandler>(Action<THandler> callback) where THandler : Delegate?
+        {
             EventBehavior.OnUnsubscribe(MockEventHelper.GetRuntime(Mock, EventName), EventName!, callback);
             return this;
         }

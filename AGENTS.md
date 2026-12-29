@@ -302,8 +302,14 @@ from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)
   declaring type. Setup and verification share the entry point. Each passes its own
   receiver and arguments through `SetupFactory.Identify`, so the proxy supplies the
   invocation even before the first real call. Keep generic type parameters on the
-  accessor container and method parameters on the method. Protected events use the
-  existing event handle.
+  accessor container and method parameters on the method. Protected event verification
+  uses the same mechanism for the add and remove accessors.
+- `VerificationEvent<THandler>` preserves the declared delegate's nullability. Its
+  `Add` and `Remove` selectors use isolated capture and ordinary verification history,
+  including unsuccessful removals. Qualified events use `IChild.OnceEvent(mock.Verify)`
+  because C# binds `IChild.Once(...)` to the event delegate before static extensions.
+  `EventBehavior` runs typed and parameterless hooks in
+  registration order outside the lock only after a subscription changes.
 - Ordinary methods emit one main method with `Arg<T>` inputs (preserving `ref`, `in`, and
   `ref readonly`, keeping `out T` unconditional, using `= default` for optional parameters so
   omission and bare `default` resolve to the declared default while explicit values like `0` or

@@ -224,6 +224,32 @@ namespace Moq
             : base(parent, name, identify) { }
     }
 
+    /// <summary>Selects calls to the add or remove accessor of an event.</summary>
+    public sealed class VerificationEvent<THandler> where THandler : Delegate?
+    {
+        readonly Func<bool, Arg<THandler>, Verification> select;
+
+        internal VerificationEvent(Func<bool, Arg<THandler>, Verification> select) => this.select = select;
+
+        /// <summary>Selects all subscription attempts.</summary>
+        public Verification Add() => Add(Arg<THandler>.Any);
+
+        /// <summary>Selects subscription attempts with the specified delegate or method group.</summary>
+        public Verification Add(THandler handler) => Add(Arg<THandler>.Equal(handler));
+
+        /// <summary>Selects subscription attempts with a matching handler.</summary>
+        public Verification Add(Arg<THandler> handler) => select(true, handler);
+
+        /// <summary>Selects all unsubscription attempts.</summary>
+        public Verification Remove() => Remove(Arg<THandler>.Any);
+
+        /// <summary>Selects unsubscription attempts with the specified delegate or method group.</summary>
+        public Verification Remove(THandler handler) => Remove(Arg<THandler>.Equal(handler));
+
+        /// <summary>Selects unsubscription attempts with a matching handler.</summary>
+        public Verification Remove(Arg<THandler> handler) => select(false, handler);
+    }
+
     /// <summary>A deferred property getter assertion.</summary>
     public class VerificationProperty<T> : Verification<T>
     {
@@ -276,6 +302,16 @@ namespace Moq.Sdk
         /// <summary>Selects a getter and exposes its recorded returns.</summary>
         public static VerificationProperty<TResult> VerifyProperty<T, TResult>(Verification<T> path, string name, Action<T> getter, params IArgumentMatcher[] matchers)
             => new(path, name, Segment(getter, matchers));
+
+        /// <summary>Selects an event on a recorded path.</summary>
+        public static VerificationEvent<THandler> VerifyEvent<T, THandler>(Verification<T> path, string name,
+            Action<T, THandler> add, Action<T, THandler> remove) where THandler : Delegate?
+            => new((adding, handler) =>
+            {
+                var accessor = adding ? add : remove;
+                var raw = handler.GetValue();
+                return Verify(path, name + (adding ? ".Add" : ".Remove"), target => accessor(target, raw), handler.ToMatcher());
+            });
 
         /// <summary>Selects a writable property.</summary>
         public static WritableVerificationProperty<TResult> VerifyProperty<T, TResult>(Verification<T> path, string name, Action<T> getter, Action<T, TResult> setter, params IArgumentMatcher[] matchers)

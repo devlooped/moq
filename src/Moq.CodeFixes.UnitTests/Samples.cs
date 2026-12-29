@@ -27,6 +27,7 @@ namespace Moq.CodeFixes.UnitTests
                 void TakesArg(Moq.Arg<int> arg);
                 bool TryAdd(ref int x, ref int y, out int? z);
                 int Mode { get; set; }
+                event System.EventHandler? Changed;
                 int this[string name] { get; }
                 bool TryParse(string input, out int value);
                 bool TryParse(string input, int radix, out int value);

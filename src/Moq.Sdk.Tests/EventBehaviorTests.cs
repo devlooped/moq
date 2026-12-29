@@ -177,6 +177,38 @@ namespace Moq.Sdk.Tests
         }
 
         [Fact]
+        public void TypedCallbacksUseASnapshotAndAreClearedWithSubscriptions()
+        {
+            var mock = new EventfulMock();
+            mock.Behaviors.Add(new EventBehavior());
+            mock.AddBehavior((m, n) => m.CreateReturn());
+            var runtime = MockRuntime.Get(mock);
+            const string name = nameof(IEventful.Empty);
+            EventHandler handler = (_, _) => { };
+            var callbacks = 0;
+            EventBehavior.OnSubscribe<EventHandler>(runtime, name, added =>
+            {
+                Assert.Same(handler, added);
+                EventBehavior.OnSubscribe(runtime, name, () => callbacks++);
+            });
+            EventBehavior.OnUnsubscribe<EventHandler>(runtime, name, removed =>
+            {
+                Assert.Same(handler, removed);
+                callbacks++;
+            });
+            mock.Empty += handler;
+            Assert.Equal(0, callbacks);
+            mock.Empty += handler;
+            mock.Empty -= handler;
+            Assert.Equal(2, callbacks);
+
+            EventBehavior.Clear(runtime);
+            mock.Empty += handler;
+            mock.Empty -= handler;
+            Assert.Equal(2, callbacks);
+        }
+
+        [Fact]
         public void TracksSubscribersWasSubscribedAndCallbacks()
         {
             var mock = new EventfulMock();

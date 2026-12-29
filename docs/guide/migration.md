@@ -41,6 +41,10 @@ calc.Verify.Add(0, 7).Once();
 | `calc.Raise(c => c.TurnedOn += null, EventArgs.Empty)` | `calc.TurnedOn.Raise()` |
 | `calc.Verify(c => c.TurnOn(), Times.Never())` | `calc.Verify.TurnOn().Never()` |
 | `calc.VerifyAll()` / `calc.VerifyNoOtherCalls()` | `calc.VerifyAll()` / `calc.VerifyNoOtherCalls()` |
+| `calc.VerifyAdd(c => c.TurnedOn += handler, Times.Once())` | `calc.Verify.TurnedOn.Add(handler).Once()` |
+| `calc.VerifyRemove(c => c.TurnedOn -= It.IsAny<EventHandler>())` | `calc.Verify.TurnedOn.Remove().AtLeastOnce()` |
+| `SetupAdd(...).Callback<EventHandler>(callback)` | `calc.TurnedOn.OnSubscribe<EventHandler>(callback)` |
+| `SetupRemove(...).Callback<EventHandler>(callback)` | `calc.TurnedOn.OnUnsubscribe<EventHandler>(callback)` |
 | `MockSequence` + `InSequence(...)` | `Verify.InOrder(() => { ... })` |
 | `calc.Reset()` | `calc.Reset(Reset.All)` *(default `Reset()` clears calls only)* |
 | `new MockRepository(MockBehavior.Strict)` | `new MockRepository(MockBehavior.Strict)` |
