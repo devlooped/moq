@@ -15,10 +15,23 @@ namespace Moq.Sdk
         // Named access using the type's full name must see the same slot.
         static readonly AsyncLocal<T?> defaultSlot = state.GetOrAdd(defaultName, _ => new AsyncLocal<T?>());
 
-        static void ResolvePendingCall(string name)
+        // The current invocation and setup live in the MockContext, which decides how long to keep them.
+        static readonly bool isMockContext = typeof(T) == typeof(Stunts.IMethodInvocation) || typeof(T) == typeof(IMockSetup);
+
+        static bool IsMockContext(string name) => isMockContext && name == defaultName;
+
+        static T? MockContextData
         {
-            if ((typeof(T) == typeof(Stunts.IMethodInvocation) || typeof(T) == typeof(IMockSetup)) && name == defaultName)
-                MockContext.Materialize();
+            get => typeof(T) == typeof(IMockSetup) ?
+                (T?)(object?)MockContext.CurrentSetup :
+                (T?)(object?)MockContext.CurrentInvocation;
+            set
+            {
+                if (typeof(T) == typeof(IMockSetup))
+                    MockContext.CurrentSetup = (IMockSetup?)value;
+                else
+                    MockContext.CurrentInvocation = (Stunts.IMethodInvocation?)value;
+            }
         }
 
         /// <summary>
@@ -34,19 +47,17 @@ namespace Moq.Sdk
         /// <param name="data">The object to store in the call context.</param>
         public static void SetData(string name, T? data)
         {
-            ResolvePendingCall(name);
-            state.GetOrAdd(name, _ => new AsyncLocal<T?>()).Value = data;
+            if (IsMockContext(name))
+                MockContextData = data;
+            else
+                state.GetOrAdd(name, _ => new AsyncLocal<T?>()).Value = data;
         }
 
         /// <summary>
         /// Retrieves an object from the <see cref="CallContext"/>.
         /// </summary>
         /// <returns>The object in the call context associated with the specified name, or a default value for <typeparamref name="T"/> if none is found.</returns>
-        public static T? GetData()
-        {
-            ResolvePendingCall(defaultName);
-            return defaultSlot.Value;
-        }
+        public static T? GetData() => isMockContext ? MockContextData : defaultSlot.Value;
 
         /// <summary>
         /// Retrieves an object with the specified name from the <see cref="CallContext"/>.
@@ -55,7 +66,9 @@ namespace Moq.Sdk
         /// <returns>The object in the call context associated with the specified name, or a default value for <typeparamref name="T"/> if none is found.</returns>
         public static T? GetData(string name)
         {
-            ResolvePendingCall(name);
+            if (IsMockContext(name))
+                return MockContextData;
+
             return state.TryGetValue(name, out var data) ? data.Value : default;
         }
 
@@ -76,7 +89,9 @@ namespace Moq.Sdk
         /// <returns>The object in the call context associated with the specified name, or the initial value returned from <paramref name="setInitialValue"/>.</returns>
         public static T? GetData(string name, Func<T?> setInitialValue)
         {
-            ResolvePendingCall(name);
+            if (IsMockContext(name))
+                return MockContextData ??= setInitialValue();
+
             var local = state.GetOrAdd(name, _ => new AsyncLocal<T?> { Value = setInitialValue() });
             if (Equals(local.Value, default(T)))
                 local.Value = setInitialValue();

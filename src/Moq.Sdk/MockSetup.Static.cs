@@ -87,10 +87,23 @@ namespace Moq.Sdk
         /// <exception cref="AmbiguousMatcherException">An argument with a default value could be
         /// one of the matchers too, and none is left for it.</exception>
         internal static IMockSetup Freeze(IMethodInvocation invocation)
-        {
-            var queue = CallContext<Queue<IArgumentMatcher>>.GetData(() => new Queue<IArgumentMatcher>())
-                ?? throw new InvalidOperationException(ThisAssembly.Strings.UnexpectedNullContextState(typeof(Queue<IArgumentMatcher>).FullName));
+            => Create(invocation, CallContext<Queue<IArgumentMatcher>>.GetData(() => new Queue<IArgumentMatcher>())
+                ?? throw new InvalidOperationException(ThisAssembly.Strings.UnexpectedNullContextState(typeof(Queue<IArgumentMatcher>).FullName)));
 
+        /// <summary>
+        /// Creates the setup that matches the argument values of the given method invocation,
+        /// leaving the matchers pushed so far in the <see cref="CallContext{T}"/> alone.
+        /// </summary>
+        internal static IMockSetup FromValues(IMethodInvocation invocation)
+            => Create(invocation, new Queue<IArgumentMatcher>());
+
+        /// <summary>
+        /// Whether there are argument matchers pushed in the current <see cref="CallContext{T}"/>.
+        /// </summary>
+        internal static bool HasMatchers => CallContext<Queue<IArgumentMatcher>>.GetData() is { Count: > 0 };
+
+        static IMockSetup Create(IMethodInvocation invocation, Queue<IArgumentMatcher> queue)
+        {
             var arguments = invocation.Arguments;
             var matchers = new IArgumentMatcher[arguments.Count];
             // Any matcher pushed so far can be meant for this invocation, in any position:

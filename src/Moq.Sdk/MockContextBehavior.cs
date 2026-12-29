@@ -26,21 +26,19 @@ namespace Moq.Sdk
         public IMethodReturn Execute(IMethodInvocation invocation, NextHandler next)
         {
             // Allows subsequent extension methods on the fluent API to retrieve the 
-            // current invocation being performed via the MockContext.
-            MockContext.CurrentInvocation = invocation;
-
-            // Determines the current setup according to contextual 
-            // matchers that may have been pushed to the MockSetup context. 
-            // Allows subsequent extension methods on the fluent API to retrieve the 
-            // current setup being performed via the MockContext.
-            MockContext.CurrentSetup = MockSetup.Freeze(invocation);
+            // current invocation being performed via the MockContext, and the setup 
+            // it makes with the matchers that may have been pushed to the MockSetup context.
+            MockContext.Track(invocation);
 
             // While debugging, capture invocation stack traces for easier 
             // troubleshooting
             if (Debugger.IsAttached)
                 invocation.Context[nameof(Environment.StackTrace)] = invocation.GetStackTrace();
 
-            return next(invocation);
+            var result = next(invocation);
+            // The context does not keep the invocation alive, and a behavior can read it from there.
+            GC.KeepAlive(invocation);
+            return result;
         }
     }
 }

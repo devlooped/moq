@@ -74,6 +74,21 @@ namespace Moq.Sdk
                     return entries.TryGetValue(invocation, out var entry) ? entry.Sequence : 0;
             }
 
+            internal IMethodInvocation? Find(long sequence)
+            {
+                lock (calls)
+                {
+                    // Typically the last one.
+                    for (var i = calls.Count - 1; i >= 0; i--)
+                    {
+                        if (entries.TryGetValue(calls[i], out var entry) && entry.Sequence == sequence)
+                            return calls[i];
+                    }
+
+                    return null;
+                }
+            }
+
             internal void MarkMatched(IMethodInvocation invocation)
             {
                 lock (calls)

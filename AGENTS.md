@@ -38,8 +38,7 @@ then restores with `nuget.local.config`, which maps the Stunts packages to that 
 
 Stunts grants C# compile-time consumers access to direct project references by default.
 `src/Directory.props` disables `StuntsProjectInternals` for Moq's own build because friend
-access changes the required visibility of `MockSlim.Call.Materialize` and exposes copies of
-source-shipped helpers. `src/Acceptance/Directory.Build.props` restores the package default.
+access exposes copies of source-shipped helpers. `src/Acceptance/Directory.Build.props` restores the package default.
 The published targets inherit the Stunts default.
 
 Mark the C# source-shipped mock types and generated setup containers with
@@ -263,6 +262,19 @@ of every mock that has it.
 `object`. It reads them in a method that takes the mocked interface: an access through the mock in
 the test makes the generator compile the mock of the returned type, and the test passes without
 isolated capture.
+
+## The current call
+
+`MockContext` flows the last call with the execution context, which can outlive the mock. An
+invocation references its mock, and so everything the mock returns. The context therefore holds a
+call only while it can still be set up: a call made in a `SetupScope` is held until the outermost
+scope ends, which clears it. After any other call, the context has a weak reference to the
+invocation, which is available for as long as the mock keeps it in its history. `CurrentSetup` is
+created from that invocation when it is read, unless the call took queued matchers. For a call on a
+`MockSlim`, the context has a weak reference to the mock and the sequence number of the call.
+
+The default slots of `CallContext<IMethodInvocation>` and `CallContext<IMockSetup>` read and write
+`MockContext`. `MockContextTests` covers what must not be kept alive.
 
 ## Typed setups and isolated capture
 
