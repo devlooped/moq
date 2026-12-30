@@ -291,8 +291,13 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Equal("Moq.Verification", BoundTo(source, "Sample.IRoot", "m.Verify.Child.Once();"));
         }
 
-        [Fact]
-        public void EveryFluentMemberHasQualifiedAlternative()
+        [Theory]
+        [InlineData("interface", "")]
+        [InlineData("abstract class", "public abstract ")]
+#if NET10_0_OR_GREATER
+        [InlineData("abstract class", "protected abstract ")]
+#endif
+        public void EveryFluentMemberHasQualifiedAlternative(string kind, string modifiers)
         {
             // The extensions of ISetup, and the instance members of setups and verifications.
             var extensions = typeof(ISetup).Assembly.GetExportedTypes()
@@ -306,7 +311,7 @@ namespace Moq.CodeAnalysis.UnitTests
             var names = extensions.Concat(members).Except(typeof(object).GetMethods().Select(x => x.Name)).Distinct().ToArray();
             Assert.Contains("Once", names);
 
-            var contract = "public interface IContract { " + string.Concat(names.Select(name => $"void {name}(); ")) + "}";
+            var contract = $"public {kind} IContract {{ " + string.Concat(names.Select(name => $"{modifiers}void {name}(); ")) + "}";
             var output = Generate(contract, "static class U { static void Run(Moq.IMock<IContract> m) { } }", out _);
 
             Assert.Equal(

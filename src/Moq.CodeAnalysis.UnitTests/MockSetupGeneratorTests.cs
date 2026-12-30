@@ -1259,7 +1259,7 @@ namespace Moq.CodeAnalysis.UnitTests
 
             var source = GetSource(result, "Derived");
 #if NET10_0_OR_GREATER
-            Assert.Contains("private static extern void", source);
+            Assert.Contains("internal static extern void", source);
             Assert.Equal(1, source.Split(new[] { "Name = \"Protected\"" }, StringSplitOptions.None).Length - 1);
             Assert.DoesNotContain("GetMethod(", source);
             Assert.DoesNotContain("MakeGenericMethod", source);
@@ -1368,6 +1368,59 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Contains("Name = \"Local\"", source);
         }
 #endif
+
+        [Theory]
+        [InlineData("Provider")]
+        [InlineData("Provider, System.IDisposable")]
+        public void ClassMembersWithFluentNamesKeepBothForms(string contracts)
+        {
+            new MockSetupGenerator().Run(GeneratorTester.CreateCompilation($$"""
+                using Moq;
+                public interface IProvider
+                {
+                    bool TryGet(string key, out string? value);
+                    void Set(string key, string? value);
+                }
+                public abstract class Provider : IProvider
+                {
+                    public virtual bool TryGet(string key, out string? value) { value = null; return false; }
+                    public virtual void Set(string key, string? value) { }
+                    public virtual void Set(string key, params int[] values) { }
+                    public virtual T Get<T>(T key) => key;
+                    public virtual int Once { get; set; }
+                }
+                class Usage
+                {
+                    void Run()
+                    {
+                        var mock = new Mock<{{contracts}}>();
+                        mock.Set("key", "value").Callback((key, value) => { });
+                        mock.Set(key => key != "", "value");
+                        mock.Set("key", value => value != null);
+                        mock.Set(key => key != "", value => value != null);
+                        mock.Set("key", 1, 2);
+                        mock.Set("key", Arg<int[]>.Any);
+                        mock.Get<int>(1).Returns(2);
+                        mock.Once.Returns(1);
+                        mock.Verify.Set("key", "value").Never();
+                        mock.Verify.Set(key => key != "", value => value != null).Never();
+
+                        Provider.Set(mock, "key", "value").Callback((key, value) => { });
+                        Provider.Set(mock, key => key != "", "value");
+                        Provider.Set(mock, "key", value => value != null);
+                        Provider.Set(mock, key => key != "", value => value != null);
+                        Provider.Set(mock, "key", 1, 2);
+                        Provider.Set(mock, "key", Arg<int[]>.Any);
+                        Provider.Get<int>(mock, 1).Returns(2);
+                        Provider.Once(mock).Returns(1);
+                        Provider.Set(mock.Verify, "key", "value").Never();
+                        Provider.Set(mock.Verify, key => key != "", value => value != null).Never();
+                    }
+                }
+                """), out var output);
+
+            Assert.Empty(GeneratedDiagnostics(output));
+        }
 
         [Fact]
         public void ProtectedSetupDoesNotExposeTheMemberOnObject()
