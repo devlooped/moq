@@ -89,9 +89,14 @@ public sealed class LegacyApiAnalyzer : DiagnosticAnalyzer
         if (id == "Verify" && name.Parent is MemberAccessExpressionSyntax
             { Parent: InvocationExpressionSyntax invocation } member && invocation.Expression == member &&
             info.Symbol is not IMethodSymbol &&
-            model.GetTypeInfo(member.Expression, token).Type is INamedTypeSymbol
-            { Name: "Mock" or "IMock", Arity: >= 1, ContainingNamespace.Name: "Moq" })
+            IsMock(model.GetTypeInfo(member.Expression, token).Type))
             return true;
+
+        // mock.Sdk.Invocations is the Moq 5 replacement. It has legacy candidates
+        // when the mock does not bind.
+        if (id == "Invocations" && name.Parent is MemberAccessExpressionSyntax
+            { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Sdk" } })
+            return false;
 
         // Files without `using Moq;` still bound to Mock<T> instance methods in Moq 4,
         // but in Moq 5 the legacy compatibility members are extension methods in namespace Moq.
@@ -101,8 +106,7 @@ public sealed class LegacyApiAnalyzer : DiagnosticAnalyzer
             id is "Setup" or "SetupGet" or "SetupSet" or "SetupSequence" or "SetupAdd" or "SetupRemove"
                 or "SetupProperty" or "SetupAllProperties" or "InSequence" or "When" or "Raise" or "RaiseAsync"
                 or "VerifyGet" or "VerifySet" or "VerifyAdd" or "VerifyRemove" or "Invocations" or "SetReturnsDefault" &&
-            model.GetTypeInfo(missingMember.Expression, token).Type is INamedTypeSymbol
-            { Name: "Mock" or "IMock", ContainingNamespace.Name: "Moq" })
+            IsMock(model.GetTypeInfo(missingMember.Expression, token).Type))
             return true;
 
         // Mock<T>.As<TInterface>() is a live Moq 5 API when the mocked contract
@@ -161,6 +165,13 @@ public sealed class LegacyApiAnalyzer : DiagnosticAnalyzer
                 };
         }
     }
+
+    // Moq 5 ships Mock<T> as source, which a project that only references Moq through
+    // another project does not get. Roslyn then gives its mocks the non-generic Mock that
+    // the package targets add, or else an error type, global unless its name is qualified.
+    static bool IsMock(ITypeSymbol? type) => type is INamedTypeSymbol { Name: "Mock" or "IMock" } &&
+        (type.ContainingNamespace?.Name == "Moq" ||
+         type.TypeKind == TypeKind.Error && type.ContainingNamespace is null or { IsGlobalNamespace: true });
 
     static bool ImplementsInterface(INamedTypeSymbol mockType, INamedTypeSymbol targetInterface)
         => mockType.TypeArguments.Any(t =>
