@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Reflection;
 using Xunit;
 
@@ -6,8 +7,7 @@ namespace Moq.Tool.Tests;
 
 public class MigrationTests : IDisposable
 {
-    static readonly string Tool = typeof(MigrationTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-        .Single(a => a.Key == "ToolPath").Value!;
+    static readonly string Tool = Metadata("ToolPath");
 
     const string Legacy = """
         using Moq;
@@ -147,6 +147,99 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task MigratesTransitiveMoq5ReferencesLikeDirectOnes()
+    {
+        PackMoq5();
+        const string moq = """<PackageReference Include="Moq" Version="5.0.0-fixture" />""";
+        const string library = """<ProjectReference Include="../Library/Library.csproj" />""";
+        const string disableNullableAnalysis = "<Features>run-nullable-analysis=never</Features>";
+        WriteProject("Library", moq, "", """
+            using System.Threading.Tasks;
+            public abstract class Provider
+            {
+                public virtual Task Adding(string id, string message) => Task.CompletedTask;
+                public abstract Task<int> Invoking(string message);
+                public abstract int Log(object value);
+                public abstract int Add(int value);
+                public abstract int Add(long value);
+            }
+            public interface IExtra { int Ping(); }
+            """);
+        const string legacy = """
+            using Moq;
+            class Tests
+            {
+                void Check(string input)
+                {
+                    var mock = new Mock<Provider>() { CallBase = true };
+                    mock.Setup(x => x.Invoking(It.IsAny<string>())).ReturnsAsync(1);
+                    mock.Setup(x => x.Log(It.IsAny<string>())).Returns(1);
+                    mock.Verify(x => x.Invoking(It.IsAny<string>()), Times.Once);
+                    mock.Verify(x => x.Adding(It.IsAny<string>(), It.Is<string>(m => m == input)), Times.Once);
+                    mock.Verify(x => x.Adding(It.IsAny<string>(), It.IsAny<string>()), Times.Exactly(2));
+                    mock.Verify(x => x.Add(1));
+                    mock.Verify();
+                    mock.Invocations.Clear();
+                    var other = new Mock<Provider>();
+                    other.As<IExtra>().Setup(x => x.Ping()).Returns(1);
+                    var extra = Mock.Of<IExtra>(x => x.Ping() == 2);
+                    var created = new MockRepository(MockBehavior.Strict).Create<IExtra>();
+                }
+            }
+            """;
+        string[] transitive =
+        [
+            WriteProject("Transitive", library, "", legacy),
+            WriteProject("TransitiveWithoutNullableAnalysis", library, disableNullableAnalysis, legacy),
+        ];
+        string[] direct =
+        [
+            WriteProject("Direct", library + moq, "", legacy),
+            WriteProject("DirectWithoutNullableAnalysis", library + moq, disableNullableAnalysis, legacy),
+        ];
+        File.WriteAllText(Path.Combine(directory.FullName, "All.slnx"), $"""
+            <Solution>
+              <Project Path="Library/Library.csproj" />
+              {string.Concat(transitive.Concat(direct).Select(p => $"""<Project Path="{p}" />"""))}
+            </Solution>
+            """);
+        await Dotnet("restore", "All.slnx", "-p:NuGetAudit=false");
+
+        var report = await Dotnet(Tool, "migrate", "All.slnx");
+        Assert.Contains("4 files, ", report);
+        Assert.Contains(", 0 remaining", report);
+        foreach (var project in transitive.Concat(direct))
+        {
+            // The sources of the package only take part in the analysis.
+            var source = Assert.Single(Directory.GetFiles(Path.GetDirectoryName(project)!, "*.cs"));
+            Assert.Equal("""
+                using Moq;
+                class Tests
+                {
+                    void Check(string input)
+                    {
+                        var mock = new Mock<Provider>() { CallBase = true };
+                        mock.Invoking(Arg<string>.Any).Returns(1);
+                        mock.Log(Arg<object>.Is(value => value is null or string)).Returns(1);
+                        mock.Verify.Invoking(Arg<string>.Any).Once();
+                        mock.Verify.Adding(Arg<string>.Any, Arg<string>.Is(m => m == input)).Once();
+                        mock.Verify.Adding(Arg<string>.Any, Arg<string>.Any).Exactly(2);
+                        mock.Verify.Add(Arg<int>.Equal(1)).AtLeastOnce();
+                        global::Moq.Verify.Called(mock);
+                        mock.Sdk.Invocations.Clear();
+                        var other = new Mock<Provider, IExtra>();
+                        other.As<IExtra>().Ping().Returns(1);
+                        var extra = Mock.Of<IExtra>(x => x.Ping().Returns(2));
+                        var created = new MockRepository(MockBehavior.Strict).Of<IExtra>();
+                    }
+                }
+                """, File.ReadAllText(source));
+            Assert.DoesNotContain("<Compile", File.ReadAllText(project));
+            Assert.Equal(transitive.Contains(project), report.Contains($"Add a Moq package reference to {project}."));
+        }
+    }
+
+    [Fact]
     public async Task ReportsIncompleteMigrationWhenAnInputFails()
     {
         File.WriteAllText(Path.Combine(directory.FullName, "Broken.slnx"), "<Solution>");
@@ -172,6 +265,91 @@ public class MigrationTests : IDisposable
         Assert.DoesNotContain(".Verify(", text);
         Assert.Contains("mock.Read(Arg<string>.Any).Returns(42)", text);
         Assert.Contains("mock.Verify.Read(\"key\").Once()", text);
+    }
+
+    static string Metadata(string key) => typeof(MigrationTests).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == key).Value!;
+
+    // Creates a package with the layout of Moq 5. NuGet gives its content files only to
+    // direct references, and its buildTransitive targets to all.
+    void PackMoq5()
+    {
+        var feed = directory.CreateSubdirectory("feed").FullName;
+        File.WriteAllText(Path.Combine(directory.FullName, "nuget.config"), """
+            <configuration>
+              <packageSources>
+                <clear />
+                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+                <add key="fixture" value="feed" />
+              </packageSources>
+              <packageSourceMapping>
+                <clear />
+              </packageSourceMapping>
+            </configuration>
+            """);
+        // Each run packs the current Moq with the same version, so do not share its cache.
+        File.WriteAllText(Path.Combine(directory.FullName, "Directory.Build.props"), """
+            <Project>
+              <PropertyGroup>
+                <RestorePackagesPath>$(MSBuildThisFileDirectory)packages</RestorePackagesPath>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        using var package = ZipFile.Open(Path.Combine(feed, "Moq.5.0.0-fixture.nupkg"), ZipArchiveMode.Create);
+        Write("Moq.nuspec", """
+            <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+              <metadata>
+                <id>Moq</id>
+                <version>5.0.0-fixture</version>
+                <authors>Moq</authors>
+                <description>Moq</description>
+                <dependencies><group targetFramework=".NETStandard2.0" /></dependencies>
+                <contentFiles><files include="cs/**" buildAction="Compile" /></contentFiles>
+              </metadata>
+            </package>
+            """);
+        var assemblies = Path.GetDirectoryName(Metadata("MoqPath"))!;
+        foreach (var name in new[] { "Moq.dll", "Moq.Sdk.dll" })
+            package.CreateEntryFromFile(Path.Combine(assemblies, name), "lib/netstandard2.0/" + name);
+
+        var sources = Metadata("MoqSources");
+        foreach (var name in new[] { "Mock.cs", "Mock.Overloads.cs", "Mock`1.cs", "Mock`1.Overloads.cs", "MockRepository.cs" })
+            package.CreateEntryFromFile(Path.Combine(sources, name), "contentFiles/cs/netstandard2.0/" + name);
+
+        foreach (var name in new[] { "EmbeddedAttribute.cs", "Mock.StaticFactory.cs" })
+            package.CreateEntryFromFile(Path.Combine(sources, name), "buildTransitive/netstandard2.0/" + name);
+        Write("buildTransitive/netstandard2.0/Moq.targets", """
+            <Project>
+              <ItemGroup>
+                <Compile Include="$(MSBuildThisFileDirectory)*.cs" Visible="false" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        void Write(string path, string content)
+        {
+            using var writer = new StreamWriter(package.CreateEntry(path).Open());
+            writer.Write(content);
+        }
+    }
+
+    string WriteProject(string name, string references, string properties, string source)
+    {
+        var folder = directory.CreateSubdirectory(name).FullName;
+        File.WriteAllText(Path.Combine(folder, name + ".cs"), source);
+        var project = Path.Combine(folder, name + ".csproj");
+        File.WriteAllText(project, $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <Nullable>enable</Nullable>
+                {properties}
+              </PropertyGroup>
+              <ItemGroup>{references}</ItemGroup>
+            </Project>
+            """);
+        return project;
     }
 
     async Task<string> CreateProject(string name)
@@ -208,6 +386,8 @@ public class MigrationTests : IDisposable
         // Packing Moq clears all versions of Moq in the global NuGet cache.
         // Restore and load the fixture from the same isolated cache.
         startInfo.Environment["NUGET_PACKAGES"] = Path.Combine(AppContext.BaseDirectory, "fixture-packages");
+        // MSBuild nodes that outlive the command would keep its redirected output open.
+        startInfo.Environment["MSBUILDDISABLENODEREUSE"] = "1";
         foreach (var arg in args)
             startInfo.ArgumentList.Add(arg);
 

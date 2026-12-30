@@ -43,7 +43,11 @@ namespace Moq.CodeFixes.UnitTests
         /// Creates the <c>Test0.cs</c> document with the given source, in a project that 
         /// also contains the Moq sources and the typed setups generated for them.
         /// </summary>
-        public static async Task<Document> CreateDocumentAsync(string source)
+        /// <param name="source">The source of the document.</param>
+        /// <param name="moqSources">
+        /// Whether to add the Moq sources, which a project that references Moq only through another project does not get.
+        /// </param>
+        public static async Task<Document> CreateDocumentAsync(string source, bool moqSources = true)
         {
             var workspace = new AdhocWorkspace(WorkspaceServices.HostServices);
             var project = workspace.AddProject(ProjectInfo.Create(
@@ -54,8 +58,8 @@ namespace Moq.CodeFixes.UnitTests
 
             var document = project.AddDocument("Test0.cs", source);
             project = document.Project;
-            for (var i = 0; i < moqSources.Length; i++)
-                project = project.AddDocument($"Moq{i}.cs", moqSources[i]).Project;
+            for (var i = 0; moqSources && i < CodeFixTester.moqSources.Length; i++)
+                project = project.AddDocument($"Moq{i}.cs", CodeFixTester.moqSources[i]).Project;
 
             var compilation = await project.GetCompilationAsync() ?? throw new InvalidOperationException();
             CSharpGeneratorDriver

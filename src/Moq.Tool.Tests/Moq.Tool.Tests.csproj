@@ -9,11 +9,14 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <ProjectReference Include="..\Moq.Tool\Moq.Tool.csproj" ReferenceOutputAssembly="false" OutputItemType="ToolPath" />
+    <ProjectReference Include="..\Moq\Moq.csproj" ReferenceOutputAssembly="false" OutputItemType="MoqPath" />
   </ItemGroup>
 
-  <Target Name="RecordToolPath" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolveProjectReferences">
+  <Target Name="RecordPaths" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolveProjectReferences">
     <ItemGroup>
       <AssemblyMetadata Include="ToolPath" Value="@(ToolPath)" />
+      <AssemblyMetadata Include="MoqPath" Value="@(MoqPath)" />
+      <AssemblyMetadata Include="MoqSources" Value="$(MSBuildThisFileDirectory)../Moq.Package" />
     </ItemGroup>
   </Target>
 

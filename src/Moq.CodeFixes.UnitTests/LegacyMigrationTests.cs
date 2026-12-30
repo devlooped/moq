@@ -181,6 +181,38 @@ public class LegacyMigrationTests
         await Check(after);
     }
 
+    [Theory]
+    [InlineData("Mock<IService>", "")]
+    [InlineData("Moq.Mock<IService>", "")]
+    // The targets of the package add this part of the class to every project.
+    [InlineData("Mock<IService>", "namespace Moq { partial class Mock { } }")]
+    [InlineData("Moq.Mock<IService>", "namespace Moq { partial class Mock { } }")]
+    public async Task ReportsVerifyWhenMockSourcesAreMissing(string type, string sources)
+    {
+        var document = await CodeFixTester.CreateDocumentAsync($$"""
+            #nullable disable // Roslyn 5.0 can crash analyzing calls on mocks that do not bind.
+            using Moq;
+            public interface IService { int Read(string key); }
+            class Tests
+            {
+                void Run()
+                {
+                    var mock = new {{type}}();
+                    mock.Verify(x => x.Read("a"), Times.Once);
+                    mock.Verify();
+                    mock.Verify.Read(Arg<string>.Any).Once();
+                    mock.Sdk.Invocations.Clear();
+                }
+            }
+            class Unrelated { void Run(Missing<int> other) => other.Verify(1); }
+            {{sources}}
+            """, moqSources: false);
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        Assert.Equal(["Verify", "Once", "Verify"], diagnostics.Select(d =>
+            d.Location.SourceTree!.GetText().ToString(d.Location.SourceSpan)));
+        Assert.Contains("mock.Verify.Read(\"a\").Once();", await Apply(document, diagnostics[0]));
+    }
+
     [Fact]
     public async Task BatchHoistsAsInterfacesOntoMockCreation()
     {
