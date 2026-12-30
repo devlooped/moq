@@ -203,5 +203,35 @@ public class ProtectedSetupTests
         Assert.Equal("output", mock.Object.Read("input"));
         mock.Verify.Transform<int>("input", 7).Once();
     }
+
+    public abstract class Cache<T> where T : class
+    {
+        public virtual void Set(string key, T value) => throw new InvalidOperationException();
+        protected abstract T Get(string key);
+        public T Update(string key, T value)
+        {
+            Set(key, value);
+            return Get(key);
+        }
+    }
+
+    [Fact]
+    public void FluentNamesHaveExtensionAndQualifiedForms()
+    {
+        var mock = new Mock<Cache<string>, IDisposable>(MockBehavior.Strict);
+        mock.Set("a", "1");
+        Cache<string>.Set(mock, "b", value => value == "2");
+        mock.Get("a").Returns("first");
+        Cache<string>.Get(mock, "b").Returns("second");
+        Assert.Empty(mock.Sdk.Invocations);
+
+        Assert.Equal("first", mock.Object.Update("a", "1"));
+        Assert.Equal("second", mock.Object.Update("b", "2"));
+        mock.Verify.Set("b", "2").Once();
+        Cache<string>.Set(mock.Verify, "a", "1").Once();
+        mock.Verify.Get("b").Once();
+        Cache<string>.Get(mock.Verify, "a").Once();
+        Assert.Equal(4, mock.Sdk.Invocations.Count);
+    }
 }
 #endif

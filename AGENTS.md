@@ -308,7 +308,9 @@ hash across at most 64 partial classes to bound extension lookup costs. Above 64
 renderer uses file-local aliases for repeated closed types to reduce compiler binding work.
 Ordinary methods use `this IMock<T>` and `this Verification<T>` extension methods. Predicate overloads
 forward directly to the static method in the same class. Properties, preview indexers, and qualified
-members use extension blocks. The generated setups take explicit `Arg<T>` descriptors
+members use extension blocks. Qualified members go to a `MockSetupExtensions_<declaring type>` class,
+because the compiler also emits a static extension as a method of its container, where a fluent name
+such as `Set` would conflict with its ordinary extension. The generated setups take explicit `Arg<T>` descriptors
 (`src/Moq/Arg.cs`, a `readonly struct` with implicit conversion
 from `T`, `Any`, `Equal`, `Not`, `Is(Predicate<T>)`, and `From(IArgumentMatcher)`).
 

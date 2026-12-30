@@ -765,8 +765,9 @@ namespace Moq.CodeAnalysis
                     var group = pair.Value;
                     if (members.Length > 0)
                         members.Append('\n');
-                    // Class extensions share private accessors with their qualified forms.
-                    members.Append(ExtensionDeclaration).Append(type.TypeKind == TypeKind.Class ? extensionClass : group.ClassName).Append('\n')
+                    // A static extension member is also emitted as a method of its container. A fluent name has
+                    // both forms with the same parameters, so they can't share the container.
+                    members.Append(ExtensionDeclaration).Append(group.ClassName).Append('\n')
                         .Append("    {\n")
                         .Append("        extension(").Append(group.ReceiverType).Append(")\n")
                         .Append("        {\n");
@@ -1302,12 +1303,21 @@ namespace Moq.CodeAnalysis
                 members.Append('.').Append(name).Append(typeParameters).Append('(');
             }
 
-            // One unbound entry point per slot. Identify captures a fresh invocation on every call.
+            /// <summary>
+            /// Gets the call to the accessor of a protected method. Qualified members share it from another container.
+            /// </summary>
             string? Accessor(IMethodSymbol method)
             {
                 if (type.TypeKind != TypeKind.Class || access.Classify(method) != MemberAccess.Protected)
                     return null;
 
+                var call = DeclareAccessor(method);
+                return qualified ? "global::Moq." + extensionClass + "." + call : call;
+            }
+
+            // One unbound entry point per slot. Identify captures a fresh invocation on every call.
+            string DeclareAccessor(IMethodSymbol method)
+            {
                 accessorNames ??= new(SymbolEqualityComparer.Default);
                 if (accessorNames.TryGetValue(method, out var existing))
                     return existing;
@@ -1327,7 +1337,7 @@ namespace Moq.CodeAnalysis
 
                     var parameters = owners.SelectMany(t => t.TypeParameters).ToImmutableArray();
                     var arguments = owners.SelectMany(t => t.TypeArguments).Select(ctx.FormatType);
-                    accessors.Append(indent).Append("private static class ").Append(name)
+                    accessors.Append(indent).Append("internal static class ").Append(name)
                         .Append(FormatTypeParameters(parameters)).Append(RenderConstraints(parameters)).Append("\n        {\n");
                     call += "<" + string.Join(", ", arguments) + ">.Invoke";
                     name = "Invoke";
@@ -1338,8 +1348,7 @@ namespace Moq.CodeAnalysis
                 accessors.Append(indent).Append("[global::System.Runtime.CompilerServices.UnsafeAccessor(")
                     .Append("global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = \"")
                     .Append(method.MetadataName).Append("\")]\n")
-                    .Append(indent).Append(method.ContainingType.IsGenericType ? "internal" : "private")
-                    .Append(" static extern ").Append(ctx.FormatType(method.ReturnType)).Append(' ').Append(name);
+                    .Append(indent).Append("internal static extern ").Append(ctx.FormatType(method.ReturnType)).Append(' ').Append(name);
                 if (method.IsGenericMethod)
                     accessors.Append(FormatTypeParameters(method.TypeParameters));
                 accessors.Append('(').Append(ctx.FormatType(method.ContainingType)).Append(" target");
