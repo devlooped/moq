@@ -3,6 +3,8 @@
     <Product>Moq</Product>
     <!-- Build Moq's implementation against the public surface of its dependencies. -->
     <StuntsProjectInternals>false</StuntsProjectInternals>
+    <!-- Moq does not use the Stunt class, which would only add to its assemblies and their documentation. -->
+    <IncludeStuntApi>false</IncludeStuntApi>
     <ImplicitUsings>true</ImplicitUsings>
     <Authors>kzu</Authors>
 

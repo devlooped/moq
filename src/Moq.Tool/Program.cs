@@ -114,7 +114,6 @@ static class Program
         var files = new Dictionary<string, SourceText>(OperatingSystem.IsWindows() ?
             StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var manual = new SortedSet<string>(StringComparer.Ordinal);
-        var needsReference = new SortedSet<string>(StringComparer.Ordinal);
         var fixes = 0;
         var failed = false;
         foreach (var input in inputs)
@@ -135,8 +134,6 @@ static class Program
             Console.WriteLine($"{(dryRun ? "Would migrate" : "Migrated")} {path}");
         foreach (var item in manual)
             Console.WriteLine($"Manual migration required: {item}");
-        foreach (var path in needsReference)
-            Console.WriteLine($"Add a Moq package reference to {path}. Moq 5 does not provide Mock<T> through project references.");
 
         var fileCount = files.Count == 1 ? "1 file" : $"{files.Count} files";
         var fixCount = fixes == 1 ? "1 fix" : $"{fixes} fixes";
@@ -202,8 +199,6 @@ static class Program
                 var result = await Migration.RunAsync(project, verbose);
                 resolved += result.Fixes;
                 remaining.AddRange(result.Remaining.Select(d => d.ToString()));
-                if (result.NeedsReference && (result.Fixes > 0 || !result.Remaining.IsEmpty))
-                    needsReference.Add(project.FilePath!);
 
                 var changes = result.Solution.GetChanges(solution);
                 solution = result.Solution;

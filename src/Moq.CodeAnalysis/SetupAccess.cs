@@ -18,7 +18,7 @@ namespace Moq.Discovery
             this.compilation = compilation;
             Proxy = compilation.GetTypeByMetadataName("Moq.Sdk.DynamicMockFactory") != null
                 ? ProxyAssembly.DynamicProxy
-                : ProxyAssembly.Compiled(compilation.Assembly);
+                : ProxyAssembly.Compiled(compilation);
             supportsProtected = compilation is CSharpCompilation cs &&
                 (int)cs.LanguageVersion >= CodeAnalysis.MockSetupGenerator.ExtensionMembersVersion &&
                 SupportsProtected(compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly.Identity,

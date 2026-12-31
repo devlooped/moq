@@ -10,7 +10,7 @@
     <PackageReference Include="Microsoft.TestPlatform.ObjectModel" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
-    <PackageReference Include="Moq" />
+    <!-- Brings in Moq and its Mock classes. -->
     <PackageReference Include="Moq.DynamicProxy" />
   </ItemGroup>
 

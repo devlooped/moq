@@ -3,7 +3,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Text;
 using Moq.CodeFixes;
 
 namespace Moq.Tool;
@@ -20,19 +19,10 @@ static class Migration
 
     static bool IsMigration(string id) => id is ['M', 'O', 'Q', '1', >= '0' and <= '9', >= '0' and <= '9'];
 
-    public static async Task<(Solution Solution, int Fixes, ImmutableArray<Diagnostic> Remaining, bool NeedsReference)> RunAsync(
+    public static async Task<(Solution Solution, int Fixes, ImmutableArray<Diagnostic> Remaining)> RunAsync(
         Project project, bool verbose)
     {
         var fixes = 0;
-        var sources = FindMissingSources(await CompileAsync(project));
-        var added = ImmutableArray.CreateBuilder<DocumentId>();
-        foreach (var path in sources)
-        {
-            var document = project.AddDocument(Path.GetFileName(path), SourceText.From(File.ReadAllText(path)), filePath: path);
-            added.Add(document.Id);
-            project = document.Project;
-        }
-
         var diagnostics = await AnalyzeAsync(project);
         for (int pass = 1; !diagnostics.IsEmpty && pass <= MaxPasses; pass++)
         {
@@ -50,31 +40,13 @@ static class Migration
             diagnostics = remaining;
         }
 
-        return (project.Solution.RemoveDocuments(added.ToImmutable()), fixes, diagnostics, sources.Length > 0);
+        return (project.Solution, fixes, diagnostics);
     }
-
-    // Moq 5 ships Mock, Mock<T> and MockRepository as source, which NuGet only adds to
-    // projects that reference the package directly. In a project without them mocks do
-    // not bind, so calls are missed or lose their overloads and conversions. Returns the
-    // sources of the resolved package, to migrate as with a direct reference.
-    static string[] FindMissingSources(Compilation compilation)
-    {
-        if (compilation.Assembly.GetTypeByMetadataName("Moq.Mock`1") != null ||
-            compilation.GetTypeByMetadataName("Moq.LegacyApiAttribute")?.ContainingAssembly is not { } moq ||
-            compilation.GetMetadataReference(moq) is not PortableExecutableReference { FilePath: { } path })
-            return [];
-
-        // From lib/netstandard2.0/Moq.dll in the package.
-        var sources = Path.GetFullPath(Path.Combine(path, "..", "..", "..", "contentFiles", "cs", "netstandard2.0"));
-        return Directory.Exists(sources) ? Directory.GetFiles(sources, "*.cs") : [];
-    }
-
-    static async Task<Compilation> CompileAsync(Project project) => await project.GetCompilationAsync()
-        ?? throw new InvalidOperationException($"Cannot compile {project.FilePath}.");
 
     static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(Project project)
     {
-        var compilation = await CompileAsync(project);
+        var compilation = await project.GetCompilationAsync()
+            ?? throw new InvalidOperationException($"Cannot compile {project.FilePath}.");
         var diagnostics = await compilation.WithAnalyzers(Analyzers).GetAnalyzerDiagnosticsAsync();
         if (diagnostics.FirstOrDefault(d => d.Id == "AD0001") is { } failure)
             throw new InvalidOperationException(failure.ToString());

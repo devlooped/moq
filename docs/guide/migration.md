@@ -16,11 +16,6 @@ them. Pass a solution, project or directory to limit the scope. Without a path
 the tool processes all solutions in the current directory. It rewrites C#
 source and leaves package versions and project settings to you.
 
-Moq 5 ships `Mock<T>` as source, which NuGet only adds to projects that
-reference the package directly. If a test project got Moq 4 through another
-project, add a `Moq` package reference to it. The tool still migrates its calls
-and lists the projects that need the reference.
-
 The tool exits with code `0` when no migration diagnostics remain. If any
 require manual changes, it lists their locations and exits with code `2`.
 If an input fails, the tool exits with code `1` and the remaining count is

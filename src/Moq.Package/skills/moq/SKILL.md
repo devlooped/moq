@@ -37,13 +37,8 @@ The compatibility members exist for the compiler and throw when invoked.
 - **`ref struct` / `Span<T>` contracts (`MOQ003`)**: Mocking types such as
   `Stream` that declare virtual `Span<T>`/`ReadOnlySpan<T>` members requires
   `<AllowUnsafeBlocks>true</AllowUnsafeBlocks>` in the test project.
-- **Moq through a project reference (`CS0308`, `CS0246` or `CS1061` on `Mock<T>`)**:
-  `Mock<T>` is only added to projects that reference the `Moq` package directly.
-  Add the package reference to the projects that `dotnet-moq migrate` lists.
-- **Direct `Castle.Core` or shared fixture projects**: Moq 5 no longer brings
-  `Castle.Core` transitively; add a direct reference if tests use Castle APIs.
-  If referencing another project that also uses Moq 5 causes duplicate internal
-  proxy types, set `<StuntsProjectInternals>false</StuntsProjectInternals>`.
+- **Direct `Castle.Core`**: Moq 5 no longer brings `Castle.Core` transitively;
+  add a direct reference if tests use Castle APIs.
 
 - Use `mock.Read(Arg<int>.Any).Returns(42)` and
   `mock.Verify.Read(1).Once()`. For dynamic call counts, pass `Moq.Sdk.Times`

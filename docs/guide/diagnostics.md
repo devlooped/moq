@@ -29,6 +29,7 @@ ID in the build output or editor, then use the corresponding fix.
 | MOQ003 | For signatures with pointers or ref structs, enable compile-time Stunts and `AllowUnsafeBlocks`. |
 | MOQ010 | Select C# 14 or later for typed members, or use [lambda setups](migration.md). |
 | MOQ011 | Restore compile-time generation or install `Moq.DynamicProxy`. Visual Basic requires the latter. |
+| MOQ015 | Set `LangVersion` to 8 or later. Every C# project that gets Moq needs it, also through another project. |
 
 See [proxy options](generation.md) for the relationship between language
 version, package selection and source generation.
