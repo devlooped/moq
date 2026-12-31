@@ -167,8 +167,15 @@ calc.TurnOn().Throws<InvalidOperationException>();
 calc.Add(Arg.Any(), 0).Throws((x, _) => new DivideByZeroException($"Cannot process {x}"));
 ```
 
-For a method returning `Task<int>`, `.Returns(42)` wraps the value automatically,
-or you can return a `Task<int>` directly with `.Returns(Task.FromResult(42))`.
+For a method returning `Task<T>` or `ValueTask<T>`, pass a result to wrap it
+automatically or pass the matching task directly. For example, on a method
+returning `ValueTask<object>`, both `.Returns(widget)` and
+`.Returns(new ValueTask<object>(widget))` yield `widget` when awaited.
+
+For `Task<object>`, `.Returns(task)` preserves the task instance, while
+`.Returns((object)task)` wraps it as the result of another task.
+`.Returns(default(Task<object>))` returns a null task, while
+`.Returns(default(object))` returns a completed task with a null result.
 
 ## Chain sequential responses
 
@@ -200,7 +207,9 @@ Assert.Equal(9, calc.Object.Add(1, 2)); // last value repeats
 ```
 
 `ReturnsMany(...)` accepts either `params T[]` or `IEnumerable<T>` and composes
-with `.Then()`.
+with `.Then()`. Async sequences follow the same rules as `.Returns()`.
+For a `Task<object>` member, `.ReturnsMany(firstTask, lastTask)` returns those
+exact tasks in order and repeats `lastTask`.
 
 ## Pass arguments by reference
 

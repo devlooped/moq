@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Xml.Linq;
 using Moq;
 using Xunit;
@@ -9,6 +10,8 @@ public class ReturnFactoryTests
     {
         object CreateInstance(Type expectedBaseType, string implementationTypeName);
         object? Find(string name);
+        Task<object> FindAsync();
+        ValueTask<object> LookupAsync();
     }
 
     public interface IDecryptor
@@ -22,6 +25,54 @@ public class ReturnFactoryTests
     }
 
     public interface IDescriptor { }
+
+    [Fact]
+    public void ReturnsExplicitTaskByReference()
+    {
+        var activator = new Mock<IActivator>(MockBehavior.Strict);
+        var task = Task.FromResult(new object());
+        activator.FindAsync().Returns(task);
+
+        Assert.Same(task, activator.Object.FindAsync());
+    }
+
+    [Fact]
+    public void ReturnsExplicitNullTask()
+    {
+        var activator = new Mock<IActivator>(MockBehavior.Strict);
+        activator.FindAsync().Returns(default(Task<object>)!);
+
+        Assert.Null(activator.Object.FindAsync());
+    }
+
+    [Fact]
+    public async Task WrapsObjectResultsInTasks()
+    {
+        var activator = new Mock<IActivator>(MockBehavior.Strict);
+        var result = new object();
+        activator.FindAsync().Returns(result);
+        Assert.Same(result, await activator.Object.FindAsync());
+
+        object boxedTask = Task.FromResult(result);
+        activator.FindAsync().Returns(boxedTask);
+        Assert.Same(boxedTask, await activator.Object.FindAsync());
+
+        activator.FindAsync().Returns(default(object)!);
+        Assert.Null(await activator.Object.FindAsync());
+    }
+
+    [Fact]
+    public async Task ReturnsExplicitValueTaskAndWrapsObjectResults()
+    {
+        var activator = new Mock<IActivator>(MockBehavior.Strict);
+        var result = new object();
+        activator.LookupAsync().Returns(new ValueTask<object>(result));
+        Assert.Same(result, await activator.Object.LookupAsync());
+
+        var other = new object();
+        activator.LookupAsync().Returns(other);
+        Assert.Same(other, await activator.Object.LookupAsync());
+    }
 
     [Fact]
     public void NullableObjectDistinguishesFactoriesFromConstants()

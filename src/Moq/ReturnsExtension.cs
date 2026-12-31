@@ -25,6 +25,8 @@ namespace Moq
             return setup.At(file, line);
         }
 
+        // Keep the direct and async value overloads at the same priority so an
+        // explicit Task<object> or ValueTask<object> wins over conversion to object.
         /// <summary>
         /// Sets the return value for a property or non-void method.
         /// </summary>
@@ -97,7 +99,7 @@ namespace Moq
         /// <summary>
         /// Sets the result value for an async property or method.
         /// </summary>
-        [OverloadResolutionPriority(2)]
+        [OverloadResolutionPriority(1)]
         public static ISetup<TDelegate, Task<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, Task<TResult>> setup, TResult value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
             setup.SetReturnValue(_ => Task.FromResult(value));
@@ -140,7 +142,7 @@ namespace Moq
         /// <summary>
         /// Sets the result value for an async property or method.
         /// </summary>
-        [OverloadResolutionPriority(2)]
+        [OverloadResolutionPriority(1)]
         public static ISetup<TDelegate, ValueTask<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, ValueTask<TResult>> setup, TResult value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
             setup.SetReturnValue(_ => new ValueTask<TResult>(value));
