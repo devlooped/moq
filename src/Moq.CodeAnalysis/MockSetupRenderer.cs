@@ -121,6 +121,10 @@ namespace Moq.CodeAnalysis
 
         sealed class RenderContext
         {
+            // The generator targets Roslyn 5.0, before the compiler exposed this option.
+            static readonly System.Reflection.PropertyInfo? memorySafetyRulesVersion =
+                typeof(CSharpCompilationOptions).GetProperty("MemorySafetyRulesVersion");
+
             readonly HashSet<INamedTypeSymbol> delegateInterfaces;
 
             public RenderContext(Compilation compilation, INamedTypeSymbol mockType, bool indexers)
@@ -131,6 +135,7 @@ namespace Moq.CodeAnalysis
                 HasLocations = compilation.GetTypeByMetadataName("Moq.Sdk.SetupLocation") != null;
                 HasUnaryCapture = compilation.GetTypeByMetadataName("Moq.Sdk.UnaryMethod`2") != null;
                 HasAnyArgs = compilation.GetTypeByMetadataName("Moq.AnyArgs") != null;
+                UseUpdatedMemorySafetyRules = memorySafetyRulesVersion?.GetValue(compilation.Options) is { } version && (int)version >= 2;
                 Indexers = indexers;
                 Reserved = GetReserved(compilation, mockType);
                 delegateInterfaces = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -151,6 +156,8 @@ namespace Moq.CodeAnalysis
             public bool HasUnaryCapture { get; }
 
             public bool HasAnyArgs { get; }
+
+            public bool UseUpdatedMemorySafetyRules { get; }
 
             public INamespaceSymbol MockNamespace { get; }
 
@@ -1348,7 +1355,8 @@ namespace Moq.CodeAnalysis
                 accessors.Append(indent).Append("[global::System.Runtime.CompilerServices.UnsafeAccessor(")
                     .Append("global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = \"")
                     .Append(method.MetadataName).Append("\")]\n")
-                    .Append(indent).Append("internal static extern ").Append(ctx.FormatType(method.ReturnType)).Append(' ').Append(name);
+                    .Append(indent).Append(ctx.UseUpdatedMemorySafetyRules ? "internal static safe extern " : "internal static extern ")
+                    .Append(ctx.FormatType(method.ReturnType)).Append(' ').Append(name);
                 if (method.IsGenericMethod)
                     accessors.Append(FormatTypeParameters(method.TypeParameters));
                 accessors.Append('(').Append(ctx.FormatType(method.ContainingType)).Append(" target");

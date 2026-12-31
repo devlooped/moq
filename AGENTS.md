@@ -43,6 +43,16 @@ holds `Stunts.CompiledProxy.42.42.42.nupkg` (`StuntsLocalBuild` in `src/Director
 names that file because a `bin` folder with only some of the packages cannot restore. `src/Acceptance`
 then restores with `nuget.local.config`, which maps the Stunts packages to that feed.
 
+### Investigating generated code
+
+For every code generation issue, trace the failing output to the code that produced it
+and check whether the fix belongs in Stunts. Moq's `MockGenerator` runs the Stunts
+generator with Moq processors, so the generator name alone cannot establish ownership.
+If the cause is in a shared Stunts emitter, processor or helper, fix it and add a
+regression test in Stunts. Verify the fix in Moq against the locally packed Stunts
+build. Keep Moq-specific fixes here, including the protected `UnsafeAccessor`
+declarations that `MockSetupRenderer` emits for setup and verification.
+
 ### Project internals
 
 Stunts grants C# compile-time consumers access to internals of direct project references by default.
