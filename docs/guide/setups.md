@@ -210,6 +210,11 @@ For `Task<object>`, `.Returns(task)` preserves the task instance, while
 `.Returns(default(Task<object>))` returns a null task, while
 `.Returns(default(object))` returns a completed task with a null result.
 
+The same rules apply to factories and handlers. For a method returning
+`Task<IDisposable>`, `.Returns(() => task)` preserves the original task and
+its pending, completed, canceled, or faulted state. Use
+`.Returns(() => (IDisposable)task)` to wrap the task as the result.
+
 ## Chain sequential responses
 
 Use `.Then()` to configure distinct outcomes across successive invocations of

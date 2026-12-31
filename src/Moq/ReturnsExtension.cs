@@ -96,6 +96,68 @@ namespace Moq
             return setup;
         }
 
+        // Give both Task factories priority over the member delegate, which can
+        // also be parameterless. Infer TTask from the factory alone so a bare
+        // null or throw selects the TResult factory and a task keeps its identity.
+        /// <summary>
+        /// Sets the return task for an async property or method to be
+        /// evaluated dynamically using the given function on every call.
+        /// </summary>
+        [OverloadResolutionPriority(3)]
+        public static ISetup<TDelegate, Task<TResult>> Returns<TDelegate, TResult, TTask>(this ISetup<TDelegate, Task<TResult>> setup, Func<TTask> value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
+            where TTask : Task<TResult>?
+        {
+            setup.SetReturnValue(_ => value());
+            return setup.At(file, line);
+        }
+
+        // Match the result handler priority so an exact task return wins over
+        // conversion to TResult (e.g. Task<IDisposable> to IDisposable).
+        /// <summary>
+        /// Sets the return task for an async property or method to be calculated
+        /// on every call by the given <paramref name="handler"/>, which receives the
+        /// invocation arguments and can set ref/out arguments.
+        /// </summary>
+        [OverloadResolutionPriority(2)]
+        public static ISetup<TDelegate, Task<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, Task<TResult>> setup, TDelegate handler, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
+            where TDelegate : Delegate
+        {
+            if (handler == null)
+                throw new ArgumentNullException(nameof(handler));
+
+            setup.SetHandlerResult<Task<TResult>>(handler, result => result);
+            return setup.At(file, line);
+        }
+
+        // ValueTask is a struct, so a null result cannot bind here. Prefer
+        // this factory for a throw expression that fits both return types.
+        /// <summary>
+        /// Sets the return value task for an async property or method to be
+        /// evaluated dynamically using the given function on every call.
+        /// </summary>
+        [OverloadResolutionPriority(3)]
+        public static ISetup<TDelegate, ValueTask<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, ValueTask<TResult>> setup, Func<ValueTask<TResult>> value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
+        {
+            setup.SetReturnValue(_ => value());
+            return setup.At(file, line);
+        }
+
+        /// <summary>
+        /// Sets the return value task for an async property or method to be calculated
+        /// on every call by the given <paramref name="handler"/>, which receives the
+        /// invocation arguments and can set ref/out arguments.
+        /// </summary>
+        [OverloadResolutionPriority(2)]
+        public static ISetup<TDelegate, ValueTask<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, ValueTask<TResult>> setup, TDelegate handler, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
+            where TDelegate : Delegate
+        {
+            if (handler == null)
+                throw new ArgumentNullException(nameof(handler));
+
+            setup.SetHandlerResult<ValueTask<TResult>>(handler, result => result);
+            return setup.At(file, line);
+        }
+
         /// <summary>
         /// Sets the result value for an async property or method.
         /// </summary>
@@ -110,7 +172,7 @@ namespace Moq
         /// Sets the result value for an async property or method to be 
         /// evaluated dynamically using the given function on every call.
         /// </summary>
-        [OverloadResolutionPriority(2)]
+        [OverloadResolutionPriority(3)]
         public static ISetup<TDelegate, Task<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, Task<TResult>> setup, Func<TResult> value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
             setup.SetReturnValue(_ => Task.FromResult(value()));
