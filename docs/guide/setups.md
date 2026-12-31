@@ -144,6 +144,10 @@ Assert.Equal(7, calc.Object.Add(3, 4));
 Assert.Equal(1, calls);
 ```
 
+For a member returning `object`, `.Returns(() => new Widget())` creates a fresh
+widget on each call. To return a delegate itself, pass it as an object with
+`.Returns((object)factory)`.
+
 For void methods, call `.Returns()` to configure an explicit no-op (useful on
 strict mocks or inside `.Then()` chains):
 
