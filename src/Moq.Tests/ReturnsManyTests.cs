@@ -14,6 +14,8 @@ namespace Moq.Tests
         string Label();
         Task<int> ComputeAsync(int value);
         ValueTask<string> FetchAsync(string key);
+        Task<object> FindAsync(int key);
+        ValueTask<object> LookupAsync(int key);
     }
 
     public class ReturnsManyTests
@@ -91,6 +93,55 @@ namespace Moq.Tests
             Assert.Equal("x", await mock.Object.FetchAsync("b"));
             Assert.Equal("y", await mock.Object.FetchAsync("b"));
             Assert.Equal("y", await mock.Object.FetchAsync("b"));
+        }
+
+        [Fact]
+        public void ExplicitTasksKeepTheirIdentityAndRepeatLast()
+        {
+            var mock = new Mock<IReturnsManyService>();
+            var first = Task.FromResult(new object());
+            var last = Task.FromResult(new object());
+
+            var tasks = new[] { first, last };
+            mock.FindAsync(1).ReturnsMany(first, last);
+            mock.FindAsync(2).ReturnsMany(tasks);
+            mock.FindAsync(3).ReturnsMany(tasks.AsEnumerable());
+
+            foreach (var key in new[] { 1, 2, 3 })
+            {
+                Assert.Same(first, mock.Object.FindAsync(key));
+                Assert.Same(last, mock.Object.FindAsync(key));
+                Assert.Same(last, mock.Object.FindAsync(key));
+            }
+        }
+
+        [Fact]
+        public async Task ExplicitValueTasksYieldTheirResults()
+        {
+            var mock = new Mock<IReturnsManyService>();
+            var first = new object();
+            var last = new object();
+
+            mock.LookupAsync(1).ReturnsMany(new ValueTask<object>(first), new ValueTask<object>(last));
+
+            Assert.Same(first, await mock.Object.LookupAsync(1));
+            Assert.Same(last, await mock.Object.LookupAsync(1));
+        }
+
+        [Fact]
+        public async Task AsyncSequencesWrapObjectResults()
+        {
+            var mock = new Mock<IReturnsManyService>();
+            var first = new object();
+            object last = Task.FromResult(first);
+
+            mock.FindAsync(1).ReturnsMany(first, last);
+            mock.LookupAsync(1).ReturnsMany(new[] { first, last }.AsEnumerable());
+
+            Assert.Same(first, await mock.Object.FindAsync(1));
+            Assert.Same(last, await mock.Object.FindAsync(1));
+            Assert.Same(first, await mock.Object.LookupAsync(1));
+            Assert.Same(last, await mock.Object.LookupAsync(1));
         }
 
         [Fact]
