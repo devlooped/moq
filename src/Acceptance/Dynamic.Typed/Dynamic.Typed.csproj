@@ -13,6 +13,7 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Moq" />
     <PackageReference Include="Moq.DynamicProxy" />
+    <Compile Include="..\..\Moq.Tests\AsyncThrowsTests.cs" Link="AsyncThrowsTests.cs" />
     <Compile Include="..\..\Moq.Tests\ProtectedSetupTests.cs" Link="ProtectedSetupTests.cs" />
     <Compile Include="..\..\Moq.Tests\RecursiveSurfaceTests.cs" Link="RecursiveSurfaceTests.cs" />
     <Compile Include="..\..\Moq.Tests\TaskResultTests.cs" Link="TaskResultTests.cs" />

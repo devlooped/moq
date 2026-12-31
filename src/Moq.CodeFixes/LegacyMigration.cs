@@ -544,8 +544,17 @@ sealed partial class LegacyMigration
         if (body is InvocationExpressionSyntax call && call.ArgumentList.Arguments.Any(IsBoundOut))
             return OutSetup(call, path, steps);
 
-        var resultType = IsTaskResult(Unwrap(body)) ? model.GetTypeInfo(body, token).Type : null;
-        return AppendSetupSteps(path, steps, sequence, resultType);
+        var unwrappedBody = Unwrap(body);
+        var isTaskResult = IsTaskResult(unwrappedBody);
+        var bodyType = model.GetTypeInfo(body, token).Type;
+        var resultType = isTaskResult ? bodyType : null;
+        var synchronousTaskThrows = !isTaskResult && IsTaskReturnType(bodyType);
+        var unknownThrowsReturnType = !isTaskResult && (bodyType == null || bodyType.TypeKind == TypeKind.Error);
+        var targetMethod = !isTaskResult ? model.GetSymbolInfo(unwrappedBody, token).Symbol as IMethodSymbol : null;
+        if (steps.Count == 0 && synchronousTaskThrows && HasUnsafeSplitThrows(node))
+            return null;
+
+        return AppendSetupSteps(path, steps, sequence, resultType, synchronousTaskThrows, unknownThrowsReturnType, targetMethod, node);
     }
 
     static bool HasStepComments(InvocationExpressionSyntax step)
@@ -562,9 +571,20 @@ sealed partial class LegacyMigration
         return $"{separator}{name}{CommentsBefore(step.ArgumentList.OpenParenToken)}{args}";
     }
 
-    string? AppendSetupSteps(string path, Stack<InvocationExpressionSyntax> steps, bool sequence, ITypeSymbol? taskResult = null)
+    string? AppendSetupSteps(
+        string path,
+        Stack<InvocationExpressionSyntax> steps,
+        bool sequence,
+        ITypeSymbol? taskResult = null,
+        bool synchronousTaskThrows = false,
+        bool unknownThrowsReturnType = false,
+        IMethodSymbol? targetMethod = null,
+        InvocationExpressionSyntax? head = null)
     {
         var first = true;
+        var sawSynchronousThrows = false;
+        var priorSteps = new List<InvocationExpressionSyntax>();
+        var hoistedSteps = new HashSet<InvocationExpressionSyntax>();
         foreach (var step in steps)
         {
             var operation = ((MemberAccessExpressionSyntax)step.Expression).Name;
@@ -576,12 +596,29 @@ sealed partial class LegacyMigration
                 step.ArgumentList.Arguments.Count == 0 && operation is GenericNameSyntax))
                 return null;
 
+            // In Moq 5, Callback always runs before ReturnsBehavior, so a trailing Callback
+            // or chained outcome after a rewritten synchronous Throws would change execution order.
+            if (sawSynchronousThrows && (!sequence || name == "Callback"))
+                return null;
+
             // Typed setups already carry the delegate signature. Drop explicit input
             // types from Callback and Returns, but retain a cast for null/default.
             if (name == "Pass")
             {
                 name = "Returns";
                 args = "()";
+            }
+            else if (name == "Throws" && unknownThrowsReturnType)
+                return null;
+            else if (name == "Throws" && synchronousTaskThrows)
+            {
+                if (!TryRewriteSynchronousTaskThrows(step, operation, targetMethod,
+                    () => IsHoistingOrderSafe(head, priorSteps, hoistedSteps),
+                    out name, out args, out var hoisted))
+                    return null;
+                if (hoisted)
+                    hoistedSteps.Add(step);
+                sawSynchronousThrows = true;
             }
             else if (name is "Throws" or "ThrowsAsync" && sequence && operation is GenericNameSyntax genericThrows &&
                 step.ArgumentList.Arguments.Count == 0)
@@ -590,7 +627,7 @@ sealed partial class LegacyMigration
                 args = $"(() => new {genericThrows.TypeArgumentList.Arguments[0]}())";
             }
             else if (name == "ThrowsAsync")
-                name = "Throws" + (operation as GenericNameSyntax)?.TypeArgumentList;
+                name = "Throws" + (step.ArgumentList.Arguments.Count == 0 ? (operation as GenericNameSyntax)?.TypeArgumentList : null);
             else if (name is "Returns" or "ReturnsAsync")
             {
                 name = "Returns";
@@ -609,10 +646,533 @@ sealed partial class LegacyMigration
                 name = operation.ToString();
 
             path += SetupStep(step, name, args, sequence && !first);
+            priorSteps.Add(step);
             first = false;
         }
         return path;
     }
+
+    bool IsTaskReturnType(ITypeSymbol? type)
+    {
+        if (type is not INamedTypeSymbol named)
+            return false;
+
+        if (named.Arity == 0)
+        {
+            return named.Name is "Task" or "ValueTask" &&
+                SymbolEqualityComparer.Default.Equals(named,
+                    model.Compilation.GetTypeByMetadataName($"System.Threading.Tasks.{named.Name}"));
+        }
+
+        return named.Arity == 1 && named.Name is "Task" or "ValueTask" &&
+            SymbolEqualityComparer.Default.Equals(named.OriginalDefinition,
+                model.Compilation.GetTypeByMetadataName($"System.Threading.Tasks.{named.Name}`1"));
+    }
+
+    static bool InheritsOrEquals(ITypeSymbol? type, INamedTypeSymbol target)
+    {
+        for (var current = type; current != null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, target))
+                return true;
+        }
+        return false;
+    }
+
+    bool TryRewriteStandaloneTaskThrows(InvocationExpressionSyntax call, ExpressionSyntax receiver, SimpleNameSyntax name, out string? rewritten)
+    {
+        rewritten = null;
+        if (!IsTaskReturnType(GetLegacySetupReturnType(receiver)))
+            return false;
+
+        // A Callback after Throws on a rewritten synchronous throw would run before the throw.
+        if (call.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Callback" } next &&
+            next.Expression == call)
+            return false;
+
+        if (!TryRewriteSynchronousTaskThrows(call, name, targetMethod: null,
+            () => IsPureSetupExpression(receiver),
+            out var rewrittenName, out var rewrittenArgs, out _))
+            return false;
+
+        rewritten = Visit(receiver) + SetupStep(call, rewrittenName, rewrittenArgs);
+        return true;
+    }
+
+    ITypeSymbol? GetLegacySetupReturnType(ExpressionSyntax receiver)
+    {
+        if (model.GetTypeInfo(receiver, token).Type is not INamedTypeSymbol type)
+            return null;
+
+        return type switch
+        {
+            { Name: "LegacySetup", Arity: 1, ContainingNamespace.Name: "Moq" } => type.TypeArguments[0],
+            { Name: "ISetup" or "ISetupGetter" or "IReturnsThrows" or "IReturnsThrowsGetter", Arity: 2 }
+                when type.ContainingNamespace?.ToDisplayString().StartsWith("Moq", StringComparison.Ordinal) == true => type.TypeArguments[1],
+            { Name: "ISetupSequentialResult", Arity: 1 }
+                when type.ContainingNamespace?.ToDisplayString().StartsWith("Moq", StringComparison.Ordinal) == true => type.TypeArguments[0],
+            _ => null,
+        };
+    }
+
+    bool HasUnsafeSplitThrows(InvocationExpressionSyntax setupCall)
+    {
+        if (setupCall.Parent is not EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax decl } ||
+            model.GetDeclaredSymbol(decl, token) is not ILocalSymbol local)
+            return false;
+
+        var scope = FindExecutableScope(setupCall);
+        foreach (var invocation in scope.DescendantNodes().OfType<InvocationExpressionSyntax>())
+        {
+            if (invocation.Expression is not MemberAccessExpressionSyntax { Name: var memberName } access ||
+                memberName.Identifier.ValueText != "Throws")
+                continue;
+
+            var rootReceiver = access.Expression;
+            while (rootReceiver is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax inner })
+                rootReceiver = inner.Expression;
+            rootReceiver = Unwrap(rootReceiver);
+
+            if (rootReceiver is not IdentifierNameSyntax id ||
+                !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(id, token).Symbol, local))
+                continue;
+
+            // Only a direct setup.Throws(...) that rewrites cleanly (and can hoist if needed) is safe.
+            if (Unwrap(access.Expression) != rootReceiver)
+                return true;
+
+            if (invocation.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Callback" } next &&
+                next.Expression == invocation)
+                return true;
+
+            var savedLocals = locals.Count;
+            var savedManual = manual;
+            var ok = TryRewriteSynchronousTaskThrows(invocation, memberName, targetMethod: null,
+                () => IsPureSetupExpression(access.Expression),
+                out _, out _, out var hoisted);
+            var canHoist = !hoisted || FindHoistableStatement(invocation) != null;
+            if (locals.Count > savedLocals)
+                locals.RemoveRange(savedLocals, locals.Count - savedLocals);
+            manual = savedManual;
+
+            if (!ok || !canHoist)
+                return true;
+        }
+        return false;
+    }
+
+    bool TryRewriteSynchronousTaskThrows(
+        InvocationExpressionSyntax step,
+        SimpleNameSyntax operation,
+        IMethodSymbol? targetMethod,
+        Func<bool> isHoistingOrderSafe,
+        out string rewrittenName,
+        out string rewrittenArgs,
+        out bool hoisted)
+    {
+        rewrittenName = "";
+        rewrittenArgs = "";
+        hoisted = false;
+
+        var arguments = step.ArgumentList.Arguments;
+        if (arguments.Count == 0 && operation is GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } genericThrows)
+        {
+            rewrittenName = "Returns";
+            rewrittenArgs = $"(() => throw new {RewriteTypeText(genericThrows.TypeArgumentList.Arguments[0].ToString())}())";
+            return true;
+        }
+
+        if (arguments.Count != 1)
+            return false;
+
+        var arg = arguments[0];
+        var expr = arg.Expression;
+        var unwrapped = Unwrap(expr);
+        if (IsNullOrDefault(expr))
+            return false;
+
+        var exceptionType = model.Compilation.GetTypeByMetadataName("System.Exception");
+        if (exceptionType == null)
+            return false;
+
+        var typeInfo = model.GetTypeInfo(expr, token);
+        var effectiveType = typeInfo.ConvertedType ?? typeInfo.Type;
+
+        // Throws(Exception exception): evaluate once at setup time and preserve instance identity.
+        if (operation is not GenericNameSyntax &&
+            unwrapped is not (LambdaExpressionSyntax or AnonymousMethodExpressionSyntax) &&
+            typeInfo.Type?.TypeKind != TypeKind.Delegate &&
+            (InheritsOrEquals(typeInfo.Type, exceptionType) ||
+             typeInfo.Type == null && InheritsOrEquals(typeInfo.ConvertedType, exceptionType)))
+        {
+            if (CanCaptureDirectly(expr))
+            {
+                rewrittenName = "Returns";
+                rewrittenArgs = $"({ArgumentComments(arg)}() => throw {Visit(expr)})";
+                return true;
+            }
+
+            if (!isHoistingOrderSafe())
+                return false;
+
+            var visited = Visit(expr)!.ToString();
+            var local = Fresh(step, $"moqException{locals.Count}");
+            var declaration = NeedsExplicitLocalType(unwrapped, typeInfo)
+                ? $"{FormatMigratedType(effectiveType ?? exceptionType)} {local} = {visited};"
+                : $"var {local} = {visited};";
+            locals.Add(declaration);
+            hoisted = true;
+            rewrittenName = "Returns";
+            rewrittenArgs = $"({ArgumentComments(arg)}() => throw {local})";
+            return true;
+        }
+
+        if (effectiveType is INamedTypeSymbol { Name: "Func", ContainingNamespace.Name: "System" } funcType &&
+            funcType.Arity is >= 1 and <= 17 &&
+            InheritsOrEquals(funcType.TypeArguments[funcType.Arity - 1], exceptionType))
+        {
+            if (funcType.Arity == 1)
+            {
+                if (unwrapped is ParenthesizedLambdaExpressionSyntax
+                    {
+                        ParameterList.Parameters.Count: 0,
+                        AsyncKeyword.RawKind: 0,
+                        ExpressionBody: { } zeroBody
+                    })
+                {
+                    if (IsNullOrDefault(zeroBody))
+                        return false;
+                    var visitedBody = Visit(zeroBody)!.ToString();
+                    rewrittenName = "Returns";
+                    rewrittenArgs = Unwrap(zeroBody) is ThrowExpressionSyntax
+                        ? $"({ArgumentComments(arg)}() => {visitedBody})"
+                        : $"({ArgumentComments(arg)}() => throw {visitedBody})";
+                    return true;
+                }
+
+                if (CanCaptureDirectly(expr))
+                {
+                    rewrittenName = "Returns";
+                    rewrittenArgs = $"({ArgumentComments(arg)}() => throw {Visit(expr)}())";
+                    return true;
+                }
+
+                if (unwrapped is not (LambdaExpressionSyntax or AnonymousMethodExpressionSyntax) && !isHoistingOrderSafe())
+                    return false;
+
+                var visitedFactory = Visit(expr)!.ToString();
+                var local = Fresh(step, $"moqException{locals.Count}");
+                locals.Add($"global::System.Func<global::System.Exception> {local} = {visitedFactory};");
+                hoisted = true;
+                rewrittenName = "Returns";
+                rewrittenArgs = $"({ArgumentComments(arg)}() => throw {local}())";
+                return true;
+            }
+
+            var paramCount = funcType.Arity - 1;
+            if (targetMethod == null ||
+                targetMethod.Parameters.Length != paramCount ||
+                targetMethod.Parameters.Any(p => p.RefKind != RefKind.None))
+                return false;
+
+            if (unwrapped is SimpleLambdaExpressionSyntax { AsyncKeyword.RawKind: 0, ExpressionBody: { } simpleBody } simple &&
+                paramCount == 1)
+            {
+                if (IsNullOrDefault(simpleBody))
+                    return false;
+                var visitedBody = Visit(simpleBody)!.ToString();
+                rewrittenName = "Returns";
+                rewrittenArgs = Unwrap(simpleBody) is ThrowExpressionSyntax
+                    ? $"({ArgumentComments(arg)}{simple.Parameter} => {visitedBody})"
+                    : $"({ArgumentComments(arg)}{simple.Parameter} => throw {visitedBody})";
+                return true;
+            }
+
+            if (unwrapped is ParenthesizedLambdaExpressionSyntax { AsyncKeyword.RawKind: 0, ExpressionBody: { } parenBody } paren &&
+                paren.ParameterList.Parameters.Count == paramCount)
+            {
+                if (IsNullOrDefault(parenBody))
+                    return false;
+                for (var i = 0; i < paramCount; i++)
+                {
+                    if (paren.ParameterList.Parameters[i].Type is { } explicitType &&
+                        !SymbolEqualityComparer.Default.Equals(model.GetTypeInfo(explicitType, token).Type, targetMethod.Parameters[i].Type))
+                        return false;
+                }
+                var visitedBody = Visit(parenBody)!.ToString();
+                rewrittenName = "Returns";
+                rewrittenArgs = Unwrap(parenBody) is ThrowExpressionSyntax
+                    ? $"({ArgumentComments(arg)}{paren.ParameterList} => {visitedBody})"
+                    : $"({ArgumentComments(arg)}{paren.ParameterList} => throw {visitedBody})";
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool IsNullOrDefault(ExpressionSyntax expression)
+    {
+        var unwrapped = Unwrap(expression);
+        if (unwrapped is CastExpressionSyntax cast)
+            return IsNullOrDefault(cast.Expression);
+        if (unwrapped.Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression ||
+            unwrapped is DefaultExpressionSyntax)
+            return true;
+        return model.GetConstantValue(expression, token) is { HasValue: true, Value: null };
+    }
+
+    static bool NeedsExplicitLocalType(ExpressionSyntax unwrapped, TypeInfo typeInfo) =>
+        typeInfo.Type == null ||
+        unwrapped is ImplicitObjectCreationExpressionSyntax or DefaultExpressionSyntax ||
+        unwrapped is ConditionalExpressionSyntax cond &&
+            (Unwrap(cond.WhenTrue) is ImplicitObjectCreationExpressionSyntax ||
+             Unwrap(cond.WhenFalse) is ImplicitObjectCreationExpressionSyntax);
+
+    bool CanCaptureDirectly(ExpressionSyntax expr)
+    {
+        var unwrapped = Unwrap(expr);
+        var symbol = model.GetSymbolInfo(unwrapped, token).Symbol;
+        switch (unwrapped)
+        {
+            case IdentifierNameSyntax:
+                if (symbol is ILocalSymbol local)
+                    return !local.IsRef && !IsWrittenInScope(local, unwrapped);
+                if (symbol is IParameterSymbol parameter)
+                    return parameter.RefKind == RefKind.None && !IsWrittenInScope(parameter, unwrapped);
+                if (symbol is IFieldSymbol { IsReadOnly: true } field)
+                    return CanCaptureReadOnlyField(field, unwrapped);
+                return false;
+
+            case MemberAccessExpressionSyntax member:
+                if (symbol is IFieldSymbol { IsReadOnly: true } memberField)
+                {
+                    if (memberField.IsStatic)
+                    {
+                        var qualifier = model.GetSymbolInfo(member.Expression, token).Symbol;
+                        return qualifier is INamespaceOrTypeSymbol && CanCaptureReadOnlyField(memberField, unwrapped);
+                    }
+                    return Unwrap(member.Expression) is ThisExpressionSyntax or BaseExpressionSyntax &&
+                        CanCaptureReadOnlyField(memberField, unwrapped);
+                }
+                return false;
+
+            default:
+                return false;
+        }
+    }
+
+    bool CanCaptureReadOnlyField(IFieldSymbol field, SyntaxNode usage)
+    {
+        var enclosing = model.GetEnclosingSymbol(usage.SpanStart, token);
+        if (!field.IsStatic && enclosing?.ContainingType?.IsValueType == true)
+            return false;
+
+        // A readonly field can still be assigned inside its declaring type's constructor.
+        if (enclosing is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } &&
+            SymbolEqualityComparer.Default.Equals(enclosing.ContainingType, field.ContainingType))
+            return false;
+
+        return true;
+    }
+
+    bool IsWrittenInScope(ISymbol symbol, SyntaxNode usage)
+    {
+        var scope = FindExecutableScope(usage);
+        foreach (var node in scope.DescendantNodes())
+        {
+            if (node is AssignmentExpressionSyntax assignment)
+            {
+                foreach (var id in assignment.Left.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+                {
+                    if (SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(id, token).Symbol, symbol))
+                        return true;
+                }
+            }
+            else if (node is PrefixUnaryExpressionSyntax prefix &&
+                prefix.Kind() is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression &&
+                SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(Unwrap(prefix.Operand), token).Symbol, symbol))
+            {
+                return true;
+            }
+            else if (node is PostfixUnaryExpressionSyntax postfix &&
+                postfix.Kind() is SyntaxKind.PostIncrementExpression or SyntaxKind.PostDecrementExpression &&
+                SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(Unwrap(postfix.Operand), token).Symbol, symbol))
+            {
+                return true;
+            }
+            else if (node is ArgumentSyntax arg &&
+                arg.RefKindKeyword.Kind() is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword &&
+                SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(Unwrap(arg.Expression), token).Symbol, symbol))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static SyntaxNode FindExecutableScope(SyntaxNode node)
+    {
+        SyntaxNode? outermost = null;
+        for (var current = node; current != null; current = current.Parent)
+        {
+            if (current is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax or CompilationUnitSyntax)
+                outermost = current;
+            if (current is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax)
+                return current;
+        }
+        return outermost ?? node.SyntaxTree.GetRoot();
+    }
+
+    bool IsHoistingOrderSafe(
+        InvocationExpressionSyntax? head,
+        List<InvocationExpressionSyntax> priorSteps,
+        HashSet<InvocationExpressionSyntax> hoistedSteps)
+    {
+        if (head != null)
+        {
+            if (head.Expression is MemberAccessExpressionSyntax headAccess && !IsPureSetupExpression(headAccess.Expression))
+                return false;
+            foreach (var arg in head.ArgumentList.Arguments)
+            {
+                if (arg.Expression is LambdaExpressionSyntax { Body: ExpressionSyntax setupBody })
+                {
+                    if (!IsPureSetupBody(setupBody))
+                        return false;
+                }
+                else if (!IsPureSetupExpression(arg.Expression))
+                {
+                    return false;
+                }
+            }
+        }
+
+        foreach (var prior in priorSteps)
+        {
+            if (hoistedSteps.Contains(prior))
+                continue;
+            foreach (var arg in prior.ArgumentList.Arguments)
+            {
+                if (!IsPureSetupExpression(arg.Expression))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    bool IsPureSetupBody(ExpressionSyntax body)
+    {
+        switch (Unwrap(body))
+        {
+            case IdentifierNameSyntax:
+                return true;
+            case MemberAccessExpressionSyntax member:
+                return IsPureSetupBody(member.Expression);
+            case ElementAccessExpressionSyntax indexer:
+                return IsPureSetupBody(indexer.Expression) &&
+                    indexer.ArgumentList.Arguments.All(a => IsPureSetupExpression(a.Expression));
+            case InvocationExpressionSyntax call:
+                return IsPureSetupBody(call.Expression) &&
+                    call.ArgumentList.Arguments.All(a => IsPureSetupExpression(a.Expression));
+            case AssignmentExpressionSyntax set when set.IsKind(SyntaxKind.SimpleAssignmentExpression):
+                return IsPureSetupBody(set.Left) && IsPureSetupExpression(set.Right);
+            default:
+                return false;
+        }
+    }
+
+    bool IsPureSetupExpression(ExpressionSyntax expression)
+    {
+        switch (Unwrap(expression))
+        {
+            case LiteralExpressionSyntax:
+            case DefaultExpressionSyntax:
+            case TypeOfExpressionSyntax:
+            case SizeOfExpressionSyntax:
+            case ThisExpressionSyntax:
+            case BaseExpressionSyntax:
+            case IdentifierNameSyntax:
+            case LambdaExpressionSyntax:
+            case AnonymousMethodExpressionSyntax:
+                return true;
+
+            case MemberAccessExpressionSyntax member:
+                return IsPureSetupExpression(member.Expression);
+
+            case CastExpressionSyntax cast:
+                return IsPureSetupExpression(cast.Expression);
+
+            case PrefixUnaryExpressionSyntax prefix:
+                return prefix.Kind() is not (SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression) &&
+                    IsPureSetupExpression(prefix.Operand);
+
+            case PostfixUnaryExpressionSyntax postfix:
+                return postfix.Kind() is not (SyntaxKind.PostIncrementExpression or SyntaxKind.PostDecrementExpression) &&
+                    IsPureSetupExpression(postfix.Operand);
+
+            case BinaryExpressionSyntax binary:
+                return IsPureSetupExpression(binary.Left) && IsPureSetupExpression(binary.Right);
+
+            case ConditionalExpressionSyntax cond:
+                return IsPureSetupExpression(cond.Condition) &&
+                    IsPureSetupExpression(cond.WhenTrue) &&
+                    IsPureSetupExpression(cond.WhenFalse);
+
+            case InterpolatedStringExpressionSyntax interpolated:
+                return interpolated.Contents.OfType<InterpolationSyntax>().All(i => IsPureSetupExpression(i.Expression));
+
+            case ObjectCreationExpressionSyntax creation:
+                return (creation.ArgumentList == null || creation.ArgumentList.Arguments.All(a => IsPureSetupExpression(a.Expression))) &&
+                    (creation.Initializer == null || creation.Initializer.Expressions.All(IsPureInitializerExpression));
+
+            case ImplicitObjectCreationExpressionSyntax implicitCreation:
+                return implicitCreation.ArgumentList.Arguments.All(a => IsPureSetupExpression(a.Expression)) &&
+                    (implicitCreation.Initializer == null || implicitCreation.Initializer.Expressions.All(IsPureInitializerExpression));
+
+            case ArrayCreationExpressionSyntax array:
+                return (array.Initializer == null || array.Initializer.Expressions.All(IsPureSetupExpression)) &&
+                    array.Type.RankSpecifiers.All(r => r.Sizes.All(s => s is OmittedArraySizeExpressionSyntax || IsPureSetupExpression(s)));
+
+            case ImplicitArrayCreationExpressionSyntax implicitArray:
+                return implicitArray.Initializer.Expressions.All(IsPureSetupExpression);
+
+            case CollectionExpressionSyntax collection:
+                return collection.Elements.All(e => e switch
+                {
+                    ExpressionElementSyntax exprElem => IsPureSetupExpression(exprElem.Expression),
+                    SpreadElementSyntax spread => IsPureSetupExpression(spread.Expression),
+                    _ => false,
+                });
+
+            case InvocationExpressionSyntax call:
+                if (call.Expression is IdentifierNameSyntax { Identifier.ValueText: "nameof" })
+                    return true;
+                if (call.Expression is MemberAccessExpressionSyntax access)
+                {
+                    var name = access.Name.Identifier.ValueText;
+                    if (name is "Protected" or "As" && call.ArgumentList.Arguments.Count == 0 &&
+                        IsPureSetupExpression(access.Expression))
+                        return true;
+                    if (Legacy(access.Name) &&
+                        (model.GetSymbolInfo(call, token).Symbol?.ContainingType?.Name is "It" or "ItExpr" or "Match" ||
+                         access.Expression.ToString() is "It" or "Moq.It" or "ItExpr" or "Moq.Protected.ItExpr" or "Match" or "Moq.Match"))
+                        return call.ArgumentList.Arguments.All(a => IsPureSetupExpression(a.Expression));
+                    if (name == "Empty" && call.ArgumentList.Arguments.Count == 0 &&
+                        model.GetSymbolInfo(call, token).Symbol is IMethodSymbol { ContainingType: { Name: "Array", ContainingNamespace.Name: "System" } })
+                        return true;
+                }
+                return false;
+
+            default:
+                return false;
+        }
+    }
+
+    bool IsPureInitializerExpression(ExpressionSyntax expression) => expression switch
+    {
+        AssignmentExpressionSyntax assign when assign.IsKind(SyntaxKind.SimpleAssignmentExpression) => IsPureSetupExpression(assign.Right),
+        _ => IsPureSetupExpression(expression),
+    };
 
     bool IsBoundOut(ArgumentSyntax arg) => arg.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) &&
         arg.Expression is not DeclarationExpressionSyntax && arg.Expression.ToString() != "_" && !IsRefAny(arg.Expression);
@@ -809,6 +1369,8 @@ sealed partial class LegacyMigration
 
         var sequence = id == "SetupSequence";
         string path;
+        ITypeSymbol? memberReturnType = null;
+        IMethodSymbol? targetMethod = null;
         if (id == "SetupGet" || (id is "Setup" or "SetupSequence" && access.Name is GenericNameSyntax && callArgs.Count == 0 &&
             ResolveOverridableProperty(contract, memberName, needGetter: true, needSetter: false) != null &&
             ResolveOverridableMethod(contract, memberName, callArgs, isGenericReturn: true, isVerify: false, out _) == null))
@@ -826,6 +1388,7 @@ sealed partial class LegacyMigration
                 return $"{receiver}.{memberName} = {assignment[0].Expression}";
 
             path = $"{FormatProtectedMember(contract, receiver, memberName, isVerify: false)}.Get()";
+            memberReturnType = prop.Type;
         }
         else if (id == "SetupSet")
         {
@@ -844,9 +1407,15 @@ sealed partial class LegacyMigration
             if (FormatProtectedCall(contract, receiver, method, callArgs, overloaded, isVerify: false) is not { } setup)
                 return null;
             path = setup;
+            memberReturnType = method.ReturnType;
+            targetMethod = method;
         }
 
-        return AppendSetupSteps(path, steps, sequence);
+        var synchronousTaskThrows = IsTaskReturnType(memberReturnType);
+        if (steps.Count == 0 && synchronousTaskThrows && HasUnsafeSplitThrows(head))
+            return null;
+
+        return AppendSetupSteps(path, steps, sequence, synchronousTaskThrows: synchronousTaskThrows, targetMethod: targetMethod, head: head);
     }
 
     string? ProtectedVerify(InvocationExpressionSyntax call, MemberAccessExpressionSyntax access, ExpressionSyntax mockReceiver)
