@@ -4,11 +4,39 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Moq.CodeFixes;
 
 sealed partial class LegacyMigration
 {
+    static bool IsComment(SyntaxTrivia trivia) =>
+        trivia.Kind() is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia;
+
+    // Roslyn splits whitespace and comments between tokens at the first line break.
+    // Copy both sides only when there is a comment, keeping compact output otherwise.
+    static string? CommentsBefore(SyntaxToken token)
+    {
+        var trailing = token.GetPreviousToken().TrailingTrivia;
+        var leading = token.LeadingTrivia;
+        return trailing.Any(IsComment) || leading.Any(IsComment)
+            ? trailing.ToFullString() + leading.ToFullString()
+            : null;
+    }
+
+    static string Dot(MemberAccessExpressionSyntax access, string replacement = ".") =>
+        $"{CommentsBefore(access.OperatorToken)}{replacement}{CommentsBefore(access.Name.Identifier)}";
+
+    static string? ArgumentComments(ArgumentSyntax argument)
+    {
+        var before = CommentsBefore(argument.GetFirstToken());
+        return argument.NameColon != null && CommentsBefore(argument.Expression.GetFirstToken()) is { } afterName
+            ? before + afterName : before;
+    }
+
+    string ArgumentValue(ArgumentSyntax argument, string spacing) =>
+        (ArgumentComments(argument) ?? spacing) + Visit(argument.Expression);
+
     string? Matcher(InvocationExpressionSyntax call, SimpleNameSyntax name)
     {
         var args = call.ArgumentList.Arguments;
@@ -40,11 +68,12 @@ sealed partial class LegacyMigration
                     return $"{targetArg}.Is({value} => {value} is {type})";
                 return $"{arg}.IsNotNull";
             case "Is" when args.Count == 1 && first is LambdaExpressionSyntax lambda:
+                var comments = ArgumentComments(args[0]);
                 if (lambda is ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: 2 })
-                    return $"{arg}.IsWithType({first})";
+                    return $"{arg}.IsWithType({comments}{first})";
                 if (slotType != null)
-                    return WrapNarrowedPredicate(targetArg, type, value, lambda);
-                return $"{arg}.Is({first})";
+                    return WrapNarrowedPredicate(targetArg, type, value, lambda, comments);
+                return $"{arg}.Is({comments}{first})";
             case "Is" when args.Count == 2:
                 if (slotType != null)
                     return $"{targetArg}.Is({value} => {value} is {type} {value}_t && {args[1].Expression}.Equals({value}_t, {first}))";
@@ -113,8 +142,9 @@ sealed partial class LegacyMigration
         return null;
     }
 
-    static string WrapNarrowedPredicate(string targetArg, string actualType, string value, LambdaExpressionSyntax lambda)
+    static string WrapNarrowedPredicate(string targetArg, string actualType, string value, LambdaExpressionSyntax lambda, string? comments = null)
     {
+        var start = $"{targetArg}.Is({comments}{value} => {value} is {actualType}";
         var paramName = lambda switch
         {
             SimpleLambdaExpressionSyntax simple => simple.Parameter.Identifier.Text,
@@ -124,12 +154,12 @@ sealed partial class LegacyMigration
         if (paramName != null && lambda.ExpressionBody != null)
         {
             if (lambda.ExpressionBody.IsKind(SyntaxKind.TrueLiteralExpression))
-                return $"{targetArg}.Is({value} => {value} is {actualType})";
+                return $"{start})";
             if (paramName == "_")
-                return $"{targetArg}.Is({value} => {value} is {actualType} && ({lambda.ExpressionBody}))";
-            return $"{targetArg}.Is({value} => {value} is {actualType} {paramName} && ({lambda.ExpressionBody}))";
+                return $"{start} && ({lambda.ExpressionBody}))";
+            return $"{start} {paramName} && ({lambda.ExpressionBody}))";
         }
-        return $"{targetArg}.Is({value} => {value} is {actualType} {value}_t && ((global::System.Func<{actualType}, bool>)({lambda}))({value}_t))";
+        return $"{start} {value}_t && ((global::System.Func<{actualType}, bool>)({lambda}))({value}_t))";
     }
 
     string? Assertion(SeparatedSyntaxList<ArgumentSyntax> args)
@@ -139,7 +169,8 @@ sealed partial class LegacyMigration
     {
         var operation = "AtLeastOnce";
         var values = new List<string>();
-        string? message = null;
+        string? timesComments = null;
+        ArgumentSyntax? message = null;
         foreach (var argument in arguments)
         {
             var expression = argument.Expression;
@@ -177,7 +208,10 @@ sealed partial class LegacyMigration
             }
             else if (model.GetTypeInfo(expression, token).Type?.SpecialType == SpecialType.System_String ||
                 argument.NameColon?.Name.Identifier.ValueText == "failMessage")
-                message = expression.ToString();
+            {
+                message = argument;
+                continue;
+            }
             else if (model.GetTypeInfo(expression, token).Type is { Name: "Times", ContainingNamespace.Name: "Moq" or "Sdk" } ||
                 argument.NameColon?.Name.Identifier.ValueText == "times")
             {
@@ -194,11 +228,17 @@ sealed partial class LegacyMigration
             }
             else
                 return null;
+
+            timesComments = ArgumentComments(argument);
         }
 
+        var args = string.Join(", ", values);
         if (message != null)
-            values.Add(message);
-        return $"{operation}({string.Join(", ", values)})";
+        {
+            var spacing = ArgumentComments(message) ?? (values.Count == 0 ? "" : " ");
+            args += (values.Count == 0 ? "" : ",") + spacing + message.Expression;
+        }
+        return $"{timesComments}.{operation}({args})";
     }
 
     string? TryExactTimesCount(ExpressionSyntax expression)
@@ -236,7 +276,7 @@ sealed partial class LegacyMigration
                 return property == null ? null : $"{property}.Set({Visit(set.Right)})";
             case MemberAccessExpressionSyntax member:
                 var owner = Path(member.Expression, parameter, receiver, false);
-                return owner == null ? null : $"{owner}.{RewriteTypeText(member.Name.ToString())}{(terminal ? ".Get()" : "")}";
+                return owner == null ? null : $"{owner}{Dot(member)}{RewriteTypeText(member.Name.ToString())}{(terminal ? ".Get()" : "")}";
             case ElementAccessExpressionSyntax indexer:
                 var indexed = Path(indexer.Expression, parameter, receiver, false);
                 return indexed == null ? null : $"{indexed}.Item({string.Join(", ", indexer.ArgumentList.Arguments.Select(a => Visit(a)))}){(terminal ? ".Get()" : "")}";
@@ -269,7 +309,7 @@ sealed partial class LegacyMigration
                         return null;
                     method += $"<{string.Join(", ", generic.TypeArguments.Select(FormatMigratedType))}>";
                 }
-                return $"{method}{Arguments(call)}";
+                return $"{method}{CommentsBefore(call.ArgumentList.OpenParenToken)}{Arguments(call)}";
             default:
                 return null;
         }
@@ -339,7 +379,8 @@ sealed partial class LegacyMigration
         if (body == null)
             return null;
 
-        var receiver = Visit(access.Expression)!.ToString();
+        // Setup disappears, so its comments belong before the first typed member.
+        var receiver = Visit(access.Expression) + Dot(access, "");
         var id = access.Name.Identifier.ValueText;
         if (id is "SetupAdd" or "SetupRemove")
         {
@@ -365,17 +406,17 @@ sealed partial class LegacyMigration
                 if (!isZeroArg && !isTypedOneArg)
                     return null;
                 var typeArgs = (stepName as GenericNameSyntax)?.TypeArgumentList?.ToString() ?? "";
-                return $"{ev}.{hook}{typeArgs}{step.ArgumentList}";
+                return ev + SetupStep(step, hook + typeArgs, step.ArgumentList.ToString());
             }
             if (stepId == "Throws")
             {
                 if (step.ArgumentList.Arguments.Count == 1)
                 {
-                    var exExpr = Visit(step.ArgumentList.Arguments[0].Expression)!.ToString();
-                    return $"{ev}.{hook}(() => throw {exExpr})";
+                    var exExpr = ArgumentValue(step.ArgumentList.Arguments[0], " ");
+                    return ev + SetupStep(step, hook, $"(() => throw{exExpr})");
                 }
                 if (step.ArgumentList.Arguments.Count == 0 && stepName is GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } genericThrows)
-                    return $"{ev}.{hook}(() => throw new {genericThrows.TypeArgumentList.Arguments[0]}())";
+                    return ev + SetupStep(step, hook, $"(() => throw new {genericThrows.TypeArgumentList.Arguments[0]}())");
             }
             return null;
         }
@@ -390,12 +431,32 @@ sealed partial class LegacyMigration
             steps.Peek().ArgumentList.Arguments is { Count: 1 } assignment &&
             body is MemberAccessExpressionSyntax && model.GetConstantValue(assignment[0].Expression, token).HasValue &&
             model.GetTypeInfo(body, token).Type is { } type && (type.IsValueType || type.IsSealed) &&
-            assignment[0].Expression is not LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression })
+            assignment[0].Expression is not LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression } &&
+            !HasStepComments(steps.Peek()))
             return $"{Path(body, parameter, receiver, false)} = {assignment[0].Expression}";
 
         if (body is InvocationExpressionSyntax call && call.ArgumentList.Arguments.Any(IsBoundOut))
             return OutSetup(call, path, steps);
 
+        return AppendSetupSteps(path, steps, sequence);
+    }
+
+    static bool HasStepComments(InvocationExpressionSyntax step)
+    {
+        var access = (MemberAccessExpressionSyntax)step.Expression;
+        var span = TextSpan.FromBounds(access.Expression.Span.End, step.Span.End);
+        return step.DescendantTrivia(span).Any(IsComment);
+    }
+
+    static string SetupStep(InvocationExpressionSyntax step, string name, string args, bool then = false)
+    {
+        var access = (MemberAccessExpressionSyntax)step.Expression;
+        var separator = Dot(access, then ? ".Then()." : ".");
+        return $"{separator}{name}{CommentsBefore(step.ArgumentList.OpenParenToken)}{args}";
+    }
+
+    string? AppendSetupSteps(string path, Stack<InvocationExpressionSyntax> steps, bool sequence)
+    {
         var first = true;
         foreach (var step in steps)
         {
@@ -407,51 +468,37 @@ sealed partial class LegacyMigration
             if (name == "ThrowsAsync" && !(step.ArgumentList.Arguments.Count == 1 ||
                 step.ArgumentList.Arguments.Count == 0 && operation is GenericNameSyntax))
                 return null;
-            if (sequence && !first)
-                path += ".Then()";
-            path += FormatSetupStep(operation, name, step, args, sequence);
+
+            // Typed setups already carry the delegate signature. Drop explicit input
+            // types from Callback and Returns, but retain a cast for null/default.
+            if (name == "Pass")
+            {
+                name = "Returns";
+                args = "()";
+            }
+            else if (name is "Throws" or "ThrowsAsync" && sequence && operation is GenericNameSyntax genericThrows &&
+                step.ArgumentList.Arguments.Count == 0)
+            {
+                name = "Throws";
+                args = $"(() => new {genericThrows.TypeArgumentList.Arguments[0]}())";
+            }
+            else if (name == "ThrowsAsync")
+                name = "Throws" + (operation as GenericNameSyntax)?.TypeArgumentList;
+            else if (name is "Returns" or "ReturnsAsync")
+            {
+                name = "Returns";
+                if (operation is GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic &&
+                    step.ArgumentList.Arguments is { Count: 1 } single &&
+                    single[0].Expression.Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression)
+                    args = $"({ArgumentComments(single[0])}({generic.TypeArgumentList.Arguments[0]}){single[0].Expression})";
+            }
+            else if (name != "Callback")
+                name = operation.ToString();
+
+            path += SetupStep(step, name, args, sequence && !first);
             first = false;
         }
         return path;
-    }
-
-    string FormatSetupStep(SimpleNameSyntax operation, string name, InvocationExpressionSyntax step, string args, bool sequence)
-    {
-        if (name == "Pass")
-            return ".Returns()";
-
-        if (name is "Throws" or "ThrowsAsync" && sequence && operation is GenericNameSyntax genericThrows &&
-            step.ArgumentList.Arguments.Count == 0)
-            return $".Throws(() => new {genericThrows.TypeArgumentList.Arguments[0]}())";
-
-        if (name is "ThrowsAsync")
-            return operation is GenericNameSyntax g ? $".Throws{g.TypeArgumentList}{args}" : $".Throws{args}";
-
-        // In Moq 5, typed setups already carry parameter and return types via TDelegate.
-        // Explicit Moq 4 type arguments on .Callback<T1..Tn>(...) and .Returns<T1..Tn>(...)
-        // / .ReturnsAsync<T1..Tn>(...) break Moq 5 overload resolution and must be stripped.
-        if (name is "Callback" && operation is GenericNameSyntax)
-            return $".Callback{args}";
-
-        if (name is "Returns" or "ReturnsAsync")
-        {
-            if (operation is GenericNameSyntax genericReturns)
-            {
-                if (step.ArgumentList.Arguments is { Count: 1 } single &&
-                    single[0].Expression is not LambdaExpressionSyntax &&
-                    genericReturns.TypeArgumentList.Arguments.Count == 1 &&
-                    (single[0].Expression.IsKind(SyntaxKind.NullLiteralExpression) ||
-                     single[0].Expression.IsKind(SyntaxKind.DefaultLiteralExpression)))
-                {
-                    var t = genericReturns.TypeArgumentList.Arguments[0];
-                    return $".Returns(({t}){single[0].Expression})";
-                }
-                return $".Returns{args}";
-            }
-            return $".Returns{args}";
-        }
-
-        return $".{operation}{args}";
     }
 
     bool IsBoundOut(ArgumentSyntax arg) => arg.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) &&
@@ -507,7 +554,8 @@ sealed partial class LegacyMigration
                 assignments.Add($"return {value};");
             }
         }
-        return $"{path}.{(method.ReturnsVoid ? "Callback" : "Returns")}(({string.Join(", ", parameters)}) => {{ {string.Join(" ", assignments)} }})";
+        var args = $"(({string.Join(", ", parameters)}) => {{ {string.Join(" ", assignments)} }})";
+        return path + (method.ReturnsVoid ? ".Callback" + args : SetupStep(steps.Peek(), "Returns", args));
     }
 
     bool IsDefinitelyUnassignedLocal(ExpressionSyntax expression)
@@ -540,16 +588,19 @@ sealed partial class LegacyMigration
         if (body == null || !Add(body))
             return null;
 
-        var configuration = clauses.Count == 1 ? clauses[0] : $"{{ {string.Join("; ", clauses)}; }}";
+        var configuration = clauses.Count == 1 ? clauses[0] : $"{{ {string.Join(";", clauses)}; }}";
         var trailing = string.Concat(args.Skip(1).Select(a => $", {a}"));
-        return $"{Visit(access.Expression)}.Of{(access.Name as GenericNameSyntax)?.TypeArgumentList}({parameter} => {configuration}{trailing})";
+        return $"{Visit(access.Expression)}{Dot(access)}Of{(access.Name as GenericNameSyntax)?.TypeArgumentList}({parameter} => {configuration}{trailing})";
 
-        bool Add(ExpressionSyntax expression)
+        bool Add(ExpressionSyntax expression, string prefix = "")
         {
             if (expression is ParenthesizedExpressionSyntax wrapped)
-                return Add(wrapped.Expression);
+                return Add(wrapped.Expression, prefix + CommentsBefore(wrapped.Expression.GetFirstToken()));
             if (expression is BinaryExpressionSyntax and && and.IsKind(SyntaxKind.LogicalAndExpression))
-                return Add(and.Left) && Add(and.Right);
+            {
+                var comments = CommentsBefore(and.OperatorToken) + CommentsBefore(and.Right.GetFirstToken());
+                return Add(and.Left, prefix) && Add(and.Right, comments.Length == 0 ? " " : comments);
+            }
 
             var value = "true";
             if (expression is BinaryExpressionSyntax equal && equal.IsKind(SyntaxKind.EqualsExpression))
@@ -559,7 +610,7 @@ sealed partial class LegacyMigration
                     i.Identifier.Text == parameter && model.GetSymbolInfo(i, token).Symbol is IParameterSymbol p &&
                     p.DeclaringSyntaxReferences.Any(r => args[0].Span.Contains(r.Span) && r.Span.Start < body!.SpanStart)))
                     return false;
-                value = Visit(equal.Right)!.ToString();
+                value = CommentsBefore(equal.Right.GetFirstToken()) + Visit(equal.Right);
             }
             else if (expression is PrefixUnaryExpressionSyntax negated && negated.IsKind(SyntaxKind.LogicalNotExpression))
             {
@@ -570,7 +621,7 @@ sealed partial class LegacyMigration
             var path = Path(expression, parameter, parameter, true);
             if (path == null)
                 return false;
-            clauses.Add($"{path}.Returns({value})");
+            clauses.Add($"{prefix}{path}.Returns({value})");
             return true;
         }
     }
@@ -620,7 +671,8 @@ sealed partial class LegacyMigration
                 steps.Peek().ArgumentList.Arguments is { Count: 1 } assignment &&
                 model.GetConstantValue(assignment[0].Expression, token).HasValue &&
                 (prop.Type.IsValueType || prop.Type.IsSealed) &&
-                assignment[0].Expression is not LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression })
+                assignment[0].Expression is not LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression } &&
+                !HasStepComments(steps.Peek()))
                 return $"{receiver}.{memberName} = {assignment[0].Expression}";
 
             path = $"{FormatProtectedMember(contract, receiver, memberName, isVerify: false)}.Get()";
@@ -649,23 +701,7 @@ sealed partial class LegacyMigration
             path = FormatProtectedCall(contract, receiver, memberName, formatted, isVerify: false);
         }
 
-        var first = true;
-        foreach (var step in steps)
-        {
-            var operation = ((MemberAccessExpressionSyntax)step.Expression).Name;
-            var name = operation.Identifier.ValueText;
-            var args = Visit(step.ArgumentList)!.ToString();
-            if (name == "ReturnsAsync" && step.ArgumentList.Arguments.Count != 1)
-                return null;
-            if (name == "ThrowsAsync" && !(step.ArgumentList.Arguments.Count == 1 ||
-                step.ArgumentList.Arguments.Count == 0 && operation is GenericNameSyntax))
-                return null;
-            if (sequence && !first)
-                path += ".Then()";
-            path += FormatSetupStep(operation, name, step, args, sequence);
-            first = false;
-        }
-        return path;
+        return AppendSetupSteps(path, steps, sequence);
     }
 
     string? ProtectedVerify(InvocationExpressionSyntax call, MemberAccessExpressionSyntax access, ExpressionSyntax mockReceiver)
@@ -693,7 +729,7 @@ sealed partial class LegacyMigration
         {
             if (ResolveOverridableProperty(contract, memberName, needGetter: true, needSetter: false) == null)
                 return null;
-            return $"{FormatProtectedMember(contract, receiver, memberName, isVerify: true)}.Get().{assertion}";
+            return $"{FormatProtectedMember(contract, receiver, memberName, isVerify: true)}.Get(){assertion}";
         }
 
         if (id == "VerifySet")
@@ -702,7 +738,7 @@ sealed partial class LegacyMigration
                 ResolveOverridableProperty(contract, memberName, needGetter: false, needSetter: true) is not { } prop ||
                 ProtectedArgument(callArgs[0], prop.Type, overloaded: false) is not { } val)
                 return null;
-            return $"{FormatProtectedMember(contract, receiver, memberName, isVerify: true)}.Set({val}).{assertion}";
+            return $"{FormatProtectedMember(contract, receiver, memberName, isVerify: true)}.Set({val}){assertion}";
         }
 
         if (ResolveOverridableMethod(contract, memberName, callArgs, isGenericReturn: access.Name is GenericNameSyntax, isVerify: true, out var overloaded) is not { } method)
@@ -715,7 +751,7 @@ sealed partial class LegacyMigration
                 return null;
             formatted.Add(argText);
         }
-        return $"{FormatProtectedCall(contract, receiver, memberName, formatted, isVerify: true)}.{assertion}";
+        return $"{FormatProtectedCall(contract, receiver, memberName, formatted, isVerify: true)}{assertion}";
     }
 
     bool TryParseProtectedCall(
@@ -959,7 +995,8 @@ sealed partial class LegacyMigration
                 case "IsNotNull":
                     return needsUpcast ? $"{targetArg}.Is({value} => {value} is {type})" : $"{arg}.IsNotNull";
                 case "Is" when args.Count == 1 && first is LambdaExpressionSyntax lambda:
-                    return needsUpcast ? WrapNarrowedPredicate(targetArg, type, value, lambda) : $"{arg}.Is({first})";
+                    var comments = ArgumentComments(args[0]);
+                    return needsUpcast ? WrapNarrowedPredicate(targetArg, type, value, lambda, comments) : $"{arg}.Is({comments}{first})";
                 case "IsRegex":
                     return args.Count == 1 ? $"Arg.Matches({first})"
                         : $"Arg.Matches(new global::System.Text.RegularExpressions.Regex{inv.ArgumentList})";
