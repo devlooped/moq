@@ -442,7 +442,7 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
     public override SyntaxNode? VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
     {
         if (node.Name.Identifier.ValueText == "Invocations" && Legacy(node.Name))
-            return ParseExpression($"{Visit(node.Expression)}.Sdk.Invocations").WithTriviaFrom(node);
+            return ParseExpression($"{Visit(node.Expression)}{Dot(node)}Sdk.Invocations").WithTriviaFrom(node);
 
         if (node.Name.Identifier.ValueText is "Once" or "Never" or "AtLeastOnce" or "AtMostOnce" &&
             node.Parent is not InvocationExpressionSyntax &&
@@ -556,7 +556,7 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
                 if (model.GetSymbolInfo(node, token).Symbol is IMethodSymbol { IsStatic: true, IsExtensionMethod: false } ||
                     model.GetTypeInfo(receiver, token).Type?.Name == "MockRepository")
                     return Reject(node);
-                return Replace($"global::Moq.Verify.Called({Visit(receiver)})");
+                return Replace($"global::Moq{Dot(access!)}Verify.Called({Visit(receiver)})");
             }
             if (args[0].Expression is not LambdaExpressionSyntax)
                 return args.Count == 1 && model.GetSymbolInfo(node, token).Symbol is IMethodSymbol { IsStatic: true }
@@ -565,24 +565,24 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
             if (body == null)
                 return Reject(node);
 
-            var path = Path(body, parameter, $"{Visit(receiver)}.Verify", true);
+            var path = Path(body, parameter, $"{Visit(receiver)}{Dot(access!)}Verify", true);
             var assertion = Assertion(args);
-            return Replace(path == null || assertion == null ? null : $"{path}.{assertion}");
+            return Replace(path == null || assertion == null ? null : path + assertion);
         }
 
         if (id is "VerifyAdd" or "VerifyRemove")
         {
             if (Lambda(args) is not (var evParam, AssignmentExpressionSyntax verifySub))
                 return Reject(node);
-            var evPath = Path(verifySub.Left, evParam, $"{Visit(receiver)}.Verify", false);
+            var evPath = Path(verifySub.Left, evParam, $"{Visit(receiver)}{Dot(access!)}Verify", false);
             var assertion = Assertion(args);
             if (evPath == null || assertion == null)
                 return Reject(node);
             var op = id == "VerifyAdd" ? "Add" : "Remove";
             if (verifySub.Right is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "IsAny" } anyMember } &&
                 Legacy(anyMember.Name))
-                return Replace($"{evPath}.{op}().{assertion}");
-            return Replace($"{evPath}.{op}({Visit(verifySub.Right)}).{assertion}");
+                return Replace($"{evPath}.{op}(){assertion}");
+            return Replace($"{evPath}.{op}({Visit(verifySub.Right)}){assertion}");
         }
 
         if (id is "Of" or "OneOf")
@@ -597,24 +597,27 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
         if (id == "SetupProperty" && args.Count == 2)
         {
             var (p, property) = Lambda(args);
-            var path = property == null ? null : Path(property, p, $"{Visit(receiver)}.Object", false);
-            return Replace(path == null ? null : $"{path} = {Visit(args[1].Expression)}");
+            var path = property == null ? null : Path(property, p, $"{Visit(receiver)}{Dot(access!)}Object", false);
+            return Replace(path == null ? null : $"{path} ={ArgumentValue(args[1], " ")}");
         }
 
         if (id == "Raise" && Lambda(args) is (var eventParam, AssignmentExpressionSyntax subscription))
         {
             var path = Path(subscription.Left, eventParam, Visit(receiver)!.ToString(), false);
-            return Replace(path == null ? null : $"{path}.Raise({string.Join(", ", args.Skip(1).Select(a => Visit(a.Expression)))})");
+            if (path == null)
+                return Reject(node);
+            var values = args.Skip(1).Select((a, i) => ArgumentValue(a, i == 0 ? "" : " "));
+            return Replace($"{path}{Dot(access!)}Raise({string.Join(",", values)})");
         }
 
         if (id == "SetReturnsDefault" && args.Count == 1)
-            return Replace($"{Visit(receiver)}.DefaultValue.Register{(name as GenericNameSyntax)?.TypeArgumentList}(() => {Visit(args[0].Expression)})");
+            return Replace($"{Visit(receiver)}{Dot(access!)}DefaultValue.Register{(name as GenericNameSyntax)?.TypeArgumentList}(() =>{ArgumentValue(args[0], " ")})");
 
         if (id is "ReturnsAsync" && args.Count == 1)
-            return Replace($"{Visit(receiver)}.Returns{Visit(node.ArgumentList)}");
+            return Replace(Visit(receiver) + SetupStep(node, "Returns", Visit(node.ArgumentList)!.ToString()));
 
         if (id is "ThrowsAsync" && (args.Count == 1 || args.Count == 0 && name is GenericNameSyntax))
-            return Replace($"{Visit(receiver)}.Throws{(name as GenericNameSyntax)?.TypeArgumentList}{Visit(node.ArgumentList)}");
+            return Replace(Visit(receiver) + SetupStep(node, $"Throws{(name as GenericNameSyntax)?.TypeArgumentList}", Visit(node.ArgumentList)!.ToString()));
 
         if (id == "As")
         {

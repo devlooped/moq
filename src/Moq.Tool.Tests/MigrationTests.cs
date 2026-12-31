@@ -84,6 +84,217 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task PreservesCommentsBetweenSetupAndReturns()
+    {
+        var source = await CreateProject("Tests");
+        File.WriteAllText(source, """
+            using Moq;
+
+            public interface IService { int Read(string key); }
+
+            class Tests
+            {
+                void Check(Mock<IService> mock)
+                {
+                    mock.Setup(x => x.Read(It.IsAny<string>()))
+                        // Use the key length as the default.
+                        .Returns<string>(key => key.Length);
+                    mock.Setup(x => x.Read("missing"))
+                        // Missing keys have no value.
+                        .Returns(0);
+                }
+            }
+            """);
+
+        var report = await Dotnet(Tool, "migrate", "Tests");
+        Assert.Contains("0 remaining", report);
+        Assert.Contains("""
+                    mock.Read(Arg<string>.Any)
+                        // Use the key length as the default.
+                        .Returns(key => key.Length);
+                    mock.Read("missing")
+                        // Missing keys have no value.
+                        .Returns(0);
+            """, File.ReadAllText(source));
+    }
+
+    [Fact]
+    public async Task PreservesCommentsAtRewrittenOperations()
+    {
+        var source = await CreateProject("Tests");
+        File.WriteAllText(source, Service("""
+                    mock.SetupAdd(m => m.Changed += It.IsAny<EventHandler>())
+                        // Keep the subscription observable.
+                        .Callback(() => { });
+                    mock.SetupRemove(m => m.Changed -= It.IsAny<EventHandler>())
+                        // Fail during removal.
+                        .Throws(new InvalidOperationException());
+                    mock
+                        // Configure the lookup.
+                        .Setup(m => m.Read("a"))
+                        // Observe the call.
+                        .Callback(() => { })
+                        // Return the first result.
+                        .Returns(1);
+                    mock.Verify(m => m.Read("a"),
+                        // Exactly one lookup.
+                        Times.Once(),
+                        // Explain the expected result.
+                        "required");
+                    mock.Setup(m => m.Child
+                        // Read from the child.
+                        .Read("a")).Returns(2);
+                    mock.SetupProperty(m => m.Mode,
+                        // Initial mode.
+                        3);
+                    var other = Mock.Of<IService>(s => s.Mode == 1
+                        // Configure the first lookup.
+                        && s.Read("a") == 1 &&
+                        // Configure the second lookup.
+                        s.Read("b") == 2);
+                    mock.SetupSequence(m => m.Fetch())
+                        // First attempt.
+                        .ReturnsAsync(4)
+                        // Second attempt.
+                        .ThrowsAsync(new InvalidOperationException());
+                    mock.Setup(m => m.Read(
+                        // Match the key.
+                        It.Is<string>(
+                            // Reject empty keys.
+                            key => key.Length > 0)))
+                        .Returns(
+                            // Return the fallback.
+                            4);
+                    mock
+                        // No requests expected.
+                        .Verify(m => m.Fetch(), Times.Never());
+                    mock
+                        // Check all verifiable setups.
+                        .Verify();
+                    mock.Setup(m => m.Mode)
+                        // Override the initial mode.
+                        .Returns(42);
+                    mock.Setup(m => m.Read("x")).
+                        // After the dot.
+                        Returns(6);
+                    mock.Setup(m => m.Read("y"))
+                        .Returns<string>
+                        // Compute the length.
+                        (key => key.Length);
+                    mock.Setup(m => m.Read("z"))
+                        .Returns(7); // Last key.
+                    mock.SetReturnsDefault<int>(
+                        // Default for all integers.
+                        15);
+                    var invocations = mock
+                        // Check the history.
+                        .Invocations;
+                    mock.Raise(m => m.Changed += null,
+                        // Raise without data.
+                        EventArgs.Empty);
+                    mock.Setup(m => m.Read("x"))
+                        .Returns( // Inline return value.
+                            2);
+            """));
+
+        var report = await Dotnet(Tool, "migrate", "Tests");
+        Assert.Contains(", 0 remaining", report);
+        Assert.Equal(Service("""
+                    mock.Changed
+                        // Keep the subscription observable.
+                        .OnSubscribe(() => { });
+                    mock.Changed
+                        // Fail during removal.
+                        .OnUnsubscribe(() => throw new InvalidOperationException());
+                    mock
+                        // Configure the lookup.
+                        .Read("a")
+                        // Observe the call.
+                        .Callback(() => { })
+                        // Return the first result.
+                        .Returns(1);
+                    mock.Verify.Read("a")
+                        // Exactly one lookup.
+                        .Once(
+                        // Explain the expected result.
+                        "required");
+                    mock.Child
+                        // Read from the child.
+                        .Read("a").Returns(2);
+                    mock.Object.Mode =
+                        // Initial mode.
+                        3;
+                    var other = Mock.Of<IService>(s => { s.Mode.Get().Returns(1);
+                        // Configure the first lookup.
+                        s.Read("a").Returns(1);
+                        // Configure the second lookup.
+                        s.Read("b").Returns(2); });
+                    mock.Fetch()
+                        // First attempt.
+                        .Returns(4)
+                        // Second attempt.
+                        .Then().Throws(new InvalidOperationException());
+                    mock.Read(
+                        // Match the key.
+                        Arg<string>.Is(
+                            // Reject empty keys.
+                            key => key.Length > 0)).Returns(
+                            // Return the fallback.
+                            4);
+                    mock
+                        // No requests expected.
+                        .Verify.Fetch().Never();
+                    global::Moq
+                        // Check all verifiable setups.
+                        .Verify.Called(mock);
+                    mock.Mode.Get()
+                        // Override the initial mode.
+                        .Returns(42);
+                    mock.Read("x").
+                        // After the dot.
+                        Returns(6);
+                    mock.Read("y").Returns
+                        // Compute the length.
+                        (key => key.Length);
+                    mock.Read("z").Returns(7); // Last key.
+                    mock.DefaultValue.Register<int>(() =>
+                        // Default for all integers.
+                        15);
+                    var invocations = mock
+                        // Check the history.
+                        .Sdk.Invocations;
+                    mock.Changed.Raise(
+                        // Raise without data.
+                        EventArgs.Empty);
+                    mock.Read("x").Returns( // Inline return value.
+                            2);
+            """), File.ReadAllText(source));
+
+        static string Service(string body) => $$"""
+            using System;
+            using System.Threading.Tasks;
+            using Moq;
+
+            public interface IService
+            {
+                int Read(string key);
+                int Mode { get; set; }
+                IService Child { get; }
+                Task<int> Fetch();
+                event EventHandler Changed;
+            }
+
+            class Tests
+            {
+                void Run(Mock<IService> mock)
+                {
+            {{body}}
+                }
+            }
+            """;
+    }
+
+    [Fact]
     public async Task FixesEmbeddedAttributeWithMoq5EvenWithoutLegacyCalls()
     {
         PackMoq5();

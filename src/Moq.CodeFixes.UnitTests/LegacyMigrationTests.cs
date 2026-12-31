@@ -71,6 +71,7 @@ public class LegacyMigrationTests
     [InlineData("mock.Setup(m => m.Echo(1)).Returns(3);", "mock.Echo<int>(1).Returns(3)")]
     [InlineData("mock.Setup(m => m.Log(It.IsAny<int>())).Returns(1);", "mock.Log(Arg<object>.IsOfType<int>())")]
     [InlineData("mock.Setup(m => m.Mode).Returns(3);", "mock.Mode = 3")]
+    [InlineData("mock.Setup(m => m.Mode) /* fallback */ .Returns(3);", "mock.Mode.Get() /* fallback */ .Returns(3)")]
     [InlineData("mock.SetupGet(m => m.Mode).Returns(() => 3);", "mock.Mode.Get().Returns(() => 3)")]
     [InlineData("mock.SetupSet(m => m.Mode = 4);", "mock.Mode.Set(4)")]
     [InlineData("mock.Setup(m => m[\"key\"]).Returns(4);", "mock.Item(\"key\").Get().Returns(4)")]
