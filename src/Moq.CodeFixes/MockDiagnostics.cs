@@ -12,6 +12,14 @@ namespace Moq.CodeFixes
             DiagnosticSeverity.Error,
             true);
 
+        public static DiagnosticDescriptor PartialEmbeddedAttribute { get; } = new(
+            "MOQ101",
+            "EmbeddedAttribute must be partial",
+            "Add 'partial' to Microsoft.CodeAnalysis.EmbeddedAttribute so it can share Moq 5's declaration",
+            "Migration",
+            DiagnosticSeverity.Error,
+            true);
+
         public static DiagnosticDescriptor SimplifySetup { get; } = new DiagnosticDescriptor(
             "MOQ001",
             ThisAssembly.Strings.SimplifySetup.Title,

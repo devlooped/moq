@@ -30,6 +30,7 @@ ID in the build output or editor, then use the corresponding fix.
 | MOQ010 | Select C# 14 or later for typed members, or use [lambda setups](migration.md). |
 | MOQ011 | Restore compile-time generation or install `Moq.DynamicProxy`. Visual Basic requires the latter. |
 | MOQ015 | Set `LangVersion` to 8 or later. Every C# project that gets Moq needs it, also through another project. |
+| MOQ101 | Moq 5 supplies a partial `Microsoft.CodeAnalysis.EmbeddedAttribute`. Apply **Add partial keyword** to your declaration to resolve CS0260. |
 
 See [proxy options](generation.md) for the relationship between language
 version, package selection and source generation.

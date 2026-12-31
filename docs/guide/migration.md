@@ -16,6 +16,10 @@ them. Pass a solution, project or directory to limit the scope. Without a path
 the tool processes all solutions in the current directory. It rewrites C#
 source and leaves package versions and project settings to you.
 
+If your project declares `Microsoft.CodeAnalysis.EmbeddedAttribute`, the tool
+adds `partial` so it can share Moq 5's declaration. You can also apply
+**Add partial keyword** in the editor when [MOQ101](diagnostics.md) appears.
+
 The tool exits with code `0` when no migration diagnostics remain. If any
 require manual changes, it lists their locations and exits with code `2`.
 If an input fails, the tool exits with code `1` and the remaining count is

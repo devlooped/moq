@@ -9,6 +9,12 @@ public class MigrationTests : IDisposable
 {
     static readonly string Tool = Metadata("ToolPath");
 
+    const string AttributeSource = """
+        namespace Microsoft.CodeAnalysis;
+
+        internal sealed class EmbeddedAttribute : System.Attribute { }
+        """;
+
     const string Legacy = """
         using Moq;
 
@@ -59,16 +65,36 @@ public class MigrationTests : IDisposable
     {
         var source = await CreateProject("Tests");
         var project = Path.Combine("Tests", "Tests.csproj");
+        var attribute = Path.Combine(directory.FullName, "Tests", "EmbeddedAttribute.cs");
+        File.WriteAllText(attribute, AttributeSource);
 
         var preview = await Dotnet(Tool, "migrate", project, "--verbose", "--dry-run");
         Assert.Contains("Would migrate", preview);
         Assert.Contains("ServiceTests.cs", preview);
+        Assert.Contains("EmbeddedAttribute.cs", preview);
         Assert.Equal(Legacy, File.ReadAllText(source));
+        Assert.Equal(AttributeSource, File.ReadAllText(attribute));
 
         var report = await Dotnet(Tool, project);
         Assert.Contains("Migrated", report);
         Assert.DoesNotContain("MOQ100", report);
+        Assert.Contains("2 files, 5 fixes applied, 0 remaining", report);
+        Assert.Equal(AttributeSource.Replace("sealed class", "sealed partial class"), File.ReadAllText(attribute));
         AssertMigrated(source);
+    }
+
+    [Fact]
+    public async Task FixesEmbeddedAttributeWithMoq5EvenWithoutLegacyCalls()
+    {
+        PackMoq5();
+        var project = WriteProject("Tests", """<PackageReference Include="Moq" Version="5.0.0-fixture" />""", "", AttributeSource);
+        await Dotnet("restore", project, "-p:NuGetAudit=false");
+
+        var report = await Dotnet(Tool, "migrate", project);
+        Assert.Contains("1 file, 1 fix applied, 0 remaining", report);
+        Assert.Equal(AttributeSource.Replace("sealed class", "sealed partial class"),
+            File.ReadAllText(Path.ChangeExtension(project, ".cs")));
+        Assert.Contains("0 files, 0 fixes applied, 0 remaining", await Dotnet(Tool, "migrate", project));
     }
 
     [Fact]
