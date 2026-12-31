@@ -126,6 +126,8 @@ namespace Moq.CodeAnalysis
                 typeof(CSharpCompilationOptions).GetProperty("MemorySafetyRulesVersion");
 
             readonly HashSet<INamedTypeSymbol> delegateInterfaces;
+            readonly bool hasObsoleteDiagnosticId;
+            readonly bool hasObsoleteUrlFormat;
 
             public RenderContext(Compilation compilation, INamedTypeSymbol mockType, bool indexers)
             {
@@ -139,6 +141,9 @@ namespace Moq.CodeAnalysis
                 UseUpdatedMemorySafetyRules = memorySafetyRulesVersion?.GetValue(compilation.Options) is { } version && (int)version >= 2;
                 Indexers = indexers;
                 Reserved = GetReserved(compilation, mockType);
+                var obsoleteAttribute = compilation.GetTypeByMetadataName("System.ObsoleteAttribute");
+                hasObsoleteDiagnosticId = HasAccessibleSettableProperty(obsoleteAttribute, "DiagnosticId");
+                hasObsoleteUrlFormat = HasAccessibleSettableProperty(obsoleteAttribute, "UrlFormat");
                 delegateInterfaces = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
                 var multicast = compilation.GetSpecialType(SpecialType.System_MulticastDelegate);
                 if (multicast is not null)
@@ -179,6 +184,23 @@ namespace Moq.CodeAnalysis
             public ConcurrentDictionary<IAssemblySymbol, string> AssemblyNames { get; } = new(SymbolEqualityComparer.Default);
 
             public ConcurrentDictionary<ITypeSymbol, bool> RecursiveTypes { get; } = new(SymbolEqualityComparer.Default);
+
+            public ConcurrentDictionary<ITypeSymbol, ImmutableArray<string>> ObsoleteDiagnosticIds { get; } = new(SymbolEqualityComparer.Default);
+
+            public bool SupportsObsoleteNamedArgument(string name) => name switch
+            {
+                "DiagnosticId" => hasObsoleteDiagnosticId,
+                "UrlFormat" => hasObsoleteUrlFormat,
+                _ => false,
+            };
+
+            public ImmutableArray<string> GetObsoleteDiagnosticIds(ITypeSymbol type)
+            {
+                if (FastSpecialType(type, includeNullability: false) is not null)
+                    return ImmutableArray<string>.Empty;
+
+                return ObsoleteDiagnosticIds.GetOrAdd(type, static t => CollectObsoleteDiagnosticIds(t));
+            }
 
             /// <summary>
             /// Whether the setup of a member that returns <paramref name="type"/> is also a mock of it.
@@ -491,6 +513,8 @@ namespace Moq.CodeAnalysis
             StringBuilder? unaryFields;
             StringBuilder? accessors;
             Dictionary<IMethodSymbol, string>? accessorNames;
+            SortedSet<string>? obsoleteDiagnosticIds;
+            bool disableAllWarnings;
             int unaryIndex;
             string self;
             string file = "__file";
@@ -531,6 +555,8 @@ namespace Moq.CodeAnalysis
                 source = pool.Source;
                 scratch = pool.Scratch;
                 self = "mock";
+                obsoleteDiagnosticIds = null;
+                disableAllWarnings = false;
                 needsPriority = false;
                 verify = false;
                 qualified = false;
@@ -558,6 +584,8 @@ namespace Moq.CodeAnalysis
                     usesPriority = false;
                     return null;
                 }
+
+                RecordTypeObsolete(type);
 
                 // The receiver parameter is in scope for all extension members, so it can't clash with any of their parameters.
                 self = paramNames != null && paramNames.Contains("mock")
@@ -600,15 +628,10 @@ namespace Moq.CodeAnalysis
                         continue;
                     }
 
-                    // Members inherited from other types are invoked through a cast to avoid ambiguities and hiding.
-                    var cast = type.TypeKind == TypeKind.Delegate || SymbolEqualityComparer.Default.Equals(member.ContainingType, type)
-                        ? null
-                        : ctx.FormatType(member.ContainingType);
-
                     switch (member)
                     {
                         case IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.DelegateInvoke } method when IsSupportedMethod(method):
-                            var methodPlan = new MethodPlan(method, cast, obsolete, HasParamsArray(method.Parameters));
+                            var methodPlan = new MethodPlan(method, GetCast(method), obsolete, HasParamsArray(method.Parameters));
                             RecordArity(method.Name, method.Parameters.Length, methodPlan.HasParamsArray);
                             var methodReserved = TryReserve(methodPlan);
                             if (methodReserved)
@@ -621,7 +644,7 @@ namespace Moq.CodeAnalysis
                                 GetGroup(ref unreachable, method).Methods.Add(methodPlan);
                             break;
                         case IPropertySymbol { IsIndexer: false } property when IsSupportedProperty(property, ref obsolete):
-                            var propertyPlan = new PropertyPlan(property, cast, obsolete);
+                            var propertyPlan = new PropertyPlan(property, GetCast(property), obsolete);
                             var propertyReserved = TryReserve(propertyPlan);
                             if (propertyReserved)
                             {
@@ -633,7 +656,7 @@ namespace Moq.CodeAnalysis
                                 GetGroup(ref unreachable, property).Properties.Add(propertyPlan);
                             break;
                         case IPropertySymbol { IsIndexer: true } property when IsSupportedProperty(property, ref obsolete):
-                            var indexerPlan = new IndexerPlan(property, cast, obsolete, HasParamsArray(property.Parameters));
+                            var indexerPlan = new IndexerPlan(property, GetCast(property), obsolete, HasParamsArray(property.Parameters));
                             RecordArity(property.MetadataName, property.Parameters.Length, indexerPlan.HasParamsArray);
                             if (TryReserve(indexerPlan))
                             {
@@ -695,8 +718,9 @@ namespace Moq.CodeAnalysis
 
                 source
                     .Append("// <auto-generated/>\n")
-                    .Append("#nullable enable\n")
-                    .Append("#pragma warning disable CS0612, CS0618\n")
+                    .Append("#nullable enable\n");
+                AppendPragmaWarningDisable(source);
+                source
                     .Append('\n')
                     .Append("namespace Moq\n")
                     .Append("{\n");
@@ -771,7 +795,7 @@ namespace Moq.CodeAnalysis
 
             MemberGroup GetGroup(ref SortedDictionary<string, MemberGroup>? groups, ISymbol member)
             {
-                var receiverType = ctx.FormatType(member.ContainingType);
+                var receiverType = FormatType(member.ContainingType);
                 if (!(groups ??= new SortedDictionary<string, MemberGroup>(StringComparer.Ordinal)).TryGetValue(receiverType, out var group))
                 {
                     var key = member.ContainingType.ToDisplayString(keyFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
@@ -1164,13 +1188,13 @@ namespace Moq.CodeAnalysis
                 {
                     if (i > 0)
                         members.Append(", ");
-                    members.Append("default(").Append(ctx.FormatType(parameters[i].Type)).Append(")!");
+                    members.Append("default(").Append(FormatType(parameters[i].Type)).Append(")!");
                 }
 
                 members.Append(')');
                 for (var i = 0; i < parameters.Length; i++)
                 {
-                    var matcherType = parameters[i].Type.TypeKind == TypeKind.Dynamic ? "object" : ctx.FormatType(parameters[i].Type);
+                    var matcherType = parameters[i].Type.TypeKind == TypeKind.Dynamic ? "object" : FormatType(parameters[i].Type);
                     members.Append(", global::Moq.Sdk.AnyMatcher<").Append(matcherType).Append(">.Default");
                 }
 
@@ -1220,7 +1244,7 @@ namespace Moq.CodeAnalysis
                     if (!verify)
                     {
                         unaryFields ??= new StringBuilder();
-                        var descriptor = Alias("global::Moq.Sdk.UnaryMethod<" + ctx.FormatType(input.Type) + ", " + ctx.FormatType(method.ReturnType) + ">");
+                        var descriptor = Alias("global::Moq.Sdk.UnaryMethod<" + FormatType(input.Type) + ", " + FormatType(method.ReturnType) + ">");
                         unaryFields.Append("        static readonly ").Append(descriptor)
                             .Append(' ').Append(field).Append(" = new(typeof(").Append(Alias(typeName)).Append("), \"")
                             .Append(method.Name).Append("\", static (target, value) => ");
@@ -1291,7 +1315,7 @@ namespace Moq.CodeAnalysis
             {
                 if (verify)
                 {
-                    var result = method.ReturnsVoid ? null : ctx.FormatVerified(method.ReturnType);
+                    var result = method.ReturnsVoid ? null : FormatVerified(method.ReturnType);
                     capture = Factory + ".Verify<" + typeName + (result == null ? "" : ", " + result) + ">(" + self + ", \"" + method.Name + "\", ";
                     return result == null ? Verification : Verification + "<" + result + ">";
                 }
@@ -1300,7 +1324,7 @@ namespace Moq.CodeAnalysis
                 var signature = SetupArguments(method, typeParameters, constraints);
                 if (!method.ReturnsVoid && ctx.RecursiveTaskResult(method.ReturnType) is { } taskResult)
                 {
-                    var taskArguments = "<" + signature + ", " + ctx.FormatType(taskResult) + ">";
+                    var taskArguments = "<" + signature + ", " + FormatType(taskResult) + ">";
                     capture = Factory + ".RecursiveTaskCapture" + taskArguments + "(" + self + ", ";
                     return "global::Moq.IRecursiveTaskSetup" + taskArguments;
                 }
@@ -1371,7 +1395,13 @@ namespace Moq.CodeAnalysis
                         owners.Push(owner);
 
                     var parameters = owners.SelectMany(t => t.TypeParameters).ToImmutableArray();
-                    var arguments = owners.SelectMany(t => t.TypeArguments).Select(ctx.FormatType);
+                    var arguments = new List<string>(parameters.Length);
+                    foreach (var owner in owners)
+                    {
+                        var typeArgs = owner.TypeArguments;
+                        for (var i = 0; i < typeArgs.Length; i++)
+                            arguments.Add(FormatType(typeArgs[i]));
+                    }
                     accessors.Append(indent).Append("internal static class ").Append(name)
                         .Append(FormatTypeParameters(parameters)).Append(RenderConstraints(parameters)).Append("\n        {\n");
                     call += "<" + string.Join(", ", arguments) + ">.Invoke";
@@ -1384,10 +1414,10 @@ namespace Moq.CodeAnalysis
                     .Append("global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = \"")
                     .Append(method.MetadataName).Append("\")]\n")
                     .Append(indent).Append(ctx.UseUpdatedMemorySafetyRules ? "internal static safe extern " : "internal static extern ")
-                    .Append(ctx.FormatType(method.ReturnType)).Append(' ').Append(name);
+                    .Append(FormatType(method.ReturnType)).Append(' ').Append(name);
                 if (method.IsGenericMethod)
                     accessors.Append(FormatTypeParameters(method.TypeParameters));
-                accessors.Append('(').Append(ctx.FormatType(method.ContainingType)).Append(" target");
+                accessors.Append('(').Append(FormatType(method.ContainingType)).Append(" target");
                 for (var i = 0; i < method.Parameters.Length; i++)
                 {
                     accessors.Append(", ");
@@ -1437,7 +1467,7 @@ namespace Moq.CodeAnalysis
                     var escaped = Escape(p.Name);
                     if (i == predSlot0 || i == predSlot1)
                     {
-                        var predicate = PredicateType + "<" + ctx.FormatType(p.Type) + ">";
+                        var predicate = PredicateType + "<" + FormatType(p.Type) + ">";
                         members.Append(method.IsGenericMethod ? predicate : Alias(predicate)).Append(' ').Append(escaped);
                     }
                     else
@@ -1463,7 +1493,7 @@ namespace Moq.CodeAnalysis
                     var escaped = Escape(p.Name);
                     if (i == predSlot0 || i == predSlot1)
                     {
-                        var arg = ArgType + "<" + ctx.FormatType(p.Type) + ">";
+                        var arg = ArgType + "<" + FormatType(p.Type) + ">";
                         members.Append(method.IsGenericMethod ? arg : Alias(arg)).Append(".Is(").Append(escaped).Append(')');
                     }
                     else
@@ -1671,10 +1701,13 @@ namespace Moq.CodeAnalysis
             void RenderProperty(PropertyPlan plan)
             {
                 var property = plan.Property;
-                var value = ctx.FormatType(property.Type);
+                var value = FormatType(property.Type);
                 var escapedName = Escape(property.Name);
                 var getter = "global::System.Func<" + value + ">";
-                var setter = CanSet(property, out _) ? "global::System.Action<" + value + ">" : null;
+                RecordObsolete(FindObsolete(access.Getter(property)));
+                var setter = CanSet(property, out var setterObsolete) ? "global::System.Action<" + value + ">" : null;
+                if (setter != null)
+                    RecordObsolete(setterObsolete);
                 var assignable = IsAssignable(property);
 
                 AppendDocs(property, verify ? "Verifies calls to the <c>" : "Sets up the <c>", "</c> property.", plan.Obsolete);
@@ -1725,7 +1758,7 @@ namespace Moq.CodeAnalysis
             /// </summary>
             string GetPropertyType(IPropertySymbol property, string getter, string? setter, bool assignable, out string open)
             {
-                var value = verify ? ctx.FormatVerified(property.Type) : ctx.FormatResult(property.Type);
+                var value = verify ? FormatVerified(property.Type) : FormatResult(property.Type);
                 var target = ">(" + self + ", " + (property.IsIndexer ? LocationArgument : "") + "\"" + property.MetadataName + "\", ";
                 if (verify)
                 {
@@ -1736,7 +1769,7 @@ namespace Moq.CodeAnalysis
                 var taskResult = ctx.RecursiveTaskResult(property.Type);
                 var recursive = taskResult != null || ctx.IsRecursive(property.Type);
                 var arguments = getter + ", " + (setter == null ? "" : setter + ", ") + value +
-                    (taskResult == null ? "" : ", " + ctx.FormatType(taskResult));
+                    (taskResult == null ? "" : ", " + FormatType(taskResult));
                 var type = (taskResult != null
                     ? assignable ? "global::Moq.TaskPropertyValue" : "global::Moq.IRecursiveTaskPropertySetup"
                     : assignable ? PropertyValue : recursive ? RecursivePropertySetup : PropertySetup) + "<" + arguments + ">";
@@ -1751,19 +1784,22 @@ namespace Moq.CodeAnalysis
                 var parameters = property.Parameters;
                 var name = property.MetadataName;
                 caller = ctx.HasLocations && !verify && maxArity[name] == parameters.Length;
-                var value = ctx.FormatType(property.Type);
+                var value = FormatType(property.Type);
 
                 scratch.Clear();
                 for (var i = 0; i < parameters.Length; i++)
                 {
                     if (i > 0)
                         scratch.Append(", ");
-                    scratch.Append(ctx.FormatType(parameters[i].Type));
+                    scratch.Append(FormatType(parameters[i].Type));
                 }
 
                 var keys = scratch.ToString();
                 var getter = "global::System.Func<" + keys + ", " + value + ">";
-                var setter = CanSet(property, out _) ? "global::System.Action<" + keys + ", " + value + ">" : null;
+                RecordObsolete(FindObsolete(access.Getter(property)));
+                var setter = CanSet(property, out var setterObsolete) ? "global::System.Action<" + keys + ", " + value + ">" : null;
+                if (setter != null)
+                    RecordObsolete(setterObsolete);
 
                 EmitIndexerMember(plan, name, getter, setter, value, expandParams: plan.HasParamsArray, requireAllParameters: false);
 
@@ -1909,7 +1945,7 @@ namespace Moq.CodeAnalysis
             void RenderEvent(EventPlan plan)
             {
                 var @event = plan.Event;
-                var handler = ctx.FormatType(@event.Type);
+                var handler = FormatType(@event.Type);
                 var handleType = Alias(verify ? "global::Moq.VerificationEvent<" + handler + ">" : GetEventHandleType(@event));
                 var escapedName = Escape(@event.Name);
 
@@ -1931,6 +1967,8 @@ namespace Moq.CodeAnalysis
                     return;
                 }
 
+                RecordObsolete(FindObsolete(@event.AddMethod));
+                RecordObsolete(FindObsolete(@event.RemoveMethod));
                 members.Append("=> ").Append(Factory).Append(".VerifyEvent<").Append(typeName).Append(", ")
                     .Append(handler).Append(">(").Append(self).Append(", \"").Append(@event.Name).Append('"');
                 AppendEventAccessor(@event.AddMethod!, escapedName, " += ");
@@ -1946,7 +1984,7 @@ namespace Moq.CodeAnalysis
                 else
                 {
                     AppendCast(members, "target", SymbolEqualityComparer.Default.Equals(method.ContainingType, type)
-                        ? null : ctx.FormatType(method.ContainingType));
+                        ? null : FormatType(method.ContainingType));
                     members.Append('.').Append(escapedName).Append(operation).Append("handler");
                 }
             }
@@ -1965,7 +2003,7 @@ namespace Moq.CodeAnalysis
                         if (ctx.FormatKey(invokeParams[1].Type) == "global::System.EventArgs")
                             return "global::Moq.MockEvent";
 
-                        return "global::Moq.MockEvent<" + ctx.FormatType(invokeParams[1].Type) + ">";
+                        return "global::Moq.MockEvent<" + FormatType(invokeParams[1].Type) + ">";
                     }
 
                     if (invokeParams.Length <= 4)
@@ -1991,7 +2029,7 @@ namespace Moq.CodeAnalysis
                             {
                                 if (i > 0)
                                     scratch.Append(", ");
-                                scratch.Append(ctx.FormatType(invokeParams[i].Type));
+                                scratch.Append(FormatType(invokeParams[i].Type));
                             }
 
                             scratch.Append('>');
@@ -2012,7 +2050,7 @@ namespace Moq.CodeAnalysis
                 if (setupArguments.TryGetValue(method, out var arguments))
                     return arguments;
 
-                var result = method.ReturnsVoid ? null : ctx.FormatType(method.ReturnType);
+                var result = method.ReturnsVoid ? null : FormatType(method.ReturnType);
                 var parameters = method.Parameters;
                 string signature;
 
@@ -2034,7 +2072,7 @@ namespace Moq.CodeAnalysis
                         {
                             if (i > 0)
                                 scratch.Append(", ");
-                            scratch.Append(ctx.FormatType(parameters[i].Type));
+                            scratch.Append(FormatType(parameters[i].Type));
                         }
 
                         if (result != null)
@@ -2057,7 +2095,7 @@ namespace Moq.CodeAnalysis
                     AppendEscapedXml(delegates, ctx.FormatDoc(method));
                     delegates.Append("</c>.\n")
                         .Append("            /// </summary>\n")
-                        .Append("            public delegate ").Append(ctx.FormatType(method.ReturnType)).Append(' ').Append(escaped).Append(typeParameters)
+                        .Append("            public delegate ").Append(FormatType(method.ReturnType)).Append(' ').Append(escaped).Append(typeParameters)
                         .Append('(');
                     for (var i = 0; i < parameters.Length; i++)
                     {
@@ -2071,7 +2109,7 @@ namespace Moq.CodeAnalysis
                     signature = "global::Moq." + ClassName + "." + delegatesClass + "." + escaped + typeParameters;
                 }
 
-                arguments = result == null ? signature : signature + ", " + ctx.FormatResult(method.ReturnType);
+                arguments = result == null ? signature : signature + ", " + FormatResult(method.ReturnType);
                 setupArguments.Add(method, arguments);
                 return arguments;
             }
@@ -2111,7 +2149,7 @@ namespace Moq.CodeAnalysis
             {
                 if (parameter.RefKind == RefKind.Out)
                 {
-                    sb.Append(indent).Append(ctx.FormatType(parameter.Type)).Append(' ').Append(localName).Append(" = default!;\n");
+                    sb.Append(indent).Append(FormatType(parameter.Type)).Append(' ').Append(localName).Append(" = default!;\n");
                     return;
                 }
 
@@ -2146,7 +2184,7 @@ namespace Moq.CodeAnalysis
             {
                 if (parameter.RefKind == RefKind.Out)
                 {
-                    sb.Append(Factory).Append(".Out<").Append(ctx.FormatType(parameter.Type)).Append(">()");
+                    sb.Append(Factory).Append(".Out<").Append(FormatType(parameter.Type)).Append(">()");
                 }
                 else if (isParamsArray)
                 {
@@ -2180,17 +2218,100 @@ namespace Moq.CodeAnalysis
 
                 if (obsolete != null)
                 {
+                    RecordObsolete(obsolete);
                     members.Append("            [global::System.Obsolete(");
+                    var wrote = false;
                     var args = obsolete.ConstructorArguments;
                     for (var i = 0; i < args.Length; i++)
                     {
-                        if (i > 0)
+                        if (wrote)
                             members.Append(", ");
                         members.Append(args[i].ToCSharpString());
+                        wrote = true;
+                    }
+
+                    var named = obsolete.NamedArguments;
+                    for (var i = 0; i < named.Length; i++)
+                    {
+                        var argument = named[i];
+                        if (!ctx.SupportsObsoleteNamedArgument(argument.Key))
+                            continue;
+
+                        if (wrote)
+                            members.Append(", ");
+                        members.Append(argument.Key).Append(" = ").Append(argument.Value.ToCSharpString());
+                        wrote = true;
                     }
 
                     members.Append(")]\n");
                 }
+            }
+
+            // Members inherited from other types are invoked through a cast to avoid ambiguities and hiding.
+            string? GetCast(ISymbol member)
+                => type.TypeKind == TypeKind.Delegate || SymbolEqualityComparer.Default.Equals(member.ContainingType, type)
+                    ? null
+                    : FormatType(member.ContainingType);
+
+            string FormatType(ITypeSymbol symbol)
+            {
+                RecordTypeObsolete(symbol);
+                return ctx.FormatType(symbol);
+            }
+
+            string FormatResult(ITypeSymbol symbol)
+            {
+                RecordTypeObsolete(symbol);
+                return ctx.FormatResult(symbol);
+            }
+
+            string FormatVerified(ITypeSymbol symbol)
+            {
+                RecordTypeObsolete(symbol);
+                return ctx.FormatVerified(symbol);
+            }
+
+            void RecordObsolete(AttributeData? obsolete)
+            {
+                if (GetObsoleteDiagnosticId(obsolete) is { } id)
+                    RecordObsoleteDiagnosticId(id);
+            }
+
+            void RecordTypeObsolete(ITypeSymbol symbol)
+            {
+                var ids = ctx.GetObsoleteDiagnosticIds(symbol);
+                for (var i = 0; i < ids.Length; i++)
+                    RecordObsoleteDiagnosticId(ids[i]);
+            }
+
+            void RecordObsoleteDiagnosticId(string id)
+            {
+                if (string.Equals(id, "CS0612", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(id, "CS0618", StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                if (IsValidPragmaDiagnosticId(id))
+                    (obsoleteDiagnosticIds ??= new SortedSet<string>(StringComparer.Ordinal)).Add(id);
+                else
+                    disableAllWarnings = true;
+            }
+
+            void AppendPragmaWarningDisable(StringBuilder sb)
+            {
+                if (disableAllWarnings)
+                {
+                    sb.Append("#pragma warning disable\n");
+                    return;
+                }
+
+                sb.Append("#pragma warning disable CS0612, CS0618");
+                if (obsoleteDiagnosticIds != null)
+                {
+                    foreach (var id in obsoleteDiagnosticIds)
+                        sb.Append(", ").Append(id);
+                }
+
+                sb.Append('\n');
             }
 
             bool IsAccessible(ISymbol member) => access.Classify(member) != MemberAccess.None;
@@ -2364,7 +2485,7 @@ namespace Moq.CodeAnalysis
                         t.SpecialType is not (SpecialType.System_Object or SpecialType.System_Enum or
                             SpecialType.System_Delegate or SpecialType.System_MulticastDelegate));
                     if (baseClass != null)
-                        AppendConstraint(ctx.FormatType(baseClass));
+                        AppendConstraint(FormatType(baseClass));
                     else if (tp.HasReferenceTypeConstraint)
                         AppendConstraint(tp.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.Annotated ? "class?" : "class");
                     else if (tp.HasUnmanagedTypeConstraint)
@@ -2378,7 +2499,7 @@ namespace Moq.CodeAnalysis
                     {
                         var type = constraintTypes[c];
                         if (type.SpecialType != SpecialType.System_Object && !SymbolEqualityComparer.Default.Equals(type, baseClass))
-                            AppendConstraint(ctx.FormatType(type));
+                            AppendConstraint(FormatType(type));
                     }
 
                     if (tp.HasConstructorConstraint && !tp.HasValueTypeConstraint)
@@ -2395,7 +2516,7 @@ namespace Moq.CodeAnalysis
             {
                 if (isParamsArray && parameter.Type is IArrayTypeSymbol { IsSZArray: true } array)
                 {
-                    sb.Append("params ").Append(ArgType).Append('<').Append(ctx.FormatType(array.ElementType)).Append(">[]");
+                    sb.Append("params ").Append(ArgType).Append('<').Append(FormatType(array.ElementType)).Append(">[]");
                     if (parameter.Type.NullableAnnotation == NullableAnnotation.Annotated)
                         sb.Append('?');
                     sb.Append(' ').Append(name);
@@ -2424,11 +2545,11 @@ namespace Moq.CodeAnalysis
 
                 if (parameter.RefKind == RefKind.Out)
                 {
-                    sb.Append(ctx.FormatType(parameter.Type)).Append(' ').Append(name);
+                    sb.Append(FormatType(parameter.Type)).Append(' ').Append(name);
                     return;
                 }
 
-                var arg = ArgType + "<" + ctx.FormatType(parameter.Type) + ">";
+                var arg = ArgType + "<" + FormatType(parameter.Type) + ">";
                 sb.Append(parameter.ContainingSymbol is IMethodSymbol { IsGenericMethod: true } ? arg : Alias(arg)).Append(' ').Append(name);
 
                 if (withDefault && parameter.HasExplicitDefaultValue)
@@ -2459,7 +2580,7 @@ namespace Moq.CodeAnalysis
                         break;
                 }
 
-                sb.Append(ctx.FormatType(parameter.Type)).Append(' ').Append(name);
+                sb.Append(FormatType(parameter.Type)).Append(' ').Append(name);
 
                 if (withDefault && parameter.HasExplicitDefaultValue)
                 {
@@ -2477,7 +2598,7 @@ namespace Moq.CodeAnalysis
                     return;
                 }
 
-                var paramType = ctx.FormatType(parameter.Type);
+                var paramType = FormatType(parameter.Type);
                 sb.Append('(').Append(paramType).Append(")(");
                 switch (defaultValue)
                 {
@@ -2610,6 +2731,78 @@ namespace Moq.CodeAnalysis
             }
 
             return null;
+        }
+
+        static string? GetObsoleteDiagnosticId(AttributeData? attribute)
+        {
+            if (attribute is null || IsObsoleteError(attribute))
+                return null;
+
+            var named = attribute.NamedArguments;
+            for (var i = 0; i < named.Length; i++)
+            {
+                if (named[i].Key == "DiagnosticId" &&
+                    named[i].Value.Value is string id &&
+                    !string.IsNullOrEmpty(id))
+                {
+                    return id;
+                }
+            }
+
+            return null;
+        }
+
+        static bool IsValidPragmaDiagnosticId(string id)
+            => SyntaxFacts.IsValidIdentifier(id) && SyntaxFacts.GetKeywordKind(id) == SyntaxKind.None;
+
+        static ImmutableArray<string> CollectObsoleteDiagnosticIds(ITypeSymbol type)
+        {
+            ImmutableArray<string>.Builder? ids = null;
+            Collect(type, ref ids);
+            return ids?.ToImmutable() ?? ImmutableArray<string>.Empty;
+
+            static void Collect(ITypeSymbol current, ref ImmutableArray<string>.Builder? ids)
+            {
+                switch (current)
+                {
+                    case IArrayTypeSymbol array:
+                        Collect(array.ElementType, ref ids);
+                        break;
+                    case IPointerTypeSymbol pointer:
+                        Collect(pointer.PointedAtType, ref ids);
+                        break;
+                    case INamedTypeSymbol named:
+                        if (GetObsoleteDiagnosticId(FindObsolete(named)) is { } id)
+                            (ids ??= ImmutableArray.CreateBuilder<string>()).Add(id);
+
+                        if (named.ContainingType != null)
+                            Collect(named.ContainingType, ref ids);
+
+                        if (named.IsGenericType)
+                        {
+                            var args = named.TypeArguments;
+                            for (var i = 0; i < args.Length; i++)
+                                Collect(args[i], ref ids);
+                        }
+
+                        break;
+                }
+            }
+        }
+
+        static bool HasAccessibleSettableProperty(INamedTypeSymbol? type, string name)
+        {
+            if (type == null)
+                return false;
+
+            var members = type.GetMembers(name);
+            for (var i = 0; i < members.Length; i++)
+            {
+                if (members[i] is IPropertySymbol { SetMethod: { DeclaredAccessibility: Accessibility.Public } })
+                    return true;
+            }
+
+            return false;
         }
 
         /// <summary>
