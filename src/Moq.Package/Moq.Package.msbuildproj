@@ -9,13 +9,9 @@
         <RuntimeIdentifier>any</RuntimeIdentifier>
     </PropertyGroup>
     <ItemGroup>
-        <Content Include="*.cs" Exclude="Mock.StaticFactory.*;EmbeddedAttribute.cs" CodeLanguage="cs" TargetFramework="netstandard2.0" BuildAction="Compile" />
-        <Content Include="*.vb" Exclude="Mock.StaticFactory.*" CodeLanguage="vb" TargetFramework="netstandard2.0" BuildAction="Compile" />
-        <None Include="EmbeddedAttribute.cs" PackFolder="build\netstandard2.0" />
-        <None Include="Mock.StaticFactory.*" PackFolder="build\netstandard2.0" />
-        <None Include="Moq.props" PackFolder="build\netstandard2.0" />
-        <None Include="Moq.targets" PackFolder="build\netstandard2.0" />
-        <PackageFile Include="@(None)" Exclude="skills\**" PackFolder="buildTransitive\netstandard2.0" />
+        <!-- Moq.targets compiles the sources. Content files would only reach the projects that reference the package directly. -->
+        <None Update="*.cs;*.vb;*.props;*.targets" PackFolder="build\netstandard2.0" />
+        <PackageFile Include="*.cs;*.vb;*.props;*.targets" PackFolder="buildTransitive\netstandard2.0" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="NuGetizer" Version="1.6.1" Visible="false" />

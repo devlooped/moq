@@ -49,23 +49,25 @@
     </ItemGroup>
   </Target>
 
-  <!-- Transitive consumers run the generators even when NuGet omits the Mock content files. -->
-  <ItemGroup Condition="'$(Language)' == 'C#'">
-    <Compile Include="$(MSBuildThisFileDirectory)EmbeddedAttribute.cs" Visible="false" />
+  <!-- Every project that gets Moq compiles its own Mock classes, whether it references the package or gets it
+       through another project or package. They have to be its own, because mocks are registered under the
+       assembly that creates them. They are internal, and embedded in C#, so the ones of the referenced projects
+       never conflict. -->
+  <ItemGroup Condition="'$(Language)' == 'C#' or '$(Language)' == 'VB'">
+    <_MoqCompile Include="$(MSBuildThisFileDirectory)Mock*$(DefaultLanguageSourceExtension)"
+                 Exclude="$(MSBuildThisFileDirectory)Mock.StaticFactory$(DefaultLanguageSourceExtension)" />
+    <_MoqCompile Include="$(MSBuildThisFileDirectory)Mock.StaticFactory$(DefaultLanguageSourceExtension)"
+                 Condition="'$(EnableCompileTimeMocks)' == 'true'" />
+    <!-- The generated setups use it too. -->
+    <_MoqCompile Include="$(MSBuildThisFileDirectory)EmbeddedAttribute.cs" Condition="'$(Language)' == 'C#'" />
+    <Compile Include="@(_MoqCompile)" Visible="false" NuGetPackageId="Moq" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(EnableCompileTimeMocks)' == 'true'">
-    <Compile Include="$(MSBuildThisFileDirectory)Mock.StaticFactory$(DefaultLanguageSourceExtension)"
-             Condition="Exists('$(MSBuildThisFileDirectory)Mock.StaticFactory$(DefaultLanguageSourceExtension)')"
-             Visible="false" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Update="@(Compile)">
-      <!-- Hide Mock.cs/vb from the project -->
-      <Visible Condition="'%(NuGetItemType)' == 'Compile' and '%(NuGetPackageId)' == 'Moq'">false</Visible>
-    </Compile>
-  </ItemGroup>
+  <!-- The Mock sources and the generated ones need C# 8. This error replaces the ones of the compiler about them. -->
+  <Target Name="CheckMoqLangVersion" BeforeTargets="CoreCompile" Condition="'$(Language)' == 'C#' and '$(DesignTimeBuild)' != 'true'">
+    <Error Code="MOQ015" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(LangVersion)', '(?i)^\s*([1-7](\.\d+)?|iso-[12])\s*$'))"
+           Text="Moq requires C# 8 or later, and LangVersion is $(LangVersion). Set LangVersion to 8 or later (14 or later for typed setups)." />
+  </Target>
 
   <Target Name="CheckRunTimeMocks" BeforeTargets="CoreCompile"
           Condition="'$(EnableCompileTimeMocks)' != 'true' and '$(MoqDynamicProxy)' != 'true' and '$(DesignTimeBuild)' != 'true'">

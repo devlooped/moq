@@ -50,9 +50,15 @@ Stunts grants C# compile-time consumers access to internals of direct project re
 access exposes copies of source-shipped helpers. `src/Acceptance/Directory.Build.props` restores the package default.
 The published targets inherit the Stunts default.
 
+Stunts compiles its `Stunt` class into every project that gets the package, Moq consumers included.
+`src/Directory.props` sets `IncludeStuntApi=false` because Moq's own assemblies do not use it, and it would
+add to their size and XML documentation. The acceptance projects restore the default.
+
 Mark the C# source-shipped mock types and generated setup containers with
 `Microsoft.CodeAnalysis.Embedded` so a test project referencing a fixture that also uses Moq
 binds to its own wrappers and extensions. Multiple contracts can mark the same partial class.
+Stunts marks the generated mocks, unless `EmbedStunts` is `false`, so both projects can mock the same
+type. `FixtureTests` in `src/Acceptance/Compiled`, where `CS0436` is an error, covers it.
 
 ## Compile-time mocks
 
@@ -171,8 +177,7 @@ The generator attribute keeps the generators of a project apart. `StaticMockFact
 `typeof(MockGeneratorAttribute)` to its base constructor, so it only creates mocks; the parameterless
 `CompiledStuntFactory` only creates the stunts of `Stunt.Of<T>()`. Stunts also derives the name of
 the registrations class from that attribute, so a project can have a stunt and a mock of the same
-type. `src/Acceptance/Compiled.Stunts` covers it against the packed Moq, in a project that references
-Stunts directly: `Stunt.Of<T>()` is not available through the Moq dependency alone.
+type. `src/Acceptance/Compiled.Stunts` covers it against the packed Moq.
 
 Compiled mocks of a single interface can defer the behavior pipeline. During Moq construction,
 `MockInitializer.CreatePipeline` returns null and the generated constructor creates a `MockSlim`.
@@ -219,6 +224,18 @@ added by the `ResolveCompileTimeStunts` target of `Stunts.targets`, and the Moq 
 `AddMockGenerator` in `Moq.targets` runs after that target and
 adds `Moq.CompiledProxy.dll` only when it added the Stunts one. A copy of `Stunts.CompiledProxy.dll`
 added as an analyzer would run the Stunts generator twice.
+
+### Transitive references
+
+`Moq.targets` compiles the `Mock` sources of the package into every C# and Visual Basic project that gets
+Moq, directly or through another project or package. They are not content files, which NuGet only adds to
+direct references. Each project needs its own copy because mocks are registered under the assembly that
+creates them. `Compiled.Transitive` in `src/Acceptance` gets Moq through a project that mocks the same
+types, and `Dynamic.Basic` gets it through `Moq.DynamicProxy`.
+
+The sources and the output of the generators need C# 8, so `CheckMoqLangVersion` in `Moq.targets` fails the
+build of any of these projects with `MOQ015` below it. `LanguageVersionTests` in `src/Acceptance/Compiled`
+builds `Compiled.CSharp7`, which is not in the solution because it must fail.
 
 ### Run-time mocks
 

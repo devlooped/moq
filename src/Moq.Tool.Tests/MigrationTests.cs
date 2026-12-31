@@ -210,7 +210,6 @@ public class MigrationTests : IDisposable
         Assert.Contains(", 0 remaining", report);
         foreach (var project in transitive.Concat(direct))
         {
-            // The sources of the package only take part in the analysis.
             var source = Assert.Single(Directory.GetFiles(Path.GetDirectoryName(project)!, "*.cs"));
             Assert.Equal("""
                 using Moq;
@@ -235,7 +234,6 @@ public class MigrationTests : IDisposable
                 }
                 """, File.ReadAllText(source));
             Assert.DoesNotContain("<Compile", File.ReadAllText(project));
-            Assert.Equal(transitive.Contains(project), report.Contains($"Add a Moq package reference to {project}."));
         }
     }
 
@@ -270,8 +268,7 @@ public class MigrationTests : IDisposable
     static string Metadata(string key) => typeof(MigrationTests).Assembly
         .GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == key).Value!;
 
-    // Creates a package with the layout of Moq 5. NuGet gives its content files only to
-    // direct references, and its buildTransitive targets to all.
+    // Creates a package with the layout of Moq 5, whose targets add its sources to every project.
     void PackMoq5()
     {
         var feed = directory.CreateSubdirectory("feed").FullName;
@@ -305,7 +302,6 @@ public class MigrationTests : IDisposable
                 <authors>Moq</authors>
                 <description>Moq</description>
                 <dependencies><group targetFramework=".NETStandard2.0" /></dependencies>
-                <contentFiles><files include="cs/**" buildAction="Compile" /></contentFiles>
               </metadata>
             </package>
             """);
@@ -313,19 +309,9 @@ public class MigrationTests : IDisposable
         foreach (var name in new[] { "Moq.dll", "Moq.Sdk.dll" })
             package.CreateEntryFromFile(Path.Combine(assemblies, name), "lib/netstandard2.0/" + name);
 
-        var sources = Metadata("MoqSources");
-        foreach (var name in new[] { "Mock.cs", "Mock.Overloads.cs", "Mock`1.cs", "Mock`1.Overloads.cs", "MockRepository.cs" })
-            package.CreateEntryFromFile(Path.Combine(sources, name), "contentFiles/cs/netstandard2.0/" + name);
-
-        foreach (var name in new[] { "EmbeddedAttribute.cs", "Mock.StaticFactory.cs" })
-            package.CreateEntryFromFile(Path.Combine(sources, name), "buildTransitive/netstandard2.0/" + name);
-        Write("buildTransitive/netstandard2.0/Moq.targets", """
-            <Project>
-              <ItemGroup>
-                <Compile Include="$(MSBuildThisFileDirectory)*.cs" Visible="false" />
-              </ItemGroup>
-            </Project>
-            """);
+        var sources = new DirectoryInfo(Metadata("MoqSources"));
+        foreach (var file in new[] { "*.cs", "Moq.props", "Moq.targets" }.SelectMany(sources.GetFiles))
+            package.CreateEntryFromFile(file.FullName, "buildTransitive/netstandard2.0/" + file.Name);
 
         void Write(string path, string content)
         {

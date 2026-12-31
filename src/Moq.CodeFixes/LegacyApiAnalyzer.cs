@@ -166,9 +166,9 @@ public sealed class LegacyApiAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    // Moq 5 ships Mock<T> as source, which a project that only references Moq through
-    // another project does not get. Roslyn then gives its mocks the non-generic Mock that
-    // the package targets add, or else an error type, global unless its name is qualified.
+    // Moq 5 ships Mock<T> as source, which a project does not get when another one keeps the
+    // build files of the package private. Roslyn then gives its mocks a non-generic Mock if there
+    // is one, or else an error type, global unless its name is qualified.
     static bool IsMock(ITypeSymbol? type) => type is INamedTypeSymbol { Name: "Mock" or "IMock" } &&
         (type.ContainingNamespace?.Name == "Moq" ||
          type.TypeKind == TypeKind.Error && type.ContainingNamespace is null or { IsGlobalNamespace: true });

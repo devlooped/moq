@@ -1,6 +1,7 @@
 namespace Microsoft.CodeAnalysis
 {
-    sealed class EmbeddedAttribute : System.Attribute
+    // Partial, so it merges with the one of the Stunt sources.
+    sealed partial class EmbeddedAttribute : System.Attribute
     {
     }
 }

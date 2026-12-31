@@ -19,6 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- LanguageVersionTests builds it. -->
+    <AssemblyMetadata Include="CSharp7Project" Value="$(MSBuildThisFileDirectory)../Compiled.CSharp7/Compiled.CSharp7.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="..\..\Moq.Tests\ProtectedSetupTests.cs" Link="ProtectedSetupTests.cs" />
     <Compile Include="..\..\Moq.Tests\RecursiveSurfaceTests.cs" Link="RecursiveSurfaceTests.cs" />
     <Compile Include="..\..\Moq.Tests\SequenceArgumentTests.cs" Link="SequenceArgumentTests.cs" />
