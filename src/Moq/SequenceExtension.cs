@@ -11,40 +11,50 @@ namespace Moq
     public static class SequenceExtension
     {
         /// <summary>
+        /// Restarts the sequence at its first step after each pass.
+        /// </summary>
+        public static ISetup Loop(this ISetup setup)
+        {
+            setup.GetSequence().SetEnd(null);
+            return setup;
+        }
+
+        /// <summary>
+        /// Throws <see cref="InvalidOperationException"/> on every call past the last step.
+        /// Async members return a faulted task instead.
+        /// </summary>
+        public static ISetup Throws(this ISetup setup)
+        {
+            ThrowsExtension.ThrowOnExhaustion(setup, _ => new InvalidOperationException("The mock sequence is exhausted."));
+            return setup;
+        }
+
+        /// <summary>
         /// Advances a non-void setup to configure the behavior for the next matching invocation.
-        /// Once the last configured step is reached, subsequent calls repeat it.
+        /// After the last step, calls return the member's default unless Loop() or Throws() is specified.
         /// </summary>
         public static ISetup<TDelegate, TResult> Then<TDelegate, TResult>(this ISetup<TDelegate, TResult> setup)
         {
-            if (setup == null)
-                throw new ArgumentNullException(nameof(setup));
-
             var (sequence, step) = setup.AdvanceSequence();
             return new SequencedSetupHandle<TDelegate, TResult>(setup, sequence, step);
         }
 
         /// <summary>
         /// Advances a custom-delegate setup to configure the behavior for the next matching invocation.
-        /// Once the last configured step is reached, subsequent calls repeat it.
+        /// After the last step, calls return the member's default unless Loop() or Throws() is specified.
         /// </summary>
         public static ISetupRef<TDelegate> Then<TDelegate>(this ISetupRef<TDelegate> setup)
         {
-            if (setup == null)
-                throw new ArgumentNullException(nameof(setup));
-
             var (sequence, step) = setup.AdvanceSequence();
             return new SequencedSetupHandle<TDelegate>(setup, sequence, step);
         }
 
         /// <summary>
         /// Advances a void setup to configure the behavior for the next matching invocation.
-        /// Once the last configured step is reached, subsequent calls repeat it.
+        /// After the last step, calls return the member's default unless Loop() or Throws() is specified.
         /// </summary>
         public static ISetup<TDelegate> Then<TDelegate>(this ISetup<TDelegate> setup)
         {
-            if (setup == null)
-                throw new ArgumentNullException(nameof(setup));
-
             var (sequence, step) = setup.AdvanceSequence();
             return new SequencedSetupHandle<TDelegate>(setup, sequence, step);
         }
@@ -55,9 +65,6 @@ namespace Moq
         [OverloadResolutionPriority(-1)]
         public static ISetup Then(this ISetup setup)
         {
-            if (setup == null)
-                throw new ArgumentNullException(nameof(setup));
-
             var (sequence, step) = setup.AdvanceSequence();
             return new SequencedSetupHandle(setup, sequence, step);
         }

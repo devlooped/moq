@@ -11,6 +11,11 @@ namespace Moq
     /// <summary>
     /// Extensions for throwing exceptions from mock invocations.
     /// </summary>
+    /// <remarks>
+    /// Immediately after <c>Then()</c>, an exception configures one step.
+    /// After a value in a <c>Then()</c> chain or after <c>ReturnsMany(...)</c>,
+    /// it applies to every call past the last step. Factories run for each such call.
+    /// </remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class ThrowsExtension
     {
@@ -191,6 +196,24 @@ namespace Moq
         }
 
         static void ApplyException(ISetup setup, Func<IArgumentCollection, Exception> factory, Exception? fixedException = null)
+        {
+            // Then().Throws(...) fills the new step. After a configured sequence
+            // outcome, Throws(...) specifies what happens on every extra call.
+            if (setup is ISequencedSetup { Step.Outcome: not null })
+                ThrowOnExhaustion(setup, factory, fixedException);
+            else
+                SetExceptionOutcome(setup, factory, fixedException);
+        }
+
+        internal static void ThrowOnExhaustion(ISetup setup, Func<IArgumentCollection, Exception> factory, Exception? fixedException = null)
+        {
+            var sequence = setup.GetSequence();
+            var failure = new SequenceStep();
+            SetExceptionOutcome(new SequencedSetupHandle(setup, sequence, failure), factory, fixedException);
+            sequence.SetEnd(failure);
+        }
+
+        static void SetExceptionOutcome(ISetup setup, Func<IArgumentCollection, Exception> factory, Exception? fixedException)
         {
             var returnType = (setup.Sdk.Invocation.MethodBase as MethodInfo)?.ReturnType;
             if (returnType == typeof(Task))

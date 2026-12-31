@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -81,6 +83,10 @@ public class LegacyMigrationTests
     [InlineData("mock.Setup(m => m[\"key\"]).Returns(4);", "mock.Item(\"key\").Get().Returns(4)")]
     [InlineData("mock.SetupSequence(m => m.GetAsync()).ReturnsAsync(1).ThrowsAsync(new System.Exception());", "mock.GetAsync().Returns(1).Then().Throws(")]
     [InlineData("mock.SetupSequence(m => m.Store(\"x\", 1)).Pass().Throws<System.Exception>();", "mock.Store(\"x\", 1).Returns().Then().Throws(")]
+    [InlineData("mock.SetupSequence(m => m.GetAsync()).ReturnsAsync(1);", "mock.GetAsync().Returns(1).Then();")]
+    [InlineData("mock.SetupSequence(m => m.Store(\"x\", 1)).Throws<System.Exception>();", "mock.Store(\"x\", 1).Throws(() => new System.Exception()).Then();")]
+    [InlineData("mock.SetupSequence(m => m.Mode);", "mock.Mode.Get().Then();")]
+    [InlineData("mock.SetupSequence(m => m[\"key\"]).Returns(4);", "mock.Item(\"key\").Get().Returns(4).Then();")]
     [InlineData("mock.Setup(m => m.GetAsync()).ReturnsAsync(() => 4);", "mock.GetAsync().Returns(() => 4)")]
     [InlineData("mock.Setup(m => m.GetAsync().Result).Returns(42);", "mock.GetAsync().Result = 42")]
     [InlineData("mock.Setup(m => m.GetAsync().Result).Returns(() => 4);", "mock.GetAsync().Returns(() => 4)")]
@@ -200,6 +206,99 @@ public class LegacyMigrationTests
         Assert.Contains("mock.Compute(Arg<int>.Any).Returns(42)", after);
         Assert.DoesNotContain("mock.Setup", after);
         await Check(after);
+    }
+
+    [Fact]
+    public async Task MigratedSequencesExhaustWithoutRepeatingEffects()
+    {
+        var document = await CodeFixTester.CreateDocumentAsync("""
+            using Moq;
+            using System.Threading.Tasks;
+
+            public interface IService
+            {
+                byte[] Read();
+                bool Ready { get; }
+                Task<int> Fetch();
+                Task<object> Load();
+                Task Save();
+                Task<int> Fail();
+                Task<object> Explicit();
+                void Reset();
+                int Next();
+            }
+
+            public class Tests
+            {
+                public static void Run(System.Action<object?, object?> equal)
+                {
+                    var mock = new Mock<IService>(MockBehavior.Strict);
+                    var calls = 0;
+                    mock.SetupSequence(m => m.Read()).Returns(new byte[] { 42 });
+                    mock.SetupSequence(m => m.Ready).Returns(false).Returns(true);
+                    mock.SetupSequence(m => m.Fetch()).ReturnsAsync(7);
+                    mock.SetupSequence(m => m.Load()).ReturnsAsync(new object());
+                    mock.SetupSequence(m => m.Save()).Returns(Task.CompletedTask);
+                    mock.SetupSequence(m => m.Fail()).Throws<System.FormatException>();
+                    var task = Task.FromResult<object>(42);
+                    mock.SetupSequence(m => m.Explicit()).Returns(task);
+                    mock.SetupSequence(m => m.Reset()).Pass().Throws<System.FormatException>();
+                    mock.SetupSequence(m => m.Next()).Returns(() => ++calls);
+                    var service = mock.Object;
+                    service.Reset();
+                    try
+                    {
+                        service.Reset();
+                        throw new System.Exception("Expected the second reset to fail.");
+                    }
+                    catch (System.FormatException) { }
+                    service.Reset();
+                    equal((byte)42, service.Read()[0]);
+                    equal(null, service.Read());
+                    equal(null, service.Read());
+                    equal(false, service.Ready);
+                    equal(true, service.Ready);
+                    equal(false, service.Ready);
+                    equal(7, service.Fetch().Result);
+                    equal(null, service.Fetch());
+                    equal(null, service.Fetch());
+                    equal(true, service.Load().Result != null);
+                    equal(null, service.Load());
+                    equal(true, service.Save().IsCompleted);
+                    equal(null, service.Save());
+                    try
+                    {
+                        service.Fail();
+                        throw new System.Exception("Expected a synchronous failure.");
+                    }
+                    catch (System.FormatException) { }
+                    equal(null, service.Fail());
+                    equal(task, service.Explicit());
+                    equal(null, service.Explicit());
+                    equal(1, service.Next());
+                    equal(0, service.Next());
+                    equal(1, calls);
+                }
+            }
+            """);
+        Assert.Empty(await document.GetErrorsAsync());
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        var context = new FixAllContext(document, Fixer, FixAllScope.Document, nameof(LegacyApiCodeFixProvider),
+            Fixer.FixableDiagnosticIds, new Provider(diagnostics), CancellationToken.None);
+        var action = await Fixer.GetFixAllProvider().GetFixAsync(context);
+        var after = await Result(document, action!);
+        var migrated = await CodeFixTester.CreateDocumentAsync(after);
+        Assert.Empty(await migrated.GetDiagnosticsAsync(Analyzer));
+
+        using var stream = new MemoryStream();
+        var compilation = await migrated.Project.GetCompilationAsync();
+        var result = compilation!.Emit(stream);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics) + "\n" + after);
+        // Initialize the test project's dynamic proxy factory before running the emitted assembly.
+        _ = Mock.DefaultBehavior;
+        var run = Assembly.Load(stream.ToArray()).GetType("Tests")!.GetMethod("Run")!;
+        Action<object?, object?> equal = Assert.Equal;
+        run.Invoke(null, new object[] { equal });
     }
 
     [Fact]
@@ -373,6 +472,7 @@ public class LegacyMigrationTests
                         .SetupSequence<int>("Step", ItExpr.IsAny<int>())
                         .Returns(1)
                         .Returns(2);
+                    handler.Protected().SetupSequence<int>("Secret").Returns(9);
                     handler.Protected().Verify("SendAsync", Times.Once(), ItExpr.IsAny<string>(), ItExpr.IsAny<CancellationToken>());
                     handler.Protected().Verify(
                         "SendAsync",
@@ -406,6 +506,7 @@ public class LegacyMigrationTests
         Assert.Contains("handler.Secret = 7", after);
         Assert.Contains("handler.Secret.Set(9)", after);
         Assert.Contains("handler.Step(Arg<int>.Any).Returns(1).Then().Returns(2)", after);
+        Assert.Contains("handler.Secret.Get().Returns(9).Then();", after);
         Assert.Contains("handler.Verify.SendAsync(Arg<string>.Any, Arg<CancellationToken>.Any).Once()", after);
         Assert.Contains("""
                     handler.Verify.SendAsync(
@@ -631,6 +732,19 @@ public class LegacyMigrationTests
         Assert.NotEmpty(unsafeDiagnostics);
         foreach (var diagnostic in unsafeDiagnostics)
             await unsafeDoc.AssertNoFixAsync(Fixer, diagnostic);
+    }
+
+    [Theory]
+    [InlineData("var sequence = mock.SetupSequence(m => m.Compute(1));")]
+    [InlineData("mock.SetupSequence(m => m.Unknown()).Returns(1);")]
+    [InlineData("int value = 4; mock.SetupSequence(m => m.Parser.TryParse(\"a\", out value)).Returns(true);")]
+    public async Task LeavesUnsafeSequencesForManualMigration(string source)
+    {
+        var document = await Create(source);
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        Assert.Contains(diagnostics, d => d.Id == "MOQ100" && d.GetMessage().Contains("whole sequence"));
+        foreach (var diagnostic in diagnostics)
+            await document.AssertNoFixAsync(Fixer, diagnostic);
     }
 
     [Theory]

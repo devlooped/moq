@@ -547,11 +547,14 @@ sealed partial class LegacyMigration
             return $"{Path(body, parameter, receiver, false)} = {assignment[0].Expression}";
 
         if (body is InvocationExpressionSyntax call && call.ArgumentList.Arguments.Any(IsBoundOut))
-            return OutSetup(call, path, steps);
+            return sequence ? null : OutSetup(call, path, steps);
 
         var unwrappedBody = Unwrap(body);
         var isTaskResult = IsTaskResult(unwrappedBody);
         var bodyType = model.GetTypeInfo(body, token).Type;
+        if (sequence && (bodyType == null || !CanNameType(bodyType)))
+            return null;
+
         var resultType = isTaskResult ? bodyType : null;
         var synchronousTaskThrows = !isTaskResult && IsTaskReturnType(bodyType);
         var unknownThrowsReturnType = !isTaskResult && (bodyType == null || bodyType.TypeKind == TypeKind.Error);
@@ -586,6 +589,10 @@ sealed partial class LegacyMigration
         IMethodSymbol? targetMethod = null,
         InvocationExpressionSyntax? head = null)
     {
+        // A stored builder or an unsupported continuation may add more steps later.
+        if (sequence && (steps.Count == 0 ? head : steps.Last())?.Parent is not ExpressionStatementSyntax)
+            return null;
+
         var first = true;
         var sawSynchronousThrows = false;
         var priorSteps = new List<InvocationExpressionSyntax>();
@@ -654,7 +661,9 @@ sealed partial class LegacyMigration
             priorSteps.Add(step);
             first = false;
         }
-        return path;
+
+        // A lone Returns or Throws would otherwise apply to every call.
+        return sequence && steps.Count <= 1 ? path + ".Then()" : path;
     }
 
     bool IsTaskReturnType(ITypeSymbol? type)
@@ -1949,6 +1958,8 @@ sealed partial class LegacyMigration
 
     bool CanNameType(ITypeSymbol type)
     {
+        if (type.TypeKind == TypeKind.Error || type.IsAnonymousType || type.IsRefLikeType)
+            return false;
         if (type.SpecialType == SpecialType.System_Void)
             return true;
         if (type is IArrayTypeSymbol array)

@@ -46,13 +46,21 @@ namespace Moq
 
         internal static (SequenceBehavior Sequence, SequenceStep NextStep) AdvanceSequence(this ISetup setup)
         {
+            var sequence = setup.GetSequence();
+            return (sequence, sequence.AddStep());
+        }
+
+        internal static SequenceBehavior GetSequence(this ISetup setup)
+        {
+            if (setup == null)
+                throw new ArgumentNullException(nameof(setup));
             if (setup is ISequencedSetup sequenced)
-                return (sequenced.Sequence, sequenced.Sequence.AddStep());
+                return sequenced.Sequence;
 
             var pipeline = setup.GetPipeline();
             var existingSequence = pipeline.Behaviors.OfType<SequenceBehavior>().FirstOrDefault();
             if (existingSequence != null)
-                return (existingSequence, existingSequence.AddStep());
+                return existingSequence;
 
             // Move existing step behaviors into step 0 of the new sequence.
             var firstStep = new SequenceStep();
@@ -83,8 +91,7 @@ namespace Moq
 
             var sequence = new SequenceBehavior(firstStep);
             pipeline.Behaviors.Add(sequence);
-            var nextStep = sequence.AddStep();
-            return (sequence, nextStep);
+            return sequence;
         }
 
         /// <summary>

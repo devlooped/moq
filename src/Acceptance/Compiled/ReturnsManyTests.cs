@@ -26,7 +26,7 @@ public class ReturnsManyTests
         Assert.Equal(10, mock.Object.Read(1));
         Assert.Equal(20, mock.Object.Read(1));
         Assert.Equal(30, mock.Object.Read(1));
-        Assert.Equal(30, mock.Object.Read(1));
+        Assert.Equal(0, mock.Object.Read(1));
         mock.Verify.Read(1).Exactly(4);
     }
 
@@ -58,18 +58,18 @@ public class ReturnsManyTests
 
         Assert.Equal(100, await mock.Object.ReadAsync(1));
         Assert.Equal(200, await mock.Object.ReadAsync(1));
-        Assert.Equal(200, await mock.Object.ReadAsync(1));
+        Assert.Null(mock.Object.ReadAsync(1));
 
         Assert.Equal(5, await mock.Object.ReadAsync(2));
         Assert.Equal(6, await mock.Object.ReadAsync(2));
-        Assert.Equal(6, await mock.Object.ReadAsync(2));
+        Assert.Null(mock.Object.ReadAsync(2));
 
         Assert.Equal("first", await mock.Object.LabelAsync("k"));
         Assert.Equal("second", await mock.Object.LabelAsync("k"));
-        Assert.Equal("second", await mock.Object.LabelAsync("k"));
+        Assert.Null(await mock.Object.LabelAsync("k"));
 
         Assert.Equal("alpha", await mock.Object.LabelAsync("m"));
         Assert.Equal("beta", await mock.Object.LabelAsync("m"));
-        Assert.Equal("beta", await mock.Object.LabelAsync("m"));
+        Assert.Null(await mock.Object.LabelAsync("m"));
     }
 }

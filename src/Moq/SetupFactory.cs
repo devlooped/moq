@@ -357,7 +357,13 @@ namespace Moq.Sdk
 
             frame.Consumed = true;
             frame.Invocation = invocation;
+            result = CreateDefaultReturn(invocation, frame.DefaultResult);
+            return true;
+        }
 
+        // Capture and exhausted sequences both bypass the mock's configured defaults.
+        internal static IMethodReturn CreateDefaultReturn(IMethodInvocation invocation, object? returnValue = null)
+        {
             var arguments = invocation.Arguments;
             for (var i = 0; i < arguments.Count; i++)
             {
@@ -371,7 +377,6 @@ namespace Moq.Sdk
                 }
             }
 
-            var returnValue = frame.DefaultResult;
             if (returnValue == null &&
                 invocation.MethodBase is MethodInfo { ReturnType: var returnType } &&
                 returnType != typeof(void) &&
@@ -380,8 +385,7 @@ namespace Moq.Sdk
                 returnValue = languageDefaults.GetDefault(returnType);
             }
 
-            result = invocation.CreateValueReturn(returnValue, arguments);
-            return true;
+            return invocation.CreateValueReturn(returnValue, arguments);
         }
 
         /// <summary>

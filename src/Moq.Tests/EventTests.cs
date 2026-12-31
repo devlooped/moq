@@ -445,6 +445,10 @@ namespace Moq.Tests
 
             Assert.Equal(30, mock.Object.Compute1(1));
             Assert.Equal(new[] { "completed:3" }, order);
+
+            order.Clear();
+            Assert.Equal(0, mock.Object.Compute1(1));
+            Assert.Empty(order);
         }
 
         [Fact]

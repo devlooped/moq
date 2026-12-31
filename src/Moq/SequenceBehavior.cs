@@ -16,6 +16,8 @@ namespace Moq
         public ReturnsBehavior? Outcome { get; set; }
 
         public List<IMockBehavior> PostBehaviors { get; } = new();
+
+        public bool IsEmpty => Outcome == null && Callbacks.Count == 0 && PostBehaviors.Count == 0;
     }
 
     /// <summary>
@@ -30,14 +32,16 @@ namespace Moq
 
     /// <summary>
     /// Executes a sequence of configured <see cref="SequenceStep"/> instances on successive matching calls,
-    /// repeating the final step once the sequence is exhausted.
+    /// returning the member's language default after the last step unless configured otherwise.
     /// </summary>
     [DebuggerDisplay("Steps = {Steps.Count}, Index = {index}", Name = "Sequence", Type = nameof(SequenceBehavior))]
     [EditorBrowsable(EditorBrowsableState.Never)]
     sealed class SequenceBehavior : IMockBehavior
     {
         readonly List<SequenceStep> steps = new();
-        int index = -1;
+        int index;
+        bool loop;
+        SequenceStep? failure;
 
         public SequenceBehavior(SequenceStep initialStep) => steps.Add(initialStep);
 
@@ -51,18 +55,31 @@ namespace Moq
             return step;
         }
 
-        public IMethodReturn Execute(IMockRuntime mock, IMethodInvocation invocation, GetNextMockBehavior next)
+        public void SetEnd(SequenceStep? failure)
         {
-            SequenceStep step;
             lock (steps)
             {
-                var nextIndex = index + 1;
-                if (nextIndex < steps.Count)
-                    index = nextIndex;
-                else
-                    nextIndex = steps.Count - 1;
-                step = steps[nextIndex];
+                // A trailing Then() before Loop() or Throws() hasn't configured another call.
+                if (steps.Count > 1 && steps[steps.Count - 1].IsEmpty)
+                    steps.RemoveAt(steps.Count - 1);
+
+                this.failure = failure;
+                loop = failure == null;
             }
+        }
+
+        public IMethodReturn Execute(IMockRuntime mock, IMethodInvocation invocation, GetNextMockBehavior next)
+        {
+            SequenceStep? step;
+            lock (steps)
+            {
+                if (index >= steps.Count && loop)
+                    index = 0;
+                step = index < steps.Count ? steps[index++] : failure;
+            }
+
+            if (step == null || step.IsEmpty)
+                return SetupFactory.CreateDefaultReturn(invocation);
 
             // Build the execution chain for this step: callbacks -> outcome -> post behaviors (e.g. event raise, state transition).
             var count = step.Callbacks.Count + (step.Outcome != null ? 1 : 0);

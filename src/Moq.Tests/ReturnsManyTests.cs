@@ -21,7 +21,7 @@ namespace Moq.Tests
     public class ReturnsManyTests
     {
         [Fact]
-        public void SyncParamsReturnsSequentiallyAndRepeatsLast()
+        public void SyncParamsReturnsSequentiallyThenDefault()
         {
             var mock = new Mock<IReturnsManyService>();
 
@@ -30,11 +30,11 @@ namespace Moq.Tests
             Assert.Equal(10, mock.Object.Next(1));
             Assert.Equal(20, mock.Object.Next(1));
             Assert.Equal(30, mock.Object.Next(1));
-            Assert.Equal(30, mock.Object.Next(1));
+            Assert.Equal(0, mock.Object.Next(1));
         }
 
         [Fact]
-        public void SyncEnumerableReturnsSequentiallyAndRepeatsLast()
+        public void SyncEnumerableReturnsSequentiallyThenDefault()
         {
             var mock = new Mock<IReturnsManyService>();
             IEnumerable<string> values = new List<string> { "first", "second" };
@@ -43,11 +43,11 @@ namespace Moq.Tests
 
             Assert.Equal("first", mock.Object.Label());
             Assert.Equal("second", mock.Object.Label());
-            Assert.Equal("second", mock.Object.Label());
+            Assert.Null(mock.Object.Label());
         }
 
         [Fact]
-        public void SingleElementArrayAndSequenceRepeatValue()
+        public void SingleElementArrayAndSequenceExhaustAfterOneCall()
         {
             var mock = new Mock<IReturnsManyService>();
 
@@ -55,13 +55,13 @@ namespace Moq.Tests
             mock.Label().ReturnsMany(Enumerable.Repeat("only", 1));
 
             Assert.Equal(42, mock.Object.Next(1));
-            Assert.Equal(42, mock.Object.Next(1));
+            Assert.Equal(0, mock.Object.Next(1));
             Assert.Equal("only", mock.Object.Label());
-            Assert.Equal("only", mock.Object.Label());
+            Assert.Null(mock.Object.Label());
         }
 
         [Fact]
-        public async Task AsyncTaskParamsAndEnumerableRepeatLast()
+        public async Task AsyncTaskParamsAndEnumerableReturnNullAfterLastValue()
         {
             var mock = new Mock<IReturnsManyService>();
 
@@ -70,15 +70,15 @@ namespace Moq.Tests
 
             Assert.Equal(1, await mock.Object.ComputeAsync(1));
             Assert.Equal(2, await mock.Object.ComputeAsync(1));
-            Assert.Equal(2, await mock.Object.ComputeAsync(1));
+            Assert.Null(mock.Object.ComputeAsync(1));
 
             Assert.Equal(10, await mock.Object.ComputeAsync(2));
             Assert.Equal(11, await mock.Object.ComputeAsync(2));
-            Assert.Equal(11, await mock.Object.ComputeAsync(2));
+            Assert.Null(mock.Object.ComputeAsync(2));
         }
 
         [Fact]
-        public async Task AsyncValueTaskParamsAndEnumerableRepeatLast()
+        public async Task AsyncValueTaskParamsAndEnumerableReturnDefaultAfterLastValue()
         {
             var mock = new Mock<IReturnsManyService>();
             IEnumerable<string> sequence = new[] { "x", "y" }.AsEnumerable();
@@ -88,15 +88,15 @@ namespace Moq.Tests
 
             Assert.Equal("one", await mock.Object.FetchAsync("a"));
             Assert.Equal("two", await mock.Object.FetchAsync("a"));
-            Assert.Equal("two", await mock.Object.FetchAsync("a"));
+            Assert.Null(await mock.Object.FetchAsync("a"));
 
             Assert.Equal("x", await mock.Object.FetchAsync("b"));
             Assert.Equal("y", await mock.Object.FetchAsync("b"));
-            Assert.Equal("y", await mock.Object.FetchAsync("b"));
+            Assert.Null(await mock.Object.FetchAsync("b"));
         }
 
         [Fact]
-        public void ExplicitTasksKeepTheirIdentityAndRepeatLast()
+        public void ExplicitTasksKeepTheirIdentityThenReturnNull()
         {
             var mock = new Mock<IReturnsManyService>();
             var first = Task.FromResult(new object());
@@ -111,7 +111,7 @@ namespace Moq.Tests
             {
                 Assert.Same(first, mock.Object.FindAsync(key));
                 Assert.Same(last, mock.Object.FindAsync(key));
-                Assert.Same(last, mock.Object.FindAsync(key));
+                Assert.Null(mock.Object.FindAsync(key));
             }
         }
 
@@ -157,7 +157,7 @@ namespace Moq.Tests
             Assert.Equal(1, mock.Object.Next(1));
             Assert.Equal(2, mock.Object.Next(1));
             Assert.Throws<InvalidOperationException>(() => mock.Object.Next(1));
-            Assert.Throws<InvalidOperationException>(() => mock.Object.Next(1));
+            Assert.Equal(0, mock.Object.Next(1));
         }
 
         [Fact]
@@ -169,7 +169,7 @@ namespace Moq.Tests
 
             Assert.Equal(10, calc.Object.Add(1, 2));
             Assert.Equal(20, calc.Object.Add(1, 2));
-            Assert.Equal(20, calc.Object.Add(1, 2));
+            Assert.Equal(0, calc.Object.Add(1, 2));
         }
 
         [Fact]

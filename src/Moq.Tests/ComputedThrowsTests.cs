@@ -182,7 +182,7 @@ namespace Moq.Tests
 
             Assert.Equal(10, mock.Object.Get1(1));
             Assert.Equal("failed:2", Assert.Throws<InvalidOperationException>(() => mock.Object.Get1(2)).Message);
-            Assert.Equal("failed:3", Assert.Throws<InvalidOperationException>(() => mock.Object.Get1(3)).Message);
+            Assert.Equal(0, mock.Object.Get1(3));
 
             mock.Run1(Arg<int>.Any)
                 .Returns()
@@ -191,7 +191,7 @@ namespace Moq.Tests
 
             mock.Object.Run1(1);
             Assert.Equal("void-failed:2", Assert.Throws<InvalidOperationException>(() => mock.Object.Run1(2)).Message);
-            Assert.Equal("void-failed:3", Assert.Throws<InvalidOperationException>(() => mock.Object.Run1(3)).Message);
+            mock.Object.Run1(3);
         }
 
         [Fact]

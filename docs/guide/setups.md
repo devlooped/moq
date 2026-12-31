@@ -212,8 +212,11 @@ For `Task<object>`, `.Returns(task)` preserves the task instance, while
 
 ## Chain sequential responses
 
-Use `.Then()` to configure distinct outcomes across successive invocations of
-the same setup. Once the last step is reached, subsequent calls repeat it:
+Each matching call consumes one step of a `.Then()` chain, even when the step
+throws. Later calls return the declared return type's default. For example,
+an `int` returns zero, a `Task<int>` returns `null`, and a void call does
+nothing. Callbacks and events run only on their configured steps.
+For a single step, `.Returns(3).Then()` returns 3 once and then zero.
 
 ```csharp
 var calc = new Mock<ICalculator>();
@@ -225,10 +228,30 @@ calc.Add(1, 2)
 Assert.Equal(3, calc.Object.Add(1, 2));
 Assert.Equal(6, calc.Object.Add(1, 2));
 Assert.Throws<InvalidOperationException>(() => calc.Object.Add(1, 2));
+Assert.Equal(0, calc.Object.Add(1, 2));
 ```
 
+To fail every extra call, put `Throws` directly after the last value of a
+`Then()` chain or after `ReturnsMany(...)`. Parameterless `Throws()` uses
+`InvalidOperationException`. You can also pass an exception instance, specify
+an exception type, or supply a factory that runs on each extra call.
+Async members return a faulted task. To restart the sequence instead, use
+`Loop()`, which replays the steps and their callbacks.
+
+```csharp
+calc.Add(1, 2).Returns(3).Then().Returns(6).Throws<TimeoutException>();
+calc.Add(2, 3).Returns(5).Then().Returns(8).Loop(); // 5, 8, 5, 8, ...
+calc.Add(3, 4).ReturnsMany(7).Throws(new InvalidOperationException("Already read"));
+calc.Add(4, Arg<int>.Any).ReturnsMany(1, 2).Throws((x, y) => new Exception($"Extra call for {x}, {y}"));
+```
+
+The position of `Then()` matters. `.Then().Throws<TimeoutException>()`
+consumes one step. `.Then().Returns(6).Throws<TimeoutException>()` returns
+6 for that step and throws on every later call.
+
 For simple value sequences (sync, `Task<T>`, or `ValueTask<T>`), use
-`ReturnsMany(...)`:
+`ReturnsMany(...)`. Even a single value is consumed once. Use `Returns(value)`
+for a constant that applies to every call.
 
 ```csharp
 calc.Add(1, 2).ReturnsMany(3, 6, 9);
@@ -236,13 +259,13 @@ calc.Add(1, 2).ReturnsMany(3, 6, 9);
 Assert.Equal(3, calc.Object.Add(1, 2));
 Assert.Equal(6, calc.Object.Add(1, 2));
 Assert.Equal(9, calc.Object.Add(1, 2));
-Assert.Equal(9, calc.Object.Add(1, 2)); // last value repeats
+Assert.Equal(0, calc.Object.Add(1, 2));
 ```
 
 `ReturnsMany(...)` accepts either `params T[]` or `IEnumerable<T>` and composes
 with `.Then()`. Async sequences follow the same rules as `.Returns()`.
 For a `Task<object>` member, `.ReturnsMany(firstTask, lastTask)` returns those
-exact tasks in order and repeats `lastTask`.
+exact tasks in order, then returns `null`.
 
 ## Pass arguments by reference
 
