@@ -47,12 +47,15 @@ namespace Moq.CodeFixes.UnitTests
         /// <param name="moqSources">
         /// Whether to add the Moq sources, which a project that references Moq only through another project does not get.
         /// </param>
-        public static async Task<Document> CreateDocumentAsync(string source, bool moqSources = true)
+        public static async Task<Document> CreateDocumentAsync(string source, bool moqSources = true, bool warningsAsErrors = false)
         {
             var workspace = new AdhocWorkspace(WorkspaceServices.HostServices);
             var project = workspace.AddProject(ProjectInfo.Create(
                 ProjectId.CreateNewId(), VersionStamp.Create(), "TestProject", "TestProject", LanguageNames.CSharp,
-                compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable),
+                compilationOptions: new CSharpCompilationOptions(
+                    OutputKind.DynamicallyLinkedLibrary,
+                    generalDiagnosticOption: warningsAsErrors ? ReportDiagnostic.Error : ReportDiagnostic.Default,
+                    nullableContextOptions: NullableContextOptions.Enable),
                 parseOptions: parseOptions,
                 metadataReferences: references));
 
