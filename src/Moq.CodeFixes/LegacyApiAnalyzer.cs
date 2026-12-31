@@ -98,6 +98,20 @@ public sealed class LegacyApiAnalyzer : DiagnosticAnalyzer
             { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Sdk" } })
             return false;
 
+        // With a missing contract, Roslyn can still select the predicate overload
+        // for an already migrated m => m.Id.Get().Returns(value). A real boolean
+        // method named Returns on the contract still binds and must migrate.
+        if (id == "Of" && name.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax factory } &&
+            factory.ArgumentList.Arguments.FirstOrDefault()?.Expression is LambdaExpressionSyntax
+            {
+                Body: InvocationExpressionSyntax
+                {
+                    Expression: MemberAccessExpressionSyntax { Expression: InvocationExpressionSyntax, Name.Identifier.ValueText: "Returns" },
+                    ArgumentList.Arguments.Count: 1
+                } returns
+            } && model.GetSymbolInfo(returns, token).Symbol == null)
+            return false;
+
         // Files without `using Moq;` still bound to Mock<T> instance methods in Moq 4,
         // but in Moq 5 the legacy compatibility members are extension methods in namespace Moq.
         if (info.Symbol == null && info.CandidateSymbols.IsEmpty &&

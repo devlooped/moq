@@ -344,6 +344,52 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task MigratesSingleClausePredicatesOnceWithAnUnresolvedContract()
+    {
+        var source = await CreateProject("Tests");
+        // ICommandProvider comes from a projection missing from the migration workspace.
+        File.WriteAllText(source, Service("""
+                    var provider = Mock.Of<ICommandProvider>(model => model.Id == "test.provider");
+                    var enabled = Mock.Of<IService>(model => model.Enabled);
+                    var disabled = Mock.Of<IService>(model => !model.Enabled);
+                    var match = Mock.Of<IService>(model => model.Child().Returns("key"));
+            """));
+
+        var report = await Dotnet(Tool, "migrate", "Tests", "--verbose");
+        Assert.Contains("1 file, 4 fixes applied, 0 remaining", report);
+        Assert.DoesNotContain("pass 2:", report);
+        var expected = Service("""
+                    var provider = Mock.Of<ICommandProvider>(model => model.Id.Get().Returns("test.provider"));
+                    var enabled = Mock.Of<IService>(model => model.Enabled.Get().Returns(true));
+                    var disabled = Mock.Of<IService>(model => model.Enabled.Get().Returns(false));
+                    var match = Mock.Of<IService>(model => model.Child().Returns("key").Returns(true));
+            """);
+        Assert.Equal(expected, File.ReadAllText(source));
+
+        Assert.Contains("0 files, 0 fixes applied, 0 remaining", await Dotnet(Tool, "migrate", "Tests"));
+        Assert.Equal(expected, File.ReadAllText(source));
+
+        static string Service(string body) => $$"""
+            using Moq;
+
+            public interface IService
+            {
+                bool Enabled { get; }
+                IService Child();
+                bool Returns(string key);
+            }
+
+            class Tests
+            {
+                void Check()
+                {
+            {{body}}
+                }
+            }
+            """;
+    }
+
+    [Fact]
     public async Task IgnoresTypedVerifyReceiversWhileStillReferencingMoq4()
     {
         var source = await CreateProject("Tests");
