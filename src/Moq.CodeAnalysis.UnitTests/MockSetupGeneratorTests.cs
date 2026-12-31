@@ -1539,6 +1539,279 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Empty(GeneratedDiagnostics(output));
         }
 
+#if NET5_0_OR_GREATER
+        [Fact]
+        public void HandlesCustomObsoleteDiagnosticIdOnInheritedMemberUnderWarningsAsErrors()
+        {
+            const string contract =
+                """
+                using System;
+
+                namespace LegacyDomain
+                {
+                    public class BaseService
+                    {
+                        [Obsolete("Use Active instead.", DiagnosticId = "CUSTOM001", UrlFormat = "https://example.test/warnings/{0}")]
+                        public virtual object? Legacy() => null;
+                    }
+
+                    public class DerivedService : BaseService
+                    {
+                        public virtual int Active() => 1;
+                    }
+                }
+                """;
+
+            var cleanCompilation = GeneratorTester.CreateCompilation(
+                contract,
+                """
+                using Moq;
+
+                static class CleanConsumer
+                {
+                    static void Run()
+                    {
+                        var mock = new Mock<LegacyDomain.DerivedService>();
+                        mock.Active().Returns(42);
+                        mock.Verify.Active().Once();
+                    }
+                }
+                """);
+            cleanCompilation = cleanCompilation.WithOptions(cleanCompilation.Options.WithGeneralDiagnosticOption(ReportDiagnostic.Error));
+
+            var result = new MockSetupGenerator().Run(cleanCompilation, out var cleanOutput);
+            var generated = GetSource(result, "LegacyDomain.DerivedService");
+
+            Assert.Contains("#pragma warning disable CS0612, CS0618, CUSTOM001", generated);
+            Assert.Contains(
+                "[global::System.Obsolete(\"Use Active instead.\", DiagnosticId = \"CUSTOM001\", UrlFormat = \"https://example.test/warnings/{0}\")]",
+                generated);
+            Assert.Empty(cleanOutput.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning));
+            Assert.Empty(GeneratedDiagnostics(cleanOutput));
+
+            var callerCompilation = GeneratorTester.CreateCompilation(
+                contract,
+                """
+                using Moq;
+
+                static class ObsoleteCaller
+                {
+                    static void Run()
+                    {
+                        var mock = new Mock<LegacyDomain.DerivedService>();
+                        mock.Legacy().Returns(null);
+                        mock.Verify.Legacy().Once();
+                        _ = new LegacyDomain.DerivedService().Legacy();
+                    }
+                }
+                """);
+            callerCompilation = callerCompilation.WithOptions(callerCompilation.Options.WithGeneralDiagnosticOption(ReportDiagnostic.Error));
+
+            GeneratorTester.CreateDriver(GeneratorTester.GetParseOptions(callerCompilation), new MockSetupGenerator())
+                .RunGeneratorsAndUpdateCompilation(callerCompilation, out var callerOutput, out var generatorDiagnostics);
+
+            Assert.Empty(generatorDiagnostics);
+            Assert.Empty(GeneratedDiagnostics(callerOutput));
+
+            var consumerDiagnostics = callerOutput.GetDiagnostics()
+                .Where(d => d.Severity >= DiagnosticSeverity.Warning && d.Location.SourceTree?.FilePath == "Test1.cs")
+                .ToArray();
+            Assert.Equal(3, consumerDiagnostics.Length);
+            Assert.All(consumerDiagnostics, diagnostic =>
+            {
+                Assert.Equal("CUSTOM001", diagnostic.Id);
+                Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+                Assert.Contains("Use Active instead.", diagnostic.GetMessage());
+                Assert.Equal("https://example.test/warnings/CUSTOM001", diagnostic.Descriptor.HelpLinkUri);
+            });
+        }
+
+        [Fact]
+        public void HandlesMarshalByRefObjectInheritedObsoleteUnderWarningsAsErrors()
+        {
+            const string contract =
+                """
+                using System;
+
+                namespace RemoteDomain
+                {
+                    public class DerivedRemote : MarshalByRefObject
+                    {
+                        public virtual int Ping() => 1;
+                    }
+                }
+                """;
+
+            var cleanCompilation = GeneratorTester.CreateCompilation(
+                contract,
+                """
+                using Moq;
+
+                static class CleanConsumer
+                {
+                    static void Run()
+                    {
+                        var mock = new Mock<RemoteDomain.DerivedRemote>();
+                        mock.Ping().Returns(7);
+                        mock.Verify.Ping().Once();
+                    }
+                }
+                """);
+            cleanCompilation = cleanCompilation.WithOptions(cleanCompilation.Options.WithGeneralDiagnosticOption(ReportDiagnostic.Error));
+
+            var result = new MockSetupGenerator().Run(cleanCompilation, out var cleanOutput);
+            var generated = GetSource(result, "RemoteDomain.DerivedRemote");
+
+            Assert.Contains("#pragma warning disable CS0612, CS0618, SYSLIB0010", generated);
+            Assert.Empty(cleanOutput.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning));
+            Assert.Empty(GeneratedDiagnostics(cleanOutput));
+
+            var callerCompilation = GeneratorTester.CreateCompilation(
+                contract,
+                """
+                using Moq;
+
+                static class ObsoleteCaller
+                {
+                    static void Run()
+                    {
+                        var mock = new Mock<RemoteDomain.DerivedRemote>();
+                        mock.InitializeLifetimeService().Returns(null!);
+                        mock.Verify.InitializeLifetimeService().Once();
+                    }
+                }
+                """);
+            callerCompilation = callerCompilation.WithOptions(callerCompilation.Options.WithGeneralDiagnosticOption(ReportDiagnostic.Error));
+
+            GeneratorTester.CreateDriver(GeneratorTester.GetParseOptions(callerCompilation), new MockSetupGenerator())
+                .RunGeneratorsAndUpdateCompilation(callerCompilation, out var callerOutput, out var generatorDiagnostics);
+
+            Assert.Empty(generatorDiagnostics);
+            Assert.Empty(GeneratedDiagnostics(callerOutput));
+
+            var consumerDiagnostics = callerOutput.GetDiagnostics()
+                .Where(d => d.Severity >= DiagnosticSeverity.Warning && d.Location.SourceTree?.FilePath == "Test1.cs")
+                .ToArray();
+            Assert.Equal(2, consumerDiagnostics.Length);
+            Assert.All(consumerDiagnostics, diagnostic =>
+            {
+                Assert.Equal("SYSLIB0010", diagnostic.Id);
+                Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+                Assert.Equal("https://aka.ms/dotnet-warnings/SYSLIB0010", diagnostic.Descriptor.HelpLinkUri);
+            });
+        }
+
+        [Fact]
+        public void HandlesCustomObsoleteDiagnosticIdsOnTypesNamedOnlyAttributesAndInvalidPragmaIds()
+        {
+            var validCompilation = GeneratorTester.CreateCompilation(
+                """
+                using System;
+                using Moq;
+
+                namespace MixedObsolete
+                {
+                    [Obsolete("Old arg", DiagnosticId = "CUSTOM003")]
+                    public class OldArg { }
+
+                    public interface IService
+                    {
+                        [Obsolete(DiagnosticId = "CUSTOM002")]
+                        int Legacy(int value);
+                """ + "\n#pragma warning disable CUSTOM003\n" + """
+                        void Use(OldArg arg);
+                """ + "\n#pragma warning restore CUSTOM003\n" + """
+                        int Active();
+                    }
+
+                    static class CleanConsumer
+                    {
+                        static void Run()
+                        {
+                            var mock = new Mock<IService>();
+                            mock.Active().Returns(1);
+                        }
+                    }
+                }
+                """);
+            validCompilation = validCompilation.WithOptions(validCompilation.Options.WithGeneralDiagnosticOption(ReportDiagnostic.Error));
+
+            var validResult = new MockSetupGenerator().Run(validCompilation, out var validOutput);
+            var validSource = GetSource(validResult, "MixedObsolete.IService");
+
+            Assert.Contains("#pragma warning disable CS0612, CS0618, CUSTOM002, CUSTOM003", validSource);
+            Assert.Contains("[global::System.Obsolete(DiagnosticId = \"CUSTOM002\")]", validSource);
+            Assert.Empty(validOutput.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning));
+            Assert.Empty(GeneratedDiagnostics(validOutput));
+
+            var nonPragmaCompilation = GeneratorTester.CreateCompilation(
+                """
+                using System;
+                using Moq;
+
+                namespace NonPragmaObsolete
+                {
+                    public interface IService
+                    {
+                        [Obsolete("Non-identifier id", DiagnosticId = "CUSTOM-004")]
+                        void Legacy();
+                        int Active();
+                    }
+
+                    static class CleanConsumer
+                    {
+                        static void Run()
+                        {
+                            var mock = new Mock<IService>();
+                            mock.Active().Returns(1);
+                        }
+                    }
+                }
+                """);
+            nonPragmaCompilation = nonPragmaCompilation.WithOptions(nonPragmaCompilation.Options.WithGeneralDiagnosticOption(ReportDiagnostic.Error));
+
+            var nonPragmaResult = new MockSetupGenerator().Run(nonPragmaCompilation, out var nonPragmaOutput);
+            Assert.Contains("#pragma warning disable\n", GetSource(nonPragmaResult, "NonPragmaObsolete.IService"));
+            Assert.Empty(nonPragmaOutput.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning));
+            Assert.Empty(GeneratedDiagnostics(nonPragmaOutput));
+
+            var nonPragmaCaller = GeneratorTester.CreateCompilation(
+                """
+                using System;
+                using Moq;
+
+                namespace NonPragmaObsolete
+                {
+                    public interface IService
+                    {
+                        [Obsolete("Non-identifier id", DiagnosticId = "CUSTOM-004")]
+                        void Legacy();
+                    }
+
+                    static class Caller
+                    {
+                        static void Run()
+                        {
+                            var mock = new Mock<IService>();
+                            mock.Legacy();
+                        }
+                    }
+                }
+                """);
+            nonPragmaCaller = nonPragmaCaller.WithOptions(nonPragmaCaller.Options.WithGeneralDiagnosticOption(ReportDiagnostic.Error));
+
+            GeneratorTester.CreateDriver(GeneratorTester.GetParseOptions(nonPragmaCaller), new MockSetupGenerator())
+                .RunGeneratorsAndUpdateCompilation(nonPragmaCaller, out var nonPragmaCallerOutput, out var nonPragmaGenDiagnostics);
+
+            Assert.Empty(nonPragmaGenDiagnostics);
+            Assert.Empty(GeneratedDiagnostics(nonPragmaCallerOutput));
+            var diag = Assert.Single(nonPragmaCallerOutput.GetDiagnostics(),
+                d => d.Severity >= DiagnosticSeverity.Warning && d.Location.SourceTree?.FilePath == "Test0.cs");
+            Assert.Equal("CUSTOM-004", diag.Id);
+            Assert.Equal(DiagnosticSeverity.Error, diag.Severity);
+        }
+#endif
+
         [Fact]
         public void SkipsInaccessibleOpenAndUnmockableTypes()
         {
