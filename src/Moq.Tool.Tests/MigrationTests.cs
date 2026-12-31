@@ -149,6 +149,58 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task PreservesMultilineVerificationsAcrossRuns()
+    {
+        var source = await CreateProject("Tests");
+        File.WriteAllText(source, """
+            using Moq;
+            using Moq.Protected;
+
+            public abstract class Handler
+            {
+                protected abstract void Send(string uri, int id);
+                public abstract void Process(int id, IKernel kernel, string prompt);
+            }
+            public interface IKernel { }
+
+            class Tests
+            {
+                void Run(Mock<Handler> handler, IKernel kernel)
+                {
+                    handler.Protected().Verify(
+                        "Send",
+                        Times.Exactly(1), // One request.
+                        ItExpr.Is<string>(uri =>
+                            uri == "/items" // Expected URI.
+                        ),
+                        ItExpr.IsAny<int>());
+                    handler.Verify(x => x.Process(
+                        It.IsAny<int>(),
+                        kernel, // Same instance.
+                        It.IsAny<string>()), Times.Once());
+                }
+            }
+            """);
+
+        Assert.Contains("0 remaining", await Dotnet(Tool, "migrate", "Tests"));
+        var migrated = File.ReadAllText(source);
+        Assert.Contains("""
+                    handler.Verify.Send(
+                        Arg<string>.Is(uri =>
+                            uri == "/items" // Expected URI.
+                        ),
+                        Arg<int>.Any) // One request.
+                        .Exactly(1);
+                    handler.Verify.Process(
+                        Arg<int>.Any,
+                        Arg<global::IKernel>.Equal(kernel), // Same instance.
+                        Arg<string>.Any).Once();
+            """, migrated);
+        Assert.Contains("0 fixes", await Dotnet(Tool, "migrate", "Tests"));
+        Assert.Equal(migrated, File.ReadAllText(source));
+    }
+
+    [Fact]
     public async Task PreservesCommentsBetweenSetupAndReturns()
     {
         var source = await CreateProject("Tests");

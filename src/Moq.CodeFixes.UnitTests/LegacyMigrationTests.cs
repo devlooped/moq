@@ -97,6 +97,7 @@ public class LegacyMigrationTests
     [InlineData("mock.Setup(m => m.Store(It.IsAny<string>(), It.IsAny<int>())).Callback<string, int>((k, v) => { });", "mock.Store(Arg<string>.Any, Arg<int>.Any).Callback((k, v) => { })")]
     [InlineData("mock.Setup(m => m.Echo<string>(It.IsAny<string>())).Returns<string>(null);", "mock.Echo<string>(Arg<string>.Any).Returns((string)null)")]
     [InlineData("mock.Setup(m => m.Log(It.Is<string>(s => s.Length > 0))).Returns(1);", "mock.Log(Arg<object>.Is(value => value is string s && (s.Length > 0))).Returns(1)")]
+    [InlineData("mock.Setup(m => m.Log(It.Is<string>(s => s.Length > 0 /* Required */)));", "mock.Log(Arg<object>.Is(value => value is string s && (s.Length > 0) /* Required */))")]
     [InlineData("mock.Setup(m => m.Log(It.Is<string>(_ => true))).Returns(1);", "mock.Log(Arg<object>.Is(value => value is string)).Returns(1)")]
     [InlineData("mock.Setup(m => m.Log(It.IsNotNull<string>())).Returns(1);", "mock.Log(Arg<object>.Is(value => value is string)).Returns(1)")]
     [InlineData("ICalculator other = mock.Object; mock.Setup(m => m.Accept(other)).Returns(1);", "mock.Accept(Arg<global::ICalculator>.Equal(other)).Returns(1)")]
@@ -108,6 +109,7 @@ public class LegacyMigrationTests
     [InlineData("var configured = mock.SetupAllProperties();", "var configured = mock;")]
     [InlineData("mock.Verify(m => m.Compute(1), Times.Once);", "mock.Verify.Compute(Arg<int>.Equal(1)).Once()")]
     [InlineData("mock.Verify(m => m.Compute(1), Times.Never(), \"why\");", "mock.Verify.Compute(Arg<int>.Equal(1)).Never(\"why\")")]
+    [InlineData("mock.Verify(m => m.Compute(1), Times.Never(), /* Reason */ \"why\");", "mock.Verify.Compute(Arg<int>.Equal(1)).Never( /* Reason */ \"why\")")]
     [InlineData("mock.Verify(m => m.Compute(1), \"why\");", "mock.Verify.Compute(Arg<int>.Equal(1)).AtLeastOnce(\"why\")")]
     [InlineData("mock.VerifyGet(m => m.Mode, Times.Exactly(3));", "mock.Verify.Mode.Get().Exactly(3)")]
     [InlineData("mock.VerifySet(m => m.Mode = 2);", "mock.Verify.Mode.Set(2).AtLeastOnce()")]
@@ -280,6 +282,27 @@ public class LegacyMigrationTests
     }
 
     [Fact]
+    public async Task PreservesMultilineVerificationArguments()
+    {
+        var document = await Create("""
+            mock.Verify(m => m.Retry(
+                It.Is<int>(delay => delay > 0 // Only delayed calls.
+                ),
+                default(int) /* Explicit zero. */),
+                Times.Once());
+            """);
+        Assert.Empty(await document.GetErrorsAsync());
+        var after = await Apply(document, (await document.GetDiagnosticsAsync(Analyzer))[0]);
+        Assert.Contains("""
+                    mock.Verify.Retry(
+                        Arg<int>.Is(delay => delay > 0 // Only delayed calls.
+                        ),
+                        Arg<int>.Equal(default(int)) /* Explicit zero. */).Once();
+            """.Replace("\r\n", "\n"), after);
+        await Check(after);
+    }
+
+    [Fact]
     public async Task MigratesProtectedSetupsAndVerificationsOnNet10Plus()
     {
         var source = """
@@ -321,6 +344,15 @@ public class LegacyMigrationTests
                         .Returns(1)
                         .Returns(2);
                     handler.Protected().Verify("SendAsync", Times.Once(), ItExpr.IsAny<string>(), ItExpr.IsAny<CancellationToken>());
+                    handler.Protected().Verify(
+                        "SendAsync",
+                        Times.Exactly(1), // One external request.
+                        ItExpr.Is<string>(request =>
+                            request.Length > 0 // Non-empty request.
+                            && request == "/items" // Expected URI.
+                        ),
+                        ItExpr.IsAny<CancellationToken>()
+                    );
                     handler.Protected().VerifyGet<int>("Secret", Times.Once());
                     handler.Protected().VerifySet<int>("Secret", Times.Once(), 9);
                 }
@@ -343,6 +375,16 @@ public class LegacyMigrationTests
         Assert.Contains("handler.Secret.Set(9)", after);
         Assert.Contains("handler.Step(Arg<int>.Any).Returns(1).Then().Returns(2)", after);
         Assert.Contains("handler.Verify.SendAsync(Arg<string>.Any, Arg<CancellationToken>.Any).Once()", after);
+        Assert.Contains("""
+                    handler.Verify.SendAsync(
+                        Arg<string>.Is(request =>
+                            request.Length > 0 // Non-empty request.
+                            && request == "/items" // Expected URI.
+                        ),
+                        Arg<CancellationToken>.Any
+                    ) // One external request.
+                        .Exactly(1);
+            """, after);
         Assert.Contains("handler.Verify.Secret.Get().Once()", after);
         Assert.Contains("handler.Verify.Secret.Set(9).Once()", after);
         await Check(after);
