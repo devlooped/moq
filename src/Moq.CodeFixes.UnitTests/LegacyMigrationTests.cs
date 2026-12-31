@@ -122,6 +122,9 @@ public class LegacyMigrationTests
     [InlineData("var x = Mock.Of<ICalculator>(m => m.Ready && m.Compute(1) == 2);", "m.Ready.Get().Returns(true); m.Compute(Arg<int>.Equal(1)).Returns(2);")]
     [InlineData("var x = new MockRepository().OneOf<ICalculator>(m => m.Mode == 1);", ".Of<ICalculator>(m => m.Mode.Get().Returns(1))")]
     [InlineData("var x = Mock.Of<ICalculator>(m => m.Child == Mock.Of<ICalculator>(c => !c.Ready));", "m.Child.Get().Returns(Mock.Of<ICalculator>(c => c.Ready.Get().Returns(false)))")]
+#if NET10_0_OR_GREATER
+    [InlineData("var h = Mock.Of<System.Net.Http.DelegatingHandler>(m => m.InnerHandler == Mock.Of<System.Net.Http.DelegatingHandler>());", "m.Object.InnerHandler = Mock.Of<System.Net.Http.DelegatingHandler>()")]
+#endif
     [InlineData("var x = new Mock<Other>(() => new Other());", "new Mock<Other>()")]
     [InlineData("mock.Setup(m => m.Store(It.IsRegex(\"abc\"), It.IsInRange(1, 2, Range.Inclusive)));", "mock.Store(Arg.Matches(\"abc\"), Arg.IsInRange(1, 2))")]
     [InlineData("mock.Setup(m => m.Store(It.IsNotNull<string>(), It.Is<int>(n => n > 0)));", "Arg<string>.IsNotNull, Arg<int>.Is(n => n > 0)")]
