@@ -57,6 +57,29 @@ namespace Moq.CodeAnalysis.UnitTests
             """;
 
         [Fact]
+        public void OnlyGenericTasksExposeResult()
+        {
+            const string contract = """
+                using System.Threading.Tasks;
+                public struct Other { public int Result => 0; }
+                public interface IService
+                {
+                    Task Run();
+                    ValueTask Save();
+                    Other Read();
+                    Task<int> Count();
+                    ValueTask<int> Find(int id);
+                }
+                """;
+            Assert.Empty(Errors(contract, "IService", "m.Count().Result = 1; m.Find(1).Result = 2;"));
+            foreach (var method in new[] { "Run", "Save", "Read" })
+            {
+                Assert.NotEmpty(Errors(contract, "IService", $"m.{method}().Result = 1;"));
+                Assert.NotEmpty(Errors(contract, "IService", $"m.Verify.{method}().Result.Once();"));
+            }
+        }
+
+        [Fact]
         public void NavigatesAssignsAndVerifiesNestedMembers()
             => AssertCompiles(
                 """

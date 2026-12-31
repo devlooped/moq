@@ -26,11 +26,15 @@ namespace Moq
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         bool isNoOp;
 
-        internal bool IsChild { get; set; }
+        /// <summary>The mock created by navigating the setup. It is the value, or the result of the task that is the value.</summary>
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        internal object? Child { get; private set; }
+
+        internal static ReturnsBehavior FromChild(object child, object value) => new(value) { Child = child };
 
         void EnsureReplaceable()
         {
-            if (IsChild)
+            if (Child != null)
                 throw new InvalidOperationException("Cannot replace a recursive mock after navigating its setup.");
         }
 
@@ -139,7 +143,10 @@ namespace Moq
             if (isNoOp)
                 return invocation.CreateValueReturn(null, invocation.Arguments);
 
-            return invocation.CreateValueReturn(getter!(invocation.Arguments), invocation.Arguments);
+            var returned = getter!(invocation.Arguments);
+            if (returned is ValueTaskResult result)
+                returned = result.Record(invocation);
+            return invocation.CreateValueReturn(returned, invocation.Arguments);
         }
     }
 }

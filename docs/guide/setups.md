@@ -167,6 +167,39 @@ calc.TurnOn().Throws<InvalidOperationException>();
 calc.Add(Arg.Any(), 0).Throws((x, _) => new DivideByZeroException($"Cannot process {x}"));
 ```
 
+## Set up an async result
+
+On a typed setup for a method, property or indexer returning `Task<T>` or
+`ValueTask<T>`, assign `.Result` to return a completed task. Use `.Returns`
+for a factory and `.Throws` for a faulted task.
+
+```csharp
+var mock = new Mock<IService>();
+mock.CountAsync().Result = 42; // equivalent to mock.CountAsync().Returns(42)
+mock.GetCustomerAsync(1).Result.Name = "Alice";
+mock.GetCustomerAsync(1).Result.Save().Returns();
+mock.GetCustomerAsync(1).Result.AddressAsync().Result.City = "Paris";
+
+var customer = await mock.Object.GetCustomerAsync(1);
+Assert.Equal("Alice", customer.Name);
+customer.Save();
+mock.Verify.GetCustomerAsync(1).Result.Save().Once();
+```
+
+When `T` is mockable, `.Result` gives you a child mock. Setting up its first
+member creates the child, and equivalent setups share it. To supply your own
+customer, configure it separately and use `.Returns(customer)` on the async
+member. An explicit return and child navigation are mutually exclusive for
+the same setup.
+Inline configuration works too, as in
+`Mock.Of<IService>(m => m.GetCustomerAsync(1).Result.Name = "Alice")`.
+
+Verification follows recorded calls without waiting for tasks. It can follow
+successfully completed `Task<T>` instances and results Moq wrapped in
+`ValueTask<T>`. If you supplied a `ValueTask<T>` directly, verifying a child
+throws because consuming it again may be unsafe. You can still verify the
+async call itself with `mock.Verify.GetCustomerAsync(1).Once()`.
+
 For a method returning `Task<T>` or `ValueTask<T>`, pass a result to wrap it
 automatically or pass the matching task directly. For example, on a method
 returning `ValueTask<object>`, both `.Returns(widget)` and

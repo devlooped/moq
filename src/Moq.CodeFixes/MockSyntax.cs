@@ -59,7 +59,7 @@ namespace Moq.CodeFixes
             => symbol is IMethodSymbol
             {
                 Name: "Set",
-                ContainingType: { Name: "IPropertySetup" or "PropertyValue" or "WritableVerificationProperty" } type
+                ContainingType: { Name: "IPropertySetup" or "PropertyValue" or "TaskPropertyValue" or "WritableVerificationProperty" } type
             } && IsMoqNamespace(type.ContainingNamespace);
 
         /// <summary>

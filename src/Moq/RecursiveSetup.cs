@@ -29,28 +29,26 @@ namespace Moq
 
     interface IRecursiveHandle { }
 
-    class RecursiveSetup<TDelegate, TResult>(Assembly assembly, Func<IMockSetup> capture) : IRecursiveSetup<TDelegate, TResult>, ITypedSetup, IRecursiveHandle where TResult : class
+    /// <summary>The mock a setup returns, created when a member of it is set up.</summary>
+    abstract class RecursiveHandle<TResult> : IMock<TResult>, IRecursiveHandle where TResult : class
     {
-        readonly Lazy<IMockSetup> setup = new(capture);
+        protected abstract TResult Child();
 
-        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-        public IMockSetup Sdk => setup.Value;
-        public bool IsTyped => true;
-
-        TResult Child()
+        /// <summary>
+        /// Gets the mock that <paramref name="setup"/> already returns, or creates it and
+        /// returns the value <paramref name="wrap"/> gets for it.
+        /// </summary>
+        protected static TResult GetChild(ISetup setup, Assembly assembly, Func<TResult, object> wrap)
         {
-            var pipeline = this.GetPipeline();
+            var pipeline = setup.GetPipeline();
             lock (pipeline)
             {
                 if (pipeline.Behaviors.OfType<ReturnsBehavior>().FirstOrDefault() is { } existing)
-                {
-                    if (existing.IsChild)
-                        return (TResult)existing.Value!;
-                    throw new InvalidOperationException("Cannot navigate a setup with an explicit return or exception.");
-                }
+                    return (TResult?)existing.Child ??
+                        throw new InvalidOperationException("Cannot navigate a setup with an explicit return or exception.");
 
-                var child = (TResult)RecursiveMockBehavior.CreateChild(this.GetRuntime(), typeof(TResult), assembly);
-                pipeline.Behaviors.Add(new ReturnsBehavior(child) { IsChild = true });
+                var child = (TResult)RecursiveMockBehavior.CreateChild(setup.GetRuntime(), typeof(TResult), assembly);
+                pipeline.Behaviors.Add(ReturnsBehavior.FromChild(child, wrap(child)));
                 return child;
             }
         }
@@ -65,6 +63,18 @@ namespace Moq
         DefaultValueProvider IMock.DefaultValue { get => MockRuntime.Get(Child()).DefaultValue; set => MockRuntime.Get(Child()).DefaultValue = value; }
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         bool IMock.CallBase { get => MockRuntime.Get(Child()).CallBase; set => MockRuntime.Get(Child()).CallBase = value; }
+    }
+
+    class RecursiveSetup<TDelegate, TResult>(Assembly assembly, Func<IMockSetup> capture)
+        : RecursiveHandle<TResult>, IRecursiveSetup<TDelegate, TResult>, ITypedSetup where TResult : class
+    {
+        readonly Lazy<IMockSetup> setup = new(capture);
+
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        public IMockSetup Sdk => setup.Value;
+        public bool IsTyped => true;
+
+        protected override TResult Child() => GetChild(this, assembly, static child => child);
     }
 
     sealed class RecursiveProperty<TGetter, TSetter, TValue>(Assembly assembly, IPropertySetup<TGetter, TSetter, TValue> property)

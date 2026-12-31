@@ -304,6 +304,20 @@ sealed partial class LegacyMigration
         _ => expression,
     };
 
+    bool IsTaskResult(ExpressionSyntax expression) =>
+        expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Result" } member &&
+        model.GetSymbolInfo(member, token).Symbol is IPropertySymbol { ContainingType: { Arity: 1 } task } &&
+        task.Name is "Task" or "ValueTask" &&
+        SymbolEqualityComparer.Default.Equals(task.OriginalDefinition,
+            model.Compilation.GetTypeByMetadataName($"System.Threading.Tasks.{task.Name}`1")) &&
+        SymbolEqualityComparer.Default.Equals(task, model.GetTypeInfo(member.Expression, token).Type) &&
+        model.GetSymbolInfo(Unwrap(member.Expression), token).Symbol switch
+        {
+            IMethodSymbol method => IsOverridable(method),
+            IPropertySymbol { GetMethod: { } getter } => IsOverridable(getter),
+            _ => false,
+        };
+
     // Follow only the receiver spine rooted at the lambda parameter. Identifiers
     // inside predicates and captured values must retain their own bindings.
     string? Path(ExpressionSyntax body, string parameter, string receiver, bool terminal)
@@ -316,6 +330,10 @@ sealed partial class LegacyMigration
                 var property = Path(set.Left, parameter, receiver, false);
                 return property == null ? null : $"{property}.Set({VisitSlot(set.Right)})";
             case MemberAccessExpressionSyntax member:
+                // A terminal Result configures or counts the producing call. Only
+                // keep Result when navigating to another member or assigning it.
+                if (terminal && IsTaskResult(member))
+                    return Path(member.Expression, parameter, receiver, true);
                 var owner = Owner(member, member.Expression);
                 return owner == null ? null : $"{owner}{Dot(member)}{RewriteTypeText(member.Name.ToString())}{(terminal ? ".Get()" : "")}";
             case ElementAccessExpressionSyntax indexer:
@@ -367,7 +385,7 @@ sealed partial class LegacyMigration
 
         bool CanSetupGetter(ExpressionSyntax expression) => model.GetSymbolInfo(expression, token).Symbol switch
         {
-            IPropertySymbol { GetMethod: { } getter } => IsOverridable(getter),
+            IPropertySymbol { GetMethod: { } getter } => IsOverridable(getter) || IsTaskResult(expression),
             // Keep syntax-based migration for contracts missing from the workspace.
             null when expression is MemberAccessExpressionSyntax member =>
                 model.GetTypeInfo(member.Expression, token).Type?.TypeKind == TypeKind.Error,
@@ -498,7 +516,8 @@ sealed partial class LegacyMigration
         if (body is InvocationExpressionSyntax call && call.ArgumentList.Arguments.Any(IsBoundOut))
             return OutSetup(call, path, steps);
 
-        return AppendSetupSteps(path, steps, sequence);
+        var resultType = IsTaskResult(Unwrap(body)) ? model.GetTypeInfo(body, token).Type : null;
+        return AppendSetupSteps(path, steps, sequence, resultType);
     }
 
     static bool HasStepComments(InvocationExpressionSyntax step)
@@ -515,7 +534,7 @@ sealed partial class LegacyMigration
         return $"{separator}{name}{CommentsBefore(step.ArgumentList.OpenParenToken)}{args}";
     }
 
-    string? AppendSetupSteps(string path, Stack<InvocationExpressionSyntax> steps, bool sequence)
+    string? AppendSetupSteps(string path, Stack<InvocationExpressionSyntax> steps, bool sequence, ITypeSymbol? taskResult = null)
     {
         var first = true;
         foreach (var step in steps)
@@ -547,10 +566,16 @@ sealed partial class LegacyMigration
             else if (name is "Returns" or "ReturnsAsync")
             {
                 name = "Returns";
-                if (operation is GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic &&
-                    step.ArgumentList.Arguments is { Count: 1 } single &&
-                    single[0].Expression.Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression)
-                    args = $"({ArgumentComments(single[0])}({generic.TypeArgumentList.Arguments[0]}){single[0].Expression})";
+                if (step.ArgumentList.Arguments is { Count: 1 } single &&
+                    Unwrap(single[0].Expression).Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression)
+                {
+                    // Removing a terminal .Result exposes both task and result overloads.
+                    var cast = taskResult != null ? FormatMigratedType(taskResult) :
+                        operation is GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic
+                            ? generic.TypeArgumentList.Arguments[0].ToString() : null;
+                    if (cast != null)
+                        args = $"({ArgumentComments(single[0])}({cast}){single[0].Expression})";
+                }
             }
             else if (name != "Callback")
                 name = operation.ToString();
@@ -683,6 +708,15 @@ sealed partial class LegacyMigration
             var path = Path(expression, parameter, parameter, true);
             if (path != null)
             {
+                // An equality can widen the result, and bare null/default could select
+                // the overload that returns a task instead of wrapping the result.
+                if (right != null && IsTaskResult(Unwrap(expression)) && model.GetTypeInfo(expression, token).Type is { } result)
+                {
+                    if (!model.ClassifyConversion(right, result).IsImplicit)
+                        return false;
+                    if (Unwrap(right).Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression)
+                        value = $"({FormatMigratedType(result)}){value}";
+                }
                 clauses.Add($"{prefix}{path}.Returns({value})");
                 return true;
             }

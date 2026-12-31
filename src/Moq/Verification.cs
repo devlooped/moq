@@ -31,10 +31,19 @@ namespace Moq
             this.identify = identify;
         }
 
+        // Selects the same calls as the source, under another name.
+        internal Verification(Verification source, string suffix)
+            : this(source.parent ?? throw new InvalidOperationException("Select a member to verify."), source.name + suffix, source.identify) { }
+
         internal MockSlim? Slim => root as MockSlim;
         object Target => Slim?.Target ?? root;
 
         internal virtual MockSetup Identify(IMockRuntime runtime, object target) => identify!(runtime, target);
+
+        /// <summary>
+        /// Gets the value whose members the next step verifies, from the one a recorded call returned.
+        /// </summary>
+        internal virtual object? FollowReturn(IMethodInvocation call, object? returned) => returned;
 
         internal virtual bool TryCount(Times times, out int actual)
         {
@@ -188,9 +197,9 @@ namespace Moq
                                 MockRecordingBehavior.GetSequenceNumber(runtime, call),
                                 target.Value.Intermediates));
                         }
-                        else if (MockRecordingBehavior.ReturnedMock(runtime, call) is { } child)
+                        else if (step.FollowReturn(call, MockRecordingBehavior.ReturnedValue(runtime, call)) is { } child &&
+                            MockRuntime.TryGet(child, out var childRuntime))
                         {
-                            var childRuntime = MockRuntime.Get(child);
                             if (!children.TryGetValue(childRuntime, out var entry))
                             {
                                 entry = (child, new List<(IMockRuntime, IMethodInvocation)>());
@@ -222,6 +231,7 @@ namespace Moq
         internal Verification(object root) : base(root) { }
         internal Verification(Verification parent, string name, Func<IMockRuntime, object, MockSetup>? identify)
             : base(parent, name, identify) { }
+        internal Verification(Verification source, string suffix) : base(source, suffix) { }
     }
 
     /// <summary>Selects calls to the add or remove accessor of an event.</summary>

@@ -135,7 +135,7 @@ namespace Moq
         [OverloadResolutionPriority(2)]
         public static ISetup<Func<IArgumentCollection, ValueTask<TResult>>, ValueTask<TResult>> Returns<TResult>(this ISetup<Func<IArgumentCollection, ValueTask<TResult>>, ValueTask<TResult>> setup, Func<IArgumentCollection, TResult> handler)
         {
-            setup.SetHandlerResult<TResult>(handler, result => new ValueTask<TResult>(result));
+            setup.SetHandlerResult<TResult>(handler, result => ValueTaskResult.Create<TResult>(result));
             return setup;
         }
 
@@ -145,7 +145,7 @@ namespace Moq
         [OverloadResolutionPriority(1)]
         public static ISetup<TDelegate, ValueTask<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, ValueTask<TResult>> setup, TResult value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
-            setup.SetReturnValue(_ => new ValueTask<TResult>(value));
+            setup.SetReturnValue(_ => ValueTaskResult.Create<TResult>(value));
             return setup.At(file, line);
         }
 
@@ -156,7 +156,7 @@ namespace Moq
         [OverloadResolutionPriority(2)]
         public static ISetup<TDelegate, ValueTask<TResult>> Returns<TDelegate, TResult>(this ISetup<TDelegate, ValueTask<TResult>> setup, Func<TResult> value, [CallerFilePath] string? file = null, [CallerLineNumber] int line = 0)
         {
-            setup.SetReturnValue(_ => new ValueTask<TResult>(value()));
+            setup.SetReturnValue(_ => ValueTaskResult.Create<TResult>(value()));
             return setup.At(file, line);
         }
     }

@@ -11,7 +11,7 @@ foreach (var task in new[] { "Task", "ValueTask" })
 {
 	for (var i = 1; i <= 16; i++)
 	{
-		var result = task == "Task" ? $"Task.FromResult(handler({Args(i)}))" : $"new ValueTask<TResult>(handler({Args(i)}))";
+		var result = task == "Task" ? $"Task.FromResult(handler({Args(i)}))" : $"ValueTaskResult.Create<TResult>(handler({Args(i)}))";
 		returns.Append($$"""
         /// <summary>
         /// Sets the result value for an async method to be calculated on every call 

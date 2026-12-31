@@ -577,7 +577,7 @@ namespace Moq.CodeAnalysis.UnitTests
                         root.NeedsArgs.Name = "ignored";
                         root.PrivateCtor.Name = "ignored";
                         root.ProtectedCtor.Name = "allowed";
-                        root.AsyncChild().Result.Name = "ignored";
+                        root.AsyncChild().Result.Name = "allowed";
                         root.Handler.Invoke(1).Returns(2);
                     }
                 }

@@ -47,6 +47,11 @@ The compatibility members exist for the compiler and throw when invoked.
   Use `mock.Mode.Set(value)` for a setter. The default property behavior
   remembers values. Use `mock.Sdk.Invocations` for recorded calls.
 - Replace `ReturnsAsync` and `ThrowsAsync` with `Returns` and `Throws`.
+  Only `Task<T>` and `ValueTask<T>` support typed result paths. Use
+  `mock.CountAsync().Result = 42` or `mock.CountAsync().Returns(42)`.
+  Keep `.Result` in chains such as `mock.GetAsync(1).Result.Name = "Alice"`
+  and `mock.Verify.GetAsync(1).Result.Save().Once()`. Supply a mockable
+  result explicitly with `.Returns(customer)`.
   Preserve deliberate delays in an async handler. Check sequence exhaustion,
   since Moq 5 repeats the last step. Use `Verify.InOrder` for order assertions.
 - On .NET 10 or later with C# 14 or later, overridable protected class members

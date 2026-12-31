@@ -205,7 +205,7 @@ namespace Moq
             else if (returnType?.IsGenericType == true && returnType.GetGenericTypeDefinition() == typeof(ValueTask<>))
             {
                 var closed = fromException.MakeGenericMethod(returnType.GetGenericArguments());
-                setup.SetReturnValue(args => Activator.CreateInstance(returnType, closed.Invoke(null, new object[] { factory(args) })));
+                setup.SetReturnValue(args => ValueTaskResult.Failed(Activator.CreateInstance(returnType, closed.Invoke(null, new object[] { factory(args) }))!));
             }
             else if (fixedException != null)
             {

@@ -134,6 +134,7 @@ namespace Moq.CodeAnalysis
                 MockNamespace = compilation.GetCompilationNamespace(mockType.ContainingNamespace)!;
                 HasLocations = compilation.GetTypeByMetadataName("Moq.Sdk.SetupLocation") != null;
                 HasUnaryCapture = compilation.GetTypeByMetadataName("Moq.Sdk.UnaryMethod`2") != null;
+                HasTaskSetups = compilation.GetTypeByMetadataName("Moq.IRecursiveTaskSetup`3") != null;
                 HasAnyArgs = compilation.GetTypeByMetadataName("Moq.AnyArgs") != null;
                 UseUpdatedMemorySafetyRules = memorySafetyRulesVersion?.GetValue(compilation.Options) is { } version && (int)version >= 2;
                 Indexers = indexers;
@@ -154,6 +155,8 @@ namespace Moq.CodeAnalysis
             public bool HasLocations { get; }
 
             public bool HasUnaryCapture { get; }
+
+            public bool HasTaskSetups { get; }
 
             public bool HasAnyArgs { get; }
 
@@ -189,6 +192,22 @@ namespace Moq.CodeAnalysis
             /// </summary>
             public string FormatResult(ITypeSymbol type)
                 => FormatType(IsRecursive(type) ? type.WithNullableAnnotation(NullableAnnotation.NotAnnotated) : type);
+
+            /// <summary>
+            /// Gets the result of the task a member returns, when the setup of the member navigates into a mock of it.
+            /// </summary>
+            public INamedTypeSymbol? RecursiveTaskResult(ITypeSymbol type)
+                => HasTaskSetups && RecursiveResult.GetTaskResult(type) is INamedTypeSymbol result && IsRecursive(result)
+                    ? (INamedTypeSymbol)result.WithNullableAnnotation(NullableAnnotation.NotAnnotated) : null;
+
+            /// <summary>
+            /// Formats the type a member returns as the type of its verification, whose recorded returns are never null.
+            /// </summary>
+            public string FormatVerified(ITypeSymbol type)
+                => RecursiveTaskResult(type) is { } result
+                    ? FormatType(((INamedTypeSymbol)type).ConstructedFrom.Construct(
+                        ImmutableArray.Create<ITypeSymbol>(result), ImmutableArray.Create(NullableAnnotation.NotAnnotated)))
+                    : FormatResult(type);
 
             public bool IsDelegateInterface(INamedTypeSymbol iface) => delegateInterfaces.Contains(iface);
 
@@ -970,7 +989,8 @@ namespace Moq.CodeAnalysis
                 var unary = !qualified && ctx.HasUnaryCapture && type.TypeKind == TypeKind.Interface && plan.Cast == null &&
                     !method.IsGenericMethod && !method.ReturnsVoid && method.ReturnType.IsValueType &&
                     parameters.Length == 1 && parameters[0] is { RefKind: RefKind.None, IsOptional: false, IsParams: false } &&
-                    parameters[0].Type.TypeKind != TypeKind.Dynamic && CanUseStandardDelegate(parameters);
+                    parameters[0].Type.TypeKind != TypeKind.Dynamic && CanUseStandardDelegate(parameters) &&
+                    ctx.RecursiveTaskResult(method.ReturnType) == null;
                 var priority = OverloadPriority(method, allMethods);
                 var setup = GetReturnType(method, typeParameters, constraints, unary, out var capture);
                 if (!method.IsGenericMethod)
@@ -1271,13 +1291,21 @@ namespace Moq.CodeAnalysis
             {
                 if (verify)
                 {
-                    var result = method.ReturnsVoid ? null : ctx.FormatResult(method.ReturnType);
+                    var result = method.ReturnsVoid ? null : ctx.FormatVerified(method.ReturnType);
                     capture = Factory + ".Verify<" + typeName + (result == null ? "" : ", " + result) + ">(" + self + ", \"" + method.Name + "\", ";
                     return result == null ? Verification : Verification + "<" + result + ">";
                 }
 
                 var recursive = !method.ReturnsVoid && ctx.IsRecursive(method.ReturnType);
-                var arguments = "<" + SetupArguments(method, typeParameters, constraints) + ">";
+                var signature = SetupArguments(method, typeParameters, constraints);
+                if (!method.ReturnsVoid && ctx.RecursiveTaskResult(method.ReturnType) is { } taskResult)
+                {
+                    var taskArguments = "<" + signature + ", " + ctx.FormatType(taskResult) + ">";
+                    capture = Factory + ".RecursiveTaskCapture" + taskArguments + "(" + self + ", ";
+                    return "global::Moq.IRecursiveTaskSetup" + taskArguments;
+                }
+
+                var arguments = "<" + signature + ">";
                 capture = Factory + (recursive ? ".RecursiveCapture" : ".Capture") + arguments + "(" + self + ", ";
                 // Bind constant returns without considering the async and delegate
                 // extension overloads. Keep their precedence for other result types.
@@ -1697,7 +1725,7 @@ namespace Moq.CodeAnalysis
             /// </summary>
             string GetPropertyType(IPropertySymbol property, string getter, string? setter, bool assignable, out string open)
             {
-                var value = ctx.FormatResult(property.Type);
+                var value = verify ? ctx.FormatVerified(property.Type) : ctx.FormatResult(property.Type);
                 var target = ">(" + self + ", " + (property.IsIndexer ? LocationArgument : "") + "\"" + property.MetadataName + "\", ";
                 if (verify)
                 {
@@ -1705,11 +1733,15 @@ namespace Moq.CodeAnalysis
                     return (setter == null ? "global::Moq.VerificationProperty<" : "global::Moq.WritableVerificationProperty<") + value + ">";
                 }
 
-                var recursive = ctx.IsRecursive(property.Type);
-                var arguments = getter + ", " + (setter == null ? "" : setter + ", ") + value;
-                var type = (assignable ? PropertyValue : recursive ? RecursivePropertySetup : PropertySetup) + "<" + arguments + ">";
+                var taskResult = ctx.RecursiveTaskResult(property.Type);
+                var recursive = taskResult != null || ctx.IsRecursive(property.Type);
+                var arguments = getter + ", " + (setter == null ? "" : setter + ", ") + value +
+                    (taskResult == null ? "" : ", " + ctx.FormatType(taskResult));
+                var type = (taskResult != null
+                    ? assignable ? "global::Moq.TaskPropertyValue" : "global::Moq.IRecursiveTaskPropertySetup"
+                    : assignable ? PropertyValue : recursive ? RecursivePropertySetup : PropertySetup) + "<" + arguments + ">";
                 open = (assignable ? "new " + type + "(" : "") + Factory +
-                    (recursive ? ".Recursive" : ".") + (property.IsIndexer ? "Indexer<" : "Property<") + typeName + ", " + arguments + target;
+                    (taskResult != null ? ".RecursiveTask" : recursive ? ".Recursive" : ".") + (property.IsIndexer ? "Indexer<" : "Property<") + typeName + ", " + arguments + target;
                 return type;
             }
 

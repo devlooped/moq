@@ -96,7 +96,7 @@ namespace Moq.CodeFixes
 
             var property = propRef.Property;
             if (property.Name == "Object" ||
-                (property.Name == "Verify" && MockSyntax.IsVerification(property.Type)) ||
+                (property.Name is "Verify" or "Result" && MockSyntax.IsVerification(property.Type)) ||
                 MockSyntax.IsGeneratedSetup(property) ||
                 (access.Parent is AssignmentExpressionSyntax assignment && assignment.Left == access))
                 return;
