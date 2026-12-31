@@ -84,6 +84,41 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task KeepsTypedDefaultsOnRealCallsAndMatchersOnSetups()
+    {
+        var source = await CreateProject("Tests");
+        File.WriteAllText(source, """
+            using Moq;
+            using System.Net.Http;
+            using System.Threading;
+
+            public interface IService { void Send(CancellationToken token); }
+
+            class Tests
+            {
+                void Run()
+                {
+                    using var client = new HttpClient();
+                    _ = client.SendAsync(null!, It.IsAny<CancellationToken>());
+                    var mock = new Mock<IService>();
+                    mock.Setup(x => x.Send(It.IsAny<CancellationToken>()));
+                }
+            }
+            """);
+
+        var project = Path.Combine("Tests", "Tests.csproj");
+        var report = await Dotnet(Tool, project);
+        Assert.Contains("0 remaining", report);
+        var migrated = File.ReadAllText(source);
+        Assert.Contains("client.SendAsync(null!, default(CancellationToken))", migrated);
+        Assert.Contains("mock.Send(Arg<CancellationToken>.Any)", migrated);
+
+        var rerun = await Dotnet(Tool, project);
+        Assert.Contains("0 fixes", rerun);
+        Assert.Equal(migrated, File.ReadAllText(source));
+    }
+
+    [Fact]
     public async Task PreservesCommentsBetweenSetupAndReturns()
     {
         var source = await CreateProject("Tests");

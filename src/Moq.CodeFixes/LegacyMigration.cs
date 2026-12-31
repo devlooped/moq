@@ -37,6 +37,40 @@ sealed partial class LegacyMigration
     string ArgumentValue(ArgumentSyntax argument, string spacing) =>
         (ArgumentComments(argument) ?? spacing) + Visit(argument.Expression);
 
+    // Only the immediate input of a typed setup or verification takes a descriptor.
+    // A nested call inside that input still takes ordinary values.
+    ArgumentSyntax VisitSlot(ArgumentSyntax argument) => argument.WithExpression(VisitSlot(argument.Expression));
+
+    ExpressionSyntax VisitSlot(ExpressionSyntax expression) => expression switch
+    {
+        ParenthesizedExpressionSyntax wrapped => wrapped.WithExpression(VisitSlot(wrapped.Expression)),
+        PostfixUnaryExpressionSyntax suppressed when suppressed.IsKind(SyntaxKind.SuppressNullableWarningExpression)
+            => suppressed.WithOperand(VisitSlot(suppressed.Operand)),
+        InvocationExpressionSyntax call => (ExpressionSyntax)RewriteInvocation(call, matcherSlot: true)!,
+        _ => (ExpressionSyntax)Visit(expression)!
+    };
+
+    string? OrdinaryArgument(InvocationExpressionSyntax call, SimpleNameSyntax name)
+    {
+        if (name is not GenericNameSyntax { Identifier.ValueText: "IsAny", TypeArgumentList.Arguments.Count: 1 } generic ||
+            model.GetSymbolInfo(call, token).Symbol is not IMethodSymbol { ContainingType.Name: "It", Parameters.Length: 0 } ||
+            call.Parent is not ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax invocation } ||
+            model.GetSymbolInfo(invocation, token).Symbol is not IMethodSymbol original)
+            return null;
+
+        // A stored expression may be passed to Setup or Verify later.
+        if (invocation.Ancestors().OfType<LambdaExpressionSyntax>().Any(lambda =>
+            model.GetTypeInfo(lambda, token).ConvertedType is INamedTypeSymbol { Name: "Expression", Arity: 1 }))
+            return null;
+
+        // In Moq 4 IsAny<T>() evaluates to default(T) outside matcher capture.
+        // A typed default can introduce constant conversions and change overloads.
+        var value = SyntaxFactory.DefaultExpression(generic.TypeArgumentList.Arguments[0]);
+        var candidate = invocation.ReplaceNode(call, value);
+        var info = model.GetSpeculativeSymbolInfo(invocation.SpanStart, candidate, SpeculativeBindingOption.BindAsExpression);
+        return SymbolEqualityComparer.Default.Equals(original, info.Symbol) ? value.ToString() : null;
+    }
+
     string? Matcher(InvocationExpressionSyntax call, SimpleNameSyntax name)
     {
         var args = call.ArgumentList.Arguments;
@@ -273,13 +307,13 @@ sealed partial class LegacyMigration
                 return Path(suppressed.Operand, parameter, receiver, terminal);
             case AssignmentExpressionSyntax set when set.IsKind(SyntaxKind.SimpleAssignmentExpression):
                 var property = Path(set.Left, parameter, receiver, false);
-                return property == null ? null : $"{property}.Set({Visit(set.Right)})";
+                return property == null ? null : $"{property}.Set({VisitSlot(set.Right)})";
             case MemberAccessExpressionSyntax member:
                 var owner = Path(member.Expression, parameter, receiver, false);
                 return owner == null ? null : $"{owner}{Dot(member)}{RewriteTypeText(member.Name.ToString())}{(terminal ? ".Get()" : "")}";
             case ElementAccessExpressionSyntax indexer:
                 var indexed = Path(indexer.Expression, parameter, receiver, false);
-                return indexed == null ? null : $"{indexed}.Item({string.Join(", ", indexer.ArgumentList.Arguments.Select(a => Visit(a)))}){(terminal ? ".Get()" : "")}";
+                return indexed == null ? null : $"{indexed}.Item({string.Join(", ", indexer.ArgumentList.Arguments.Select(VisitSlot))}){(terminal ? ".Get()" : "")}";
             case InvocationExpressionSyntax call:
                 if (call.Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax rootId, Name: var rootMember } &&
                     rootId.Identifier.Text == parameter && IsReservedMockMember(rootMember.Identifier.ValueText) &&
@@ -338,7 +372,7 @@ sealed partial class LegacyMigration
             locals.Add($"var {local} = {value};");
             return node.WithExpression(SyntaxFactory.IdentifierName(local));
         }
-        var result = (ArgumentSyntax)Visit(node)!;
+        var result = VisitSlot(node);
         // An int literal converts to both Arg<int> and Arg<long>. Preserve the
         // selected v4 overload, distinguish explicit null/default from omission,
         // and wrap interface/type-parameter slots where C# forbids user-defined

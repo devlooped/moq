@@ -68,6 +68,10 @@ public class LegacyMigrationTests
 
     [Theory]
     [InlineData("mock.Setup(m => m.Compute(It.IsAny<int>())).Returns(2);", "mock.Compute(Arg<int>.Any).Returns(2)")]
+    [InlineData("int result = mock.Object.Compute(It.IsAny<int>());", "mock.Object.Compute(default(int))")]
+    [InlineData("mock.Setup(m => m.Compute(It.IsAny<int>())).Returns(mock.Object.Compute(It.IsAny<int>()));", "mock.Compute(Arg<int>.Any).Returns(mock.Object.Compute(default(int)))")]
+    [InlineData("mock.VerifySet(m => m.Mode = It.IsAny<int>());", "mock.Verify.Mode.Set(Arg<int>.Any).AtLeastOnce()")]
+    [InlineData("mock.Setup(m => m[It.IsAny<string>()]).Returns(4);", "mock.Item(Arg<string>.Any).Get().Returns(4)")]
     [InlineData("mock.Setup(m => m.Echo(1)).Returns(3);", "mock.Echo<int>(1).Returns(3)")]
     [InlineData("mock.Setup(m => m.Log(It.IsAny<int>())).Returns(1);", "mock.Log(Arg<object>.IsOfType<int>())")]
     [InlineData("mock.Setup(m => m.Mode).Returns(3);", "mock.Mode = 3")]
@@ -335,10 +339,30 @@ public class LegacyMigrationTests
 #endif
     }
 
+    [Fact]
+    public async Task LeavesCallManualWhenZeroWouldSelectByteOverLong()
+    {
+        var document = await CodeFixTester.CreateDocumentAsync("""
+            using Moq;
+            class Client
+            {
+                void Send(byte value) { }
+                void Send(long value) { }
+                void Run() => Send(It.IsAny<int>());
+            }
+            """);
+        Assert.Empty(await document.GetErrorsAsync());
+        var diagnostic = Assert.Single(await document.GetDiagnosticsAsync(Analyzer));
+        await document.AssertNoFixAsync(Fixer, diagnostic);
+    }
+
     [Theory]
     [InlineData("mock.Protected().Setup(\"Foo\");")]
     [InlineData("mock.Setup(x => x.GetAsync()).ReturnsAsync(3, System.TimeSpan.Zero);")]
     [InlineData("var repo = new MockRepository(); repo.Verify();")]
+    [InlineData("mock.Object.Compute(It.Is<int>(x => x > 0));")]
+    [InlineData("var matcher = It.IsAny<int>();")]
+    [InlineData("System.Linq.Expressions.Expression<System.Func<ICalculator, int>> path = x => x.Compute(It.IsAny<int>());")]
     public async Task LeavesManualCasesIntact(string source)
     {
         var document = await Create(source);
