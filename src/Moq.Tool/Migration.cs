@@ -14,8 +14,8 @@ static class Migration
     // Use the tool's assembly even when the project still references Moq 4.
     // Register migration analyzers and fixers explicitly so unrelated Stunts-based
     // analyzers in Moq.CodeFixes are never instantiated by the CLI.
-    static readonly ImmutableArray<DiagnosticAnalyzer> Analyzers = [new LegacyApiAnalyzer()];
-    static readonly CodeFixProvider[] Fixers = [new LegacyApiCodeFixProvider()];
+    static readonly ImmutableArray<DiagnosticAnalyzer> Analyzers = [new EmbeddedAttributeAnalyzer(migrating: true), new LegacyApiAnalyzer()];
+    static readonly CodeFixProvider[] Fixers = [new EmbeddedAttributeCodeFixProvider(), new LegacyApiCodeFixProvider()];
 
     static bool IsMigration(string id) => id is ['M', 'O', 'Q', '1', >= '0' and <= '9', >= '0' and <= '9'];
 
