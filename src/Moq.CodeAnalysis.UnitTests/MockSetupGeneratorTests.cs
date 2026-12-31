@@ -816,6 +816,51 @@ namespace Moq.CodeAnalysis.UnitTests
             Assert.Empty(GeneratedDiagnostics(output));
         }
 
+        [Theory]
+        [InlineData("Entity", false, "Entity", "ITracked")]
+        [InlineData("IEntity", true, "ITracked", "IEntity")]
+        [InlineData("object", true, "ITracked")]
+        public void RendersConstraintsAfterSubstitution(string entity, bool referenceConstraint, params string[] constraints)
+        {
+            new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
+                """
+                public class Entity { }
+                public interface IEntity { }
+                public interface ITracked { }
+                public abstract class DbSet<TEntity> where TEntity : class
+                {
+                    public abstract TDerived Create<TDerived>() where TDerived : class, TEntity;
+                    public abstract TDerived CreateTracked<TDerived>() where TDerived : class, ITracked, TEntity, new();
+                }
+                """, Usage($"DbSet<{entity}>")), out var output);
+
+            var method = Assert.Single(GeneratedMembers(output, $"DbSet<{entity}>", "CreateTracked").OfType<IMethodSymbol>());
+            var derived = Assert.Single(method.TypeParameters);
+            Assert.Equal(referenceConstraint, derived.HasReferenceTypeConstraint);
+            Assert.Equal(constraints, derived.ConstraintTypes.Select(t => t.Name));
+            Assert.True(derived.HasConstructorConstraint);
+            Assert.Empty(GeneratedDiagnostics(output));
+        }
+
+        [Fact]
+        public void PreservesReferenceConstraintWithOpenTypeParameter()
+        {
+            new MockSetupGenerator().Run(GeneratorTester.CreateCompilation(
+                """
+                public interface ITracked { }
+                public interface IRepository
+                {
+                    TDerived Create<TEntity, TDerived>() where TEntity : class where TDerived : class, TEntity, ITracked;
+                }
+                """, Usage("IRepository")), out var output);
+
+            var method = Assert.Single(GeneratedMembers(output, "IRepository", "Create").OfType<IMethodSymbol>());
+            var derived = method.TypeParameters[1];
+            Assert.True(derived.HasReferenceTypeConstraint);
+            Assert.Equal(new[] { "TEntity", "ITracked" }, derived.ConstraintTypes.Select(t => t.Name));
+            Assert.Empty(GeneratedDiagnostics(output));
+        }
+
         [Fact]
         public void EmitsOverloadResolutionPriorityAttributeOnlyWhenNeededAndUnavailable()
         {
