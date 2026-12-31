@@ -293,26 +293,33 @@ sealed partial class LegacyMigration
         };
     }
 
+    static bool IsOverridable(IMethodSymbol method) =>
+        !method.IsSealed && (method.IsAbstract || method.IsVirtual || method.IsOverride);
+
+    static ExpressionSyntax Unwrap(ExpressionSyntax expression) => expression switch
+    {
+        ParenthesizedExpressionSyntax wrapped => Unwrap(wrapped.Expression),
+        PostfixUnaryExpressionSyntax suppressed when suppressed.IsKind(SyntaxKind.SuppressNullableWarningExpression)
+            => Unwrap(suppressed.Operand),
+        _ => expression,
+    };
+
     // Follow only the receiver spine rooted at the lambda parameter. Identifiers
     // inside predicates and captured values must retain their own bindings.
     string? Path(ExpressionSyntax body, string parameter, string receiver, bool terminal)
     {
-        switch (body)
+        switch (Unwrap(body))
         {
             case IdentifierNameSyntax id when id.Identifier.Text == parameter && !terminal:
                 return receiver;
-            case ParenthesizedExpressionSyntax wrapped:
-                return Path(wrapped.Expression, parameter, receiver, terminal);
-            case PostfixUnaryExpressionSyntax suppressed when suppressed.IsKind(SyntaxKind.SuppressNullableWarningExpression):
-                return Path(suppressed.Operand, parameter, receiver, terminal);
             case AssignmentExpressionSyntax set when set.IsKind(SyntaxKind.SimpleAssignmentExpression):
                 var property = Path(set.Left, parameter, receiver, false);
                 return property == null ? null : $"{property}.Set({VisitSlot(set.Right)})";
             case MemberAccessExpressionSyntax member:
-                var owner = Path(member.Expression, parameter, receiver, false);
+                var owner = Owner(member, member.Expression);
                 return owner == null ? null : $"{owner}{Dot(member)}{RewriteTypeText(member.Name.ToString())}{(terminal ? ".Get()" : "")}";
             case ElementAccessExpressionSyntax indexer:
-                var indexed = Path(indexer.Expression, parameter, receiver, false);
+                var indexed = Owner(indexer, indexer.Expression);
                 return indexed == null ? null : $"{indexed}.Item({string.Join(", ", indexer.ArgumentList.Arguments.Select(VisitSlot))}){(terminal ? ".Get()" : "")}";
             case InvocationExpressionSyntax call:
                 if (call.Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax rootId, Name: var rootMember } &&
@@ -347,6 +354,25 @@ sealed partial class LegacyMigration
             default:
                 return null;
         }
+
+        string? Owner(ExpressionSyntax access, ExpressionSyntax instance)
+        {
+            // Navigating a typed property also needs an interceptable getter.
+            var target = Unwrap(instance);
+            if (terminal && !CanSetupGetter(access) ||
+                target is MemberAccessExpressionSyntax or ElementAccessExpressionSyntax && !CanSetupGetter(target))
+                return null;
+            return Path(target, parameter, receiver, false);
+        }
+
+        bool CanSetupGetter(ExpressionSyntax expression) => model.GetSymbolInfo(expression, token).Symbol switch
+        {
+            IPropertySymbol { GetMethod: { } getter } => IsOverridable(getter),
+            // Keep syntax-based migration for contracts missing from the workspace.
+            null when expression is MemberAccessExpressionSyntax member =>
+                model.GetTypeInfo(member.Expression, token).Type?.TypeKind == TypeKind.Error,
+            _ => false,
+        };
     }
 
     ArgumentListSyntax Arguments(InvocationExpressionSyntax call)
@@ -636,6 +662,7 @@ sealed partial class LegacyMigration
                 return Add(and.Left, prefix) && Add(and.Right, comments.Length == 0 ? " " : comments);
             }
 
+            ExpressionSyntax? right = null;
             var value = "true";
             if (expression is BinaryExpressionSyntax equal && equal.IsKind(SyntaxKind.EqualsExpression))
             {
@@ -644,7 +671,8 @@ sealed partial class LegacyMigration
                     i.Identifier.Text == parameter && model.GetSymbolInfo(i, token).Symbol is IParameterSymbol p &&
                     p.DeclaringSyntaxReferences.Any(r => args[0].Span.Contains(r.Span) && r.Span.Start < body!.SpanStart)))
                     return false;
-                value = CommentsBefore(equal.Right.GetFirstToken()) + Visit(equal.Right);
+                right = equal.Right;
+                value = CommentsBefore(right.GetFirstToken()) + Visit(right);
             }
             else if (expression is PrefixUnaryExpressionSyntax negated && negated.IsKind(SyntaxKind.LogicalNotExpression))
             {
@@ -653,11 +681,37 @@ sealed partial class LegacyMigration
             }
 
             var path = Path(expression, parameter, parameter, true);
-            if (path == null)
+            if (path != null)
+            {
+                clauses.Add($"{prefix}{path}.Returns({value})");
+                return true;
+            }
+
+            // Only the root object is available without invoking other getters.
+            if (Unwrap(expression) is not MemberAccessExpressionSyntax member ||
+                Unwrap(member.Expression) is not IdentifierNameSyntax root || root.Identifier.Text != parameter ||
+                !CanAssign(member, right))
                 return false;
-            clauses.Add($"{prefix}{path}.Returns({value})");
+
+            clauses.Add($"{prefix}{parameter}.Object{Dot(member)}{member.Name} = {value}");
             return true;
         }
+    }
+
+    bool CanAssign(MemberAccessExpressionSyntax member, ExpressionSyntax? value)
+    {
+        if (model.GetSymbolInfo(member, token).Symbol is not IPropertySymbol
+            { IsStatic: false, GetMethod: { }, SetMethod: { IsInitOnly: false } setter } property ||
+            IsOverridable(setter) || IsObsoleteError(setter))
+            return false;
+
+        if (model.GetEnclosingSymbol(member.SpanStart, token)?.ContainingType is not { } within ||
+            !model.Compilation.IsSymbolAccessibleWithin(setter, within, model.GetTypeInfo(member.Expression, token).Type))
+            return false;
+
+        // Equality can widen the property value to a type that cannot be assigned back.
+        return value == null ? property.Type.SpecialType == SpecialType.System_Boolean :
+            model.ClassifyConversion(value, property.Type).IsImplicit;
     }
 
     bool TryGetProtectedReceiver(ExpressionSyntax expression, out ExpressionSyntax mockReceiver)
@@ -906,9 +960,9 @@ sealed partial class LegacyMigration
                 if (IsObsoleteError(prop))
                     return null;
                 match ??= prop;
-                if (getter == null && prop.GetMethod is { } g && !g.IsSealed && (g.IsAbstract || g.IsVirtual || g.IsOverride))
+                if (getter == null && prop.GetMethod is { } g && IsOverridable(g))
                     getter = g;
-                if (setter == null && prop.SetMethod is { } s && !s.IsSealed && !s.IsInitOnly && (s.IsAbstract || s.IsVirtual || s.IsOverride))
+                if (setter == null && prop.SetMethod is { IsInitOnly: false } s && IsOverridable(s))
                     setter = s;
             }
         }
@@ -936,7 +990,7 @@ sealed partial class LegacyMigration
                     continue;
                 if (method.OverriddenMethod != null)
                     overridden.Add(method.OverriddenMethod);
-                if (overridden.Contains(method) || method.IsSealed || !(method.IsAbstract || method.IsVirtual || method.IsOverride))
+                if (overridden.Contains(method) || !IsOverridable(method))
                     continue;
                 if (IsObsoleteError(method) || method.TypeParameters.Length > 0 || method.ReturnsByRef || method.ReturnsByRefReadonly)
                     continue;

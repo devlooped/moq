@@ -418,6 +418,56 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task MigratesOnlyAssignableNonvirtualFactoryProperties()
+    {
+        var source = await CreateProject("Tests");
+        const string original = """
+            using Moq;
+            using System.Net.Http;
+
+            public class Service
+            {
+                public virtual int Mode { get; set; }
+                public bool Enabled { get; set; }
+                public int Count { get; set; }
+                public int ReadOnly { get; }
+                public int Private { get; private set; }
+                public int InitOnly { get; init; }
+                public Service Child { get; set; } = null!;
+                public virtual Service Other { get; } = null!;
+            }
+
+            class Tests
+            {
+                void Check(long value)
+                {
+                    var handler = Mock.Of<DelegatingHandler>(h => h.InnerHandler == Mock.Of<DelegatingHandler>());
+                    var service = Mock.Of<Service>(s => s.Mode == 1 && !s.Enabled);
+                    var readOnly = Mock.Of<Service>(s => s.Mode == 2 && s.ReadOnly == 3);
+                    var inaccessible = Mock.Of<Service>(s => s.Private == 4);
+                    var initOnly = Mock.Of<Service>(s => s.InitOnly == 5);
+                    var narrowed = Mock.Of<Service>(s => s.Count == value);
+                    var nonvirtualChild = Mock.Of<Service>(s => s.Child.Mode == 6);
+                    var nestedSetter = Mock.Of<Service>(s => s.Other.Count == 7);
+                }
+            }
+            """;
+        File.WriteAllText(source, original);
+
+        var report = await Dotnet(2, Tool, "migrate", "Tests");
+        Assert.Contains("1 file, 2 fixes applied, 6 remaining", report);
+        Assert.Contains("MOQ100", report);
+        var expected = original
+            .Replace("h.InnerHandler ==", "h.Object.InnerHandler =")
+            .Replace("s.Mode == 1 && !s.Enabled", "{ s.Mode.Get().Returns(1); s.Object.Enabled = false; }");
+        Assert.Equal(expected, File.ReadAllText(source));
+
+        var rerun = await Dotnet(2, Tool, "migrate", "Tests");
+        Assert.Contains("0 files, 0 fixes applied, 6 remaining", rerun);
+        Assert.Equal(expected, File.ReadAllText(source));
+    }
+
+    [Fact]
     public async Task ReportsManualItemsAlongsideFixes()
     {
         var source = await CreateProject("Tests");
