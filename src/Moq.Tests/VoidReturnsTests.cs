@@ -42,7 +42,7 @@ namespace Moq.Tests
             Assert.Equal(new[] { "step1" }, log);
 
             Assert.Throws<InvalidOperationException>(() => mock.Object.Notify());
-            Assert.Throws<InvalidOperationException>(() => mock.Object.Notify());
+            mock.Object.Notify();
             Assert.Equal(new[] { "step1" }, log);
         }
 
@@ -64,7 +64,7 @@ namespace Moq.Tests
 
             mock.Object.Notify();
             mock.Object.Notify();
-            Assert.Equal(2, calls);
+            Assert.Equal(1, calls);
         }
 
         [Fact]

@@ -22,9 +22,10 @@ namespace Moq.Tests
         delegate bool TryComputeDelegate(ref int x, out string? label);
 
         [Fact]
-        public void SyncReturnsAndThrowsRepeatsFinalStep()
+        public void SyncReturnsAndThrowsExhaustAfterFinalStep()
         {
             var mock = new Mock<IThenService>();
+            mock.DefaultValue.Register(() => 99);
 
             mock.Score(1)
                 .Returns(10)
@@ -36,7 +37,103 @@ namespace Moq.Tests
             Assert.Equal(10, mock.Object.Score(1));
             Assert.Equal(20, mock.Object.Score(1));
             Assert.Throws<InvalidOperationException>(() => mock.Object.Score(1));
-            Assert.Throws<InvalidOperationException>(() => mock.Object.Score(1));
+            Assert.Equal(0, mock.Object.Score(1));
+            Assert.Equal(0, mock.Object.Score(1));
+            Assert.Equal(99, mock.Object.Score(2));
+        }
+
+        [Fact]
+        public void LoopRestartsTheWholeSequenceIncludingCallbacksAndThrows()
+        {
+            var mock = new Mock<IThenService>();
+            var calls = 0;
+            mock.Score(1).Returns(() => ++calls).Then().Throws<FormatException>().Loop();
+            mock.Notify().Returns().Then().Callback(() => calls++).Then().Loop();
+
+            for (var i = 0; i < 3; i++)
+            {
+                Assert.Equal(2 * i + 1, mock.Object.Score(1));
+                Assert.Throws<FormatException>(() => mock.Object.Score(1));
+                mock.Object.Notify();
+                Assert.Equal(2 * i + 1, calls);
+                mock.Object.Notify();
+                Assert.Equal(2 * i + 2, calls);
+            }
+        }
+
+        [Fact]
+        public async Task ThrowsPastTheLastValueOnEverySubsequentCall()
+        {
+            var mock = new Mock<IThenService>();
+            mock.Score(1).Returns(1).Then().Returns(2).Throws();
+            mock.ComputeAsync(1).Returns(42).Then().Throws();
+            mock.Notify().Returns().Throws();
+
+            Assert.Equal(1, mock.Object.Score(1));
+            Assert.Equal(2, mock.Object.Score(1));
+            Assert.Equal(42, await mock.Object.ComputeAsync(1));
+            mock.Object.Notify();
+            for (var i = 0; i < 2; i++)
+            {
+                Assert.Throws<InvalidOperationException>(() => mock.Object.Score(1));
+                var task = mock.Object.ComputeAsync(1);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => task);
+                Assert.Throws<InvalidOperationException>(() => mock.Object.Notify());
+            }
+        }
+
+        [Fact]
+        public void ExhaustionPreservesTheExceptionInstanceOrCreatesTheRequestedType()
+        {
+            var mock = new Mock<IThenService>();
+            var error = new FormatException("no more scores");
+            mock.Score(1).Returns(10).Then().Returns(20).Throws(error);
+            mock.Notify().Returns().Then().Returns().Throws<NotSupportedException>();
+
+            Assert.Equal(10, mock.Object.Score(1));
+            Assert.Equal(20, mock.Object.Score(1));
+            Assert.Same(error, Assert.Throws<FormatException>(() => mock.Object.Score(1)));
+            Assert.Same(error, Assert.Throws<FormatException>(() => mock.Object.Score(1)));
+            mock.Object.Notify();
+            mock.Object.Notify();
+            var first = Assert.Throws<NotSupportedException>(() => mock.Object.Notify());
+            Assert.NotSame(first, Assert.Throws<NotSupportedException>(() => mock.Object.Notify()));
+        }
+
+        [Fact]
+        public void ExhaustionFactoriesRunOnlyForExtraCallsAndReceiveTheirArguments()
+        {
+            var mock = new Mock<IThenService>();
+            var count = 0;
+            mock.Notify().Returns().Then().Returns().Throws(() => new FormatException($"extra {++count}"));
+            mock.Score(Arg<int>.Any).ReturnsMany(1, 2).Throws(value => new FormatException($"score {value}"));
+
+            mock.Object.Notify();
+            mock.Object.Notify();
+            Assert.Equal(0, count);
+            Assert.Equal("extra 1", Assert.Throws<FormatException>(() => mock.Object.Notify()).Message);
+            Assert.Equal("extra 2", Assert.Throws<FormatException>(() => mock.Object.Notify()).Message);
+            Assert.Equal(1, mock.Object.Score(3));
+            Assert.Equal(2, mock.Object.Score(4));
+            Assert.Equal("score 5", Assert.Throws<FormatException>(() => mock.Object.Score(5)).Message);
+            Assert.Equal("score 6", Assert.Throws<FormatException>(() => mock.Object.Score(6)).Message);
+        }
+
+        [Fact]
+        public async Task ExhaustionFaultsTasksWithTheConfiguredException()
+        {
+            var mock = new Mock<IThenService>();
+            var error = new FormatException();
+            mock.ComputeAsync(1).ReturnsMany(42).Throws(error);
+            mock.FetchAsync(Arg<string>.Any).Returns("a").Then().Returns("b").Throws(key => new FormatException(key));
+
+            Assert.Equal(42, await mock.Object.ComputeAsync(1));
+            var task = mock.Object.ComputeAsync(1);
+            Assert.Same(error, await Assert.ThrowsAsync<FormatException>(() => task));
+            Assert.Equal("a", await mock.Object.FetchAsync("first"));
+            Assert.Equal("b", await mock.Object.FetchAsync("second"));
+            var extra = mock.Object.FetchAsync("missing");
+            Assert.Equal("missing", (await Assert.ThrowsAsync<FormatException>(() => extra.AsTask())).Message);
         }
 
         [Fact]
@@ -64,9 +161,8 @@ namespace Moq.Tests
             Assert.Equal(30, mock.Object.Score(1));
             Assert.Equal(new[] { "step1", "step2", "step3:1" }, log);
 
-            // Final step repeats including its callback.
-            Assert.Equal(30, mock.Object.Score(1));
-            Assert.Equal(new[] { "step1", "step2", "step3:1", "step3:1" }, log);
+            Assert.Equal(0, mock.Object.Score(1));
+            Assert.Equal(new[] { "step1", "step2", "step3:1" }, log);
         }
 
         [Fact]
@@ -92,15 +188,13 @@ namespace Moq.Tests
             Assert.Equal(2, await mock.Object.ComputeAsync(0));
             var taskEx = await Assert.ThrowsAsync<InvalidOperationException>(() => mock.Object.ComputeAsync(0));
             Assert.Equal("task failed", taskEx.Message);
-            var taskExRepeat = await Assert.ThrowsAsync<InvalidOperationException>(() => mock.Object.ComputeAsync(0));
-            Assert.Equal("task failed", taskExRepeat.Message);
+            Assert.Null(mock.Object.ComputeAsync(0));
 
             Assert.Equal("first", await mock.Object.FetchAsync("k"));
             Assert.Equal("second", await mock.Object.FetchAsync("k"));
             var vtEx = await Assert.ThrowsAsync<InvalidOperationException>(() => mock.Object.FetchAsync("k").AsTask());
             Assert.Equal("valuetask failed", vtEx.Message);
-            var vtExRepeat = await Assert.ThrowsAsync<InvalidOperationException>(() => mock.Object.FetchAsync("k").AsTask());
-            Assert.Equal("valuetask failed", vtExRepeat.Message);
+            Assert.Null(await mock.Object.FetchAsync("k"));
         }
 
         [Fact]
@@ -118,7 +212,7 @@ namespace Moq.Tests
             Assert.Equal(1, calls);
 
             Assert.Throws<InvalidOperationException>(() => mock.Object.Notify());
-            Assert.Throws<InvalidOperationException>(() => mock.Object.Notify());
+            mock.Object.Notify();
             Assert.Equal(1, calls);
         }
 
@@ -152,11 +246,10 @@ namespace Moq.Tests
             Assert.Equal(15, x2);
             Assert.Equal("second", label2);
 
-            // Repeats final step.
             var x3 = 5;
             Assert.False(mock.Object.TryCompute(ref x3, out var label3));
-            Assert.Equal(15, x3);
-            Assert.Equal("second", label3);
+            Assert.Equal(5, x3);
+            Assert.Null(label3);
         }
 
         [Fact]
@@ -174,7 +267,7 @@ namespace Moq.Tests
             Assert.Equal(1, calc.Object.Add(2, 3));
             Assert.Equal(2, calc.Object.Add(2, 3));
             Assert.Equal(5, calc.Object.Add(2, 3));
-            Assert.Equal(5, calc.Object.Add(2, 3));
+            Assert.Equal(0, calc.Object.Add(2, 3));
         }
 
         [Fact]
@@ -189,6 +282,8 @@ namespace Moq.Tests
             Assert.Throws<ArgumentNullException>("setup", () => setupRef.Then());
             Assert.Throws<ArgumentNullException>("setup", () => typedVoid.Then());
             Assert.Throws<ArgumentNullException>("setup", () => untyped.Then());
+            Assert.Throws<ArgumentNullException>("setup", () => untyped.Throws());
+            Assert.Throws<ArgumentNullException>("setup", () => untyped.Loop());
         }
     }
 }

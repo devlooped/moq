@@ -54,7 +54,10 @@ public sealed class LegacyApiAnalyzer : DiagnosticAnalyzer
             Report(name.Identifier);
 
         void Report(SyntaxToken identifier) => context.ReportDiagnostic(
-            Diagnostic.Create(MockDiagnostics.LegacyApi, identifier.GetLocation(), identifier.ValueText));
+            Diagnostic.Create(MockDiagnostics.LegacyApi, identifier.GetLocation(), identifier.ValueText,
+                identifier.ValueText == "SetupSequence"
+                    ? ". If no safe fix is available, migrate the whole sequence with Then() and check the member's default after the last step"
+                    : ""));
     }
 
     internal static bool IsLegacy(SimpleNameSyntax name, SemanticModel model, CancellationToken token)

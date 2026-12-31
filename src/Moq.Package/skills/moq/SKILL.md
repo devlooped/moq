@@ -52,8 +52,12 @@ The compatibility members exist for the compiler and throw when invoked.
   Keep `.Result` in chains such as `mock.GetAsync(1).Result.Name = "Alice"`
   and `mock.Verify.GetAsync(1).Result.Save().Once()`. Supply a mockable
   result explicitly with `.Returns(customer)`.
-  Preserve deliberate delays in an async handler. Check sequence exhaustion,
-  since Moq 5 repeats the last step. Use `Verify.InOrder` for order assertions.
+  Preserve deliberate delays in an async handler. Use `Then()` or `ReturnsMany`
+  for sequences, including `ReturnsMany(value)` for a single value. Exhausted
+  sequences return the member's default, including null tasks.
+  `.Then().Throws<TException>()` consumes one step. To throw on every extra
+  call, put `.Throws<TException>()` directly after the last sequence value.
+  Use `Verify.InOrder` for order assertions.
 - On .NET 10 or later with C# 14 or later, overridable protected class members
   support typed setups and verification directly (`mock.SendAsync(...)`,
   `mock.Verify.SendAsync(...).Once()`), so `dotnet-moq migrate` rewrites

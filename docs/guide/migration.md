@@ -29,8 +29,7 @@ after fixing them.
 
 **MOQ100** identifies an obsolete Moq 4 API. Use the Moq code fix on a call,
 document, project or solution. Review any remaining diagnostics, select Moq 5
-and C# 14 or later, then build and run your tests. Check sequence exhaustion
-in particular because Moq 5 repeats the last configured step.
+and C# 14 or later, then build and run your tests.
 
 ## Translate a test
 
@@ -95,6 +94,18 @@ In an ordinary method call, Moq 4's `It.IsAny<T>()` supplies `default(T)`.
 For example, use `client.SendAsync(request, default(CancellationToken))`.
 The migration tool leaves **MOQ100** for review if the replacement changes
 the selected overload.
+
+Like Moq 4's `SetupSequence`, [sequential setups](setups.md#chain-sequential-responses)
+return the member's default after the last step, including `null` for a task.
+For a one-step sequence the tool ends the chain with `.Then()` because a
+standalone `Returns` or `Throws` applies to every call. When migrating by hand,
+use `ReturnsMany(value)` for a single value.
+
+If `MOQ100` remains on a sequence, check whether the test adds steps through
+a stored builder or assigns an `out` argument. For async members, check when
+the exception should occur. Moq 4's `Throws` can fail synchronously, while
+Moq 5's `Throws` returns a faulted task. Use `Returns(() => throw error)` for
+a synchronous failure.
 
 For [overridable protected members](generation.md#mock-protected-members)
 on .NET 10 or later with C# 14 or later, replace a string-based

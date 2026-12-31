@@ -35,7 +35,7 @@ public class VoidReturnsTests
 
         mock.Object.Ping();
         Assert.Throws<InvalidOperationException>(() => mock.Object.Ping());
-        Assert.Throws<InvalidOperationException>(() => mock.Object.Ping());
+        mock.Object.Ping();
         mock.Verify.Ping().Exactly(3);
     }
 }

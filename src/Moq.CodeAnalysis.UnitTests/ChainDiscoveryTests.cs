@@ -160,6 +160,7 @@ namespace Moq.CodeAnalysis.UnitTests
                         company.Billing.ReturnsMany(billing, billing);
                         company.Department(36).WhenState("Connected").Returns(dept);
                         company.Department(37).Returns(dept).TransitionsTo("Connected");
+                        company.Department(38).Returns(dept).Then().Returns(dept).Loop();
                         _ = company.Department(10).Sdk;
                         company.Department(11);
                         company.Billing.Get().Returns(billing);

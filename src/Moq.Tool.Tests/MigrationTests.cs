@@ -351,6 +351,35 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task SequenceMigrationIsStableWithMoq4StillReferenced()
+    {
+        var source = await CreateProject("Tests");
+        File.WriteAllText(source, """
+            using Moq;
+            using System.Threading.Tasks;
+
+            public interface IService { byte[] Read(); bool Ready { get; } Task<int> Fetch(); }
+            class Tests
+            {
+                void Check(Mock<IService> mock)
+                {
+                    mock.SetupSequence(m => m.Read()).Returns(new byte[] { 42 });
+                    mock.SetupSequence(m => m.Ready).Returns(false).Returns(true);
+                    mock.SetupSequence(m => m.Fetch()).ReturnsAsync(1);
+                }
+            }
+            """);
+
+        Assert.Contains("0 remaining", await Dotnet(Tool, "migrate", "Tests"));
+        var after = File.ReadAllText(source);
+        Assert.Contains("mock.Read().Returns(new byte[] { 42 }).Then();", after);
+        Assert.Contains("mock.Ready.Get().Returns(false).Then().Returns(true);", after);
+        Assert.Contains("mock.Fetch().Returns(1).Then();", after);
+        Assert.Contains("0 files, 0 fixes applied, 0 remaining", await Dotnet(Tool, "migrate", "Tests"));
+        Assert.Equal(after, File.ReadAllText(source));
+    }
+
+    [Fact]
     public async Task PreservesCommentsBetweenSetupAndReturns()
     {
         var source = await CreateProject("Tests");
