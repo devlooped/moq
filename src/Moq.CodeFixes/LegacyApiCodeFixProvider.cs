@@ -474,6 +474,9 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
            node.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Times" };
 
     public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)
+        => RewriteInvocation(node, matcherSlot: false);
+
+    SyntaxNode? RewriteInvocation(InvocationExpressionSyntax node, bool matcherSlot)
     {
         token.ThrowIfCancellationRequested();
         var access = node.Expression as MemberAccessExpressionSyntax;
@@ -541,7 +544,7 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
         }
 
         if (id is "IsAny" or "Is" or "IsNotNull" or "IsIn" or "IsNotIn" or "IsInRange" or "IsRegex" or "Create")
-            return Replace(Matcher(node, name));
+            return Replace(matcherSlot ? Matcher(node, name) : OrdinaryArgument(node, name));
 
         if (receiver == null)
             return Reject(node);
@@ -582,7 +585,7 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
             if (verifySub.Right is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "IsAny" } anyMember } &&
                 Legacy(anyMember.Name))
                 return Replace($"{evPath}.{op}(){assertion}");
-            return Replace($"{evPath}.{op}({Visit(verifySub.Right)}){assertion}");
+            return Replace($"{evPath}.{op}({VisitSlot(verifySub.Right)}){assertion}");
         }
 
         if (id is "Of" or "OneOf")
