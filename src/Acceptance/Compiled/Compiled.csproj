@@ -26,6 +26,7 @@
   <ItemGroup>
     <Compile Include="..\..\Moq.Tests\ProtectedSetupTests.cs" Link="ProtectedSetupTests.cs" />
     <Compile Include="..\..\Moq.Tests\RecursiveSurfaceTests.cs" Link="RecursiveSurfaceTests.cs" />
+    <Compile Include="..\..\Moq.Tests\ReturnFactoryTests.cs" Link="ReturnFactoryTests.cs" />
     <Compile Include="..\..\Moq.Tests\SequenceArgumentTests.cs" Link="SequenceArgumentTests.cs" />
     <Compile Include="..\..\Moq.Tests\TypeWildcardTests.cs" Link="TypeWildcardTests.cs" />
     <Compile Include="..\..\Sample\*.cs" Link="Sample\%(Filename)%(Extension)" />

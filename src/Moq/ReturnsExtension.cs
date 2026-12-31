@@ -38,6 +38,22 @@ namespace Moq
             return setup.At(file, line);
         }
 
+        // ISetup is invariant. Accept both object and object? receivers.
+#nullable disable annotations
+        /// <summary>
+        /// Evaluates the factory on each call to an object-returning member.
+        /// </summary>
+        // A lambda with a natural delegate type also converts to object. Match
+        // the constant overload's priority and infer TValue from the factory
+        // alone so a bare null or default still selects the constant.
+        [OverloadResolutionPriority(1)]
+        public static ISetup<TDelegate, object> Returns<TDelegate, TValue>(this ISetup<TDelegate, object> setup, Func<TValue> value, [CallerFilePath] string file = null, [CallerLineNumber] int line = 0)
+#nullable restore annotations
+        {
+            setup.SetReturnValue(_ => value());
+            return setup.At(file, line);
+        }
+
         /// <summary>
         /// Sets the return value for a property or non-void method to 
         /// be evaluated dynamically using the given function on every call.
