@@ -42,7 +42,7 @@ namespace Moq.CodeFixes
         {
             var assignment = (ISimpleAssignmentOperation)context.Operation;
             if (assignment.Target is IPropertyReferenceOperation target &&
-                target.Type is INamedTypeSymbol { Name: "PropertyValue" } &&
+                target.Type is INamedTypeSymbol { Name: "PropertyValue" or "TaskPropertyValue" } &&
                 MockSyntax.IsGeneratedSetup(target.Property) &&
                 UnwrapParens(assignment.Value) is IPropertyReferenceOperation source &&
                 MockSyntax.IsGeneratedSetup(source.Property) &&

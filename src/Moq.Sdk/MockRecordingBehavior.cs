@@ -1,8 +1,10 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Stunts;
 
 namespace Moq.Sdk
@@ -21,7 +23,7 @@ namespace Moq.Sdk
         internal sealed class CallEntry
         {
             public long Sequence;
-            public object? ReturnedMock;
+            public object? Returned;
             public bool Matched;
             public bool Verified;
         }
@@ -53,18 +55,18 @@ namespace Moq.Sdk
                 }
             }
 
-            internal void Complete(IMethodInvocation invocation, object child)
+            internal void Complete(IMethodInvocation invocation, object value)
             {
                 // A callback may have cleared history while the call was in progress.
                 lock (calls)
                     if (entries.TryGetValue(invocation, out var entry))
-                        entry.ReturnedMock = child;
+                        entry.Returned = value;
             }
 
-            internal object? ReturnedMock(IMethodInvocation invocation)
+            internal object? Returned(IMethodInvocation invocation)
             {
                 lock (calls)
-                    return entries.TryGetValue(invocation, out var entry) ? entry.ReturnedMock :
+                    return entries.TryGetValue(invocation, out var entry) ? entry.Returned :
                         throw new InvalidOperationException("Return history is unavailable for this invocation.");
             }
 
@@ -204,8 +206,24 @@ namespace Moq.Sdk
 
         /// <summary>Gets the mock returned by a recorded invocation, if any.</summary>
         public static object? ReturnedMock(IMockRuntime runtime, IMethodInvocation invocation)
-            => runtime.Invocations is History history ? history.ReturnedMock(invocation) :
+            => ReturnedValue(runtime, invocation) is { } value && MockRuntime.TryGet(value, out _) ? value : null;
+
+        /// <summary>
+        /// Gets the mock, the task or the boxed <see cref="ValueTask{TResult}"/> returned by a recorded invocation, if any.
+        /// </summary>
+        /// <remarks>
+        /// The caller of the mock owns the task. Only read the result of a <see cref="Task{TResult}"/> that ran to
+        /// completion, and never the one of a <see cref="ValueTask{TResult}"/>, which can only be consumed once.
+        /// </remarks>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static object? ReturnedValue(IMockRuntime runtime, IMethodInvocation invocation)
+            => runtime.Invocations is History history ? history.Returned(invocation) :
                 throw new InvalidOperationException("The runtime does not track returned mocks.");
+
+        // Only what a verification can follow. Any other value would be kept alive for nothing.
+        static bool CanFollow(object? value)
+            => value is Task || MockRuntime.TryGet(value, out _) ||
+                (value is ValueType && value.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(ValueTask<>));
 
         /// <summary>Records an invocation with explicit sequence and status metadata.</summary>
         public static void RecordInvocation(IMockRuntime runtime, IMethodInvocation invocation, long sequence, bool matched, bool verified)
@@ -270,7 +288,7 @@ namespace Moq.Sdk
 
             history.Record(invocation);
             var result = next(invocation);
-            if (result.Exception == null && MockRuntime.TryGet(result.ReturnValue, out _))
+            if (result.Exception == null && CanFollow(result.ReturnValue))
                 history.Complete(invocation, result.ReturnValue!);
             return result;
         }

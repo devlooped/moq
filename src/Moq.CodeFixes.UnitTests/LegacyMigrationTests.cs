@@ -17,7 +17,7 @@ public class LegacyMigrationTests
 
     static Task<Document> Create(string body) => CodeFixTester.CreateDocumentAsync(
         Samples.Test(body, "using Moq; using Moq.Protected; using System.Threading.Tasks;")
-            .Replace("int Mode {", "T Echo<T>(T value); void LogState<TState>(int level, TState state, System.Func<TState, string> formatter); bool Ready { get; } ICalculator Child { get; } ICalculator? MaybeChild { get; } Task<int> GetAsync(); int Accept(ICalculator other); int AcceptSet(WrappedSet value); void OnCreated(int id); int Mode {")
+            .Replace("int Mode {", "T Echo<T>(T value); void LogState<TState>(int level, TState state, System.Func<TState, string> formatter); bool Ready { get; } ICalculator Child { get; } ICalculator? MaybeChild { get; } Task<int> GetAsync(); ValueTask<ICalculator> ChildAsync(int id); Task<int> CountAsync { get; } int Accept(ICalculator other); int AcceptSet(WrappedSet value); void OnCreated(int id); int Mode {")
             + "\nclass Other { public void Setup(int n) {} public void Verify() {} }\ninterface ISubCalculator : ICalculator {}\npublic interface IExtra { int Ping(); }\npublic struct WrappedItem {}\npublic struct WrappedSet { public static implicit operator WrappedSet(WrappedItem item) => default; }");
 
     [Fact]
@@ -82,6 +82,16 @@ public class LegacyMigrationTests
     [InlineData("mock.SetupSequence(m => m.GetAsync()).ReturnsAsync(1).ThrowsAsync(new System.Exception());", "mock.GetAsync().Returns(1).Then().Throws(")]
     [InlineData("mock.SetupSequence(m => m.Store(\"x\", 1)).Pass().Throws<System.Exception>();", "mock.Store(\"x\", 1).Returns().Then().Throws(")]
     [InlineData("mock.Setup(m => m.GetAsync()).ReturnsAsync(() => 4);", "mock.GetAsync().Returns(() => 4)")]
+    [InlineData("mock.Setup(m => m.GetAsync().Result).Returns(42);", "mock.GetAsync().Result = 42")]
+    [InlineData("mock.Setup(m => m.GetAsync().Result).Returns(() => 4);", "mock.GetAsync().Returns(() => 4)")]
+    [InlineData("mock.Setup(m => m.ChildAsync(1).Result).Returns(null!);", "mock.ChildAsync(1).Returns((global::ICalculator)null!)")]
+    [InlineData("mock.SetupSequence(m => m.GetAsync().Result).Returns(default).Returns(42);", "mock.GetAsync().Returns((int)default).Then().Returns(42)")]
+    [InlineData("mock.Setup(m => m.GetAsync().Result).Throws(new System.Exception());", "mock.GetAsync().Throws(new System.Exception())")]
+    [InlineData("mock.SetupGet(m => m.CountAsync.Result).Returns(42);", "mock.CountAsync.Result = 42")]
+    [InlineData("mock.Setup(m => m.ChildAsync(It.IsAny<int>()).Result.Mode).Returns(7);", "mock.ChildAsync(Arg<int>.Any).Result.Mode = 7")]
+    [InlineData("mock.Verify(m => m.GetAsync().Result, Times.Once());", "mock.Verify.GetAsync().Once()")]
+    [InlineData("mock.Verify(m => m.ChildAsync(1).Result.Store(\"a\", 1), Times.Once());", "mock.Verify.ChildAsync(1).Result.Store(\"a\", 1).Once()")]
+    [InlineData("var x = Mock.Of<ICalculator>(m => m.ChildAsync(1).Result.GetAsync().Result == 5);", "m.ChildAsync(1).Result.GetAsync().Returns(5)")]
     [InlineData("mock.Setup(m => m.GetAsync()).ThrowsAsync<System.InvalidOperationException>();", "mock.GetAsync().Throws<System.InvalidOperationException>()")]
     [InlineData("mock.SetupSequence(m => m.GetAsync()).ReturnsAsync(1).ThrowsAsync<System.InvalidOperationException>();", "mock.GetAsync().Returns(1).Then().Throws(() => new System.InvalidOperationException())")]
     [InlineData("mock.Setup(m => m.Store(It.IsAny<string>(), It.IsAny<int>())).Callback<string, int>((k, v) => { });", "mock.Store(Arg<string>.Any, Arg<int>.Any).Callback((k, v) => { })")]
@@ -362,6 +372,7 @@ public class LegacyMigrationTests
     [Theory]
     [InlineData("mock.Protected().Setup(\"Foo\");")]
     [InlineData("mock.Setup(x => x.GetAsync()).ReturnsAsync(3, System.TimeSpan.Zero);")]
+    [InlineData("var x = Mock.Of<ICalculator>(m => m.GetAsync().Result == 42L);")]
     [InlineData("var repo = new MockRepository(); repo.Verify();")]
     [InlineData("mock.Object.Compute(It.Is<int>(x => x > 0));")]
     [InlineData("var matcher = It.IsAny<int>();")]

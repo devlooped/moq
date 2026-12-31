@@ -34,6 +34,16 @@ namespace Moq.CodeAnalysis
             };
         }
 
+        /// <summary>
+        /// Gets the result of <paramref name="type"/> if it is a <c>Task&lt;TResult&gt;</c> or a <c>ValueTask&lt;TResult&gt;</c>.
+        /// </summary>
+        public static ITypeSymbol? GetTaskResult(ITypeSymbol type)
+            => type is INamedTypeSymbol { Name: "Task" or "ValueTask", TypeArguments: { Length: 1 } arguments } named && IsInTasks(named)
+                ? arguments[0] : null;
+
+        static bool IsInTasks(INamedTypeSymbol type)
+            => type is { ContainingType: null, ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } };
+
         static bool IsExcluded(INamedTypeSymbol type)
         {
             if (type.SpecialType is SpecialType.System_Object or SpecialType.System_Delegate or SpecialType.System_MulticastDelegate or
@@ -43,7 +53,7 @@ namespace Moq.CodeAnalysis
             // Tasks have their own Returns overloads, which take the result of the task.
             for (var current = type; current is not null; current = current.BaseType)
             {
-                if (current is { Name: "Task", ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace.Name: "System" } } })
+                if (current.Name == "Task" && IsInTasks(current))
                     return true;
             }
 

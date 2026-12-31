@@ -84,6 +84,36 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task MigratesTaskResultsOnce()
+    {
+        var source = await CreateProject("Tests");
+        File.WriteAllText(source, """
+            using Moq;
+            using System.Threading.Tasks;
+            public interface IService { Task<int> CountAsync(); ValueTask<IChild> Find(int id); }
+            public interface IChild { string Name { get; } void Save(); }
+            class Tests
+            {
+                void Run(Mock<IService> mock)
+                {
+                    mock.Setup(x => x.CountAsync().Result).Returns(42);
+                    mock.Setup(x => x.Find(1).Result.Name).Returns("Alice");
+                    mock.Verify(x => x.Find(1).Result.Save(), Times.Once());
+                    var other = Mock.Of<IService>(x => x.Find(2).Result.Name == "Bob");
+                }
+            }
+            """);
+
+        Assert.Contains("0 remaining", await Dotnet(Tool, "migrate", "Tests"));
+        var migrated = File.ReadAllText(source);
+        Assert.Contains("mock.CountAsync().Result = 42", migrated);
+        Assert.Contains("mock.Find(1).Result.Name = \"Alice\"", migrated);
+        Assert.Contains("mock.Verify.Find(1).Result.Save().Once()", migrated);
+        Assert.Contains("x.Find(2).Result.Name.Get().Returns(\"Bob\")", migrated);
+        Assert.Contains("0 fixes", await Dotnet(Tool, "migrate", "Tests"));
+    }
+
+    [Fact]
     public async Task KeepsTypedDefaultsOnRealCallsAndMatchersOnSetups()
     {
         var source = await CreateProject("Tests");

@@ -24,6 +24,16 @@ namespace Moq.CodeFixes.UnitTests
         }
 
         [Fact]
+        public async Task VerificationResultSelectsTheRecordedTaskResult()
+        {
+            var source = Test("mock.Verify.Load().Result.Add(1, 2).Once(); mock.Verify.Read().Result.Once();")
+                .Replace("int Mode {", "System.Threading.Tasks.Task<ICalculator> Load(); System.Threading.Tasks.ValueTask<int> Read(); int Mode {");
+            var document = await CodeFixTester.CreateDocumentAsync(source);
+            Assert.Empty(await document.GetErrorsAsync());
+            Assert.Empty(await document.GetDiagnosticsAsync(new HiddenMemberAnalyzer()));
+        }
+
+        [Fact]
         public async Task ReportsMockMemberHidingMockedMember()
         {
             var document = await CodeFixTester.CreateDocumentAsync(Test("var callBase = mock.CallBase;"));

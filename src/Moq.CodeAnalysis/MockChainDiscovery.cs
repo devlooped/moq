@@ -1478,13 +1478,15 @@ namespace Moq.Discovery
                 string receiverTypeName,
                 string memberName,
                 string candidateTypes,
-                string disambiguationExample)
+                string disambiguationExample,
+                bool returnsTasks = false)
             {
                 LocationNode = locationNode;
                 ReceiverTypeName = receiverTypeName;
                 MemberName = memberName;
                 CandidateTypes = candidateTypes;
                 DisambiguationExample = disambiguationExample;
+                ReturnsTasks = returnsTasks;
             }
 
             public SyntaxNode LocationNode { get; }
@@ -1492,6 +1494,9 @@ namespace Moq.Discovery
             public string MemberName { get; }
             public string CandidateTypes { get; }
             public string DisambiguationExample { get; }
+
+            /// <summary>Whether every candidate returns a task, which is only navigated through its result.</summary>
+            public bool ReturnsTasks { get; }
         }
 
         readonly struct ChainValue
@@ -1523,6 +1528,13 @@ namespace Moq.Discovery
             public bool IsSetupChild => Mode is ChainMode.ChildSetup or ChainMode.AmbientChildSetup;
             public bool IsAmbient => Mode is ChainMode.AmbientSetup or ChainMode.AmbientChildSetup or ChainMode.AmbientVerify or ChainMode.AmbientChildVerify;
             public bool IsDirectMock => Mode == ChainMode.DirectMock;
+
+            /// <summary>
+            /// The result of the task that a setup or verification handle is for. Only <c>Result</c> navigates into
+            /// it, and the task itself is never mocked.
+            /// </summary>
+            public ITypeSymbol? TaskResult => ContractType != null && !IsAmbient && (IsChild || IsVerify)
+                ? RecursiveResult.GetTaskResult(ContractType) : null;
 
             public static ChainValue Ambiguous(AmbiguityRecord record)
                 => new(null, ChainMode.Ambiguous, record.LocationNode, null, record);
@@ -2410,12 +2422,18 @@ namespace Moq.Discovery
 
                 if (receiver.IsAmbiguous)
                 {
-                    RecordAmbiguity(receiver.Ambiguity!);
+                    // Assigning the result of a task is a terminal setup, which needs no child.
+                    if (!receiver.Ambiguity!.ReturnsTasks || name != "Result" ||
+                        accessNode.Parent is not AssignmentExpressionSyntax assignment || assignment.Left != accessNode)
+                        RecordAmbiguity(receiver.Ambiguity!);
                     return default;
                 }
 
                 if (!receiver.IsValid || receiver.ContractType == null)
                     return default;
+
+                if (receiver.TaskResult is { } taskResult)
+                    return name == "Result" ? BuildNextChainValue(taskResult, receiver, accessNode) : default;
 
                 if (!receiver.IsAmbient)
                 {
@@ -2470,7 +2488,7 @@ namespace Moq.Discovery
                 if (inv.Expression is MemberAccessExpressionSyntax ma && ma.IsKind(SyntaxKind.SimpleMemberAccessExpression))
                 {
                     var receiver = EvaluateExpression(ma.Expression);
-                    if (receiver.IsValid || receiver.IsAmbiguous)
+                    if ((receiver.IsValid && receiver.TaskResult == null) || receiver.IsAmbiguous)
                         return StepInvocation(receiver, ma.Name, inv.ArgumentList, inv);
 
                     if (EvaluateQualifiedInvocation(inv, ma) is { } qualified)
@@ -2970,10 +2988,13 @@ namespace Moq.Discovery
                 // Distinct return types among winners: only report ambiguity if at least one candidate is a mockable child
                 // AND this expression is actually navigated further (recorded lazily when a continuation accesses it!).
                 var anyMockable = false;
+                var allTasks = true;
                 var returnNames = new List<string>(winners.Count);
                 for (var i = 0; i < winners.Count; i++)
                 {
-                    if (winners[i].ReturnType is INamedTypeSymbol nr && index.CanBeImplicitChild(nr))
+                    var task = RecursiveResult.GetTaskResult(winners[i].ReturnType);
+                    allTasks &= task != null;
+                    if ((task ?? winners[i].ReturnType) is INamedTypeSymbol nr && index.CanBeImplicitChild(nr))
                         anyMockable = true;
 
                     var rname = winners[i].ReturnType.ToDisplayString(shortFormat);
@@ -2990,12 +3011,15 @@ namespace Moq.Discovery
                     contractType.ToDisplayString(shortFormat),
                     memberName,
                     string.Join(", ", returnNames),
-                    example));
+                    example,
+                    allTasks));
             }
 
             ChainValue BuildNextChainValue(ITypeSymbol returnType, ChainValue receiver, ExpressionSyntax callNode)
             {
-                if (returnType is INamedTypeSymbol named && index.CanBeImplicitChild(named))
+                // A typed handle for a task navigates into the mock that is its result.
+                if (returnType is INamedTypeSymbol named &&
+                    (index.CanBeImplicitChild(named) || (!receiver.IsAmbient && HasImplicitChildResult(named))))
                 {
                     var nextMode = receiver.IsAmbient
                         ? (receiver.IsVerify ? ChainMode.AmbientChildVerify : ChainMode.AmbientChildSetup)
@@ -3005,6 +3029,10 @@ namespace Moq.Discovery
 
                 return default;
             }
+
+            bool HasImplicitChildResult(ITypeSymbol type)
+                => RecursiveResult.GetTaskResult(type) is INamedTypeSymbol result &&
+                    (index.CanBeImplicitChild(result) || HasImplicitChildResult(result));
 
             void AddStructuralMatches(
                 ISymbol symbol,

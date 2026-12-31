@@ -64,6 +64,12 @@ calc.Verify.Add(0, 7).Once();
 | `calc.SetupSet(c => c.Mode = mode)` | `calc.Mode.Set(mode)` |
 | Constant array or sequence argument | [Constant collection matching](setups.md#match-collections) also compares elements in order. Use `Arg.IsSameAs(instance)` for identity. |
 | `calc.Setup(c => c.Memory.Recall()).Returns(42)` | `calc.Memory.Recall().Returns(42)` |
+| `mock.Setup(x => x.CountAsync().Result).Returns(42)` | `mock.CountAsync().Result = 42` |
+| `mock.Setup(x => x.CountAsync()).ReturnsAsync(42)` | `mock.CountAsync().Returns(42)` |
+| `mock.Setup(x => x.CountAsync().Result).Throws(error)` | `mock.CountAsync().Throws(error)` |
+| `mock.Setup(x => x.GetCustomerAsync(1).Result.Name).Returns("Alice")` | `mock.GetCustomerAsync(1).Result.Name = "Alice"` |
+| `mock.Verify(x => x.GetCustomerAsync(1).Result.Save(), Times.Once())` | `mock.Verify.GetCustomerAsync(1).Result.Save().Once()` |
+| `Mock.Of<IService>(x => x.CountAsync().Result == 42)` | `Mock.Of<IService>(x => x.CountAsync().Returns(42))` |
 | `calc.SetupSequence(c => c.Add(1, 2)).Returns(3).Returns(6)` | `calc.Add(1, 2).ReturnsMany(3, 6)` or `.Returns(3).Then().Returns(6)` |
 | `calc.Raise(c => c.TurnedOn += null, EventArgs.Empty)` | `calc.TurnedOn.Raise()` |
 | `calc.Verify(c => c.TurnOn(), Times.Never())` | `calc.Verify.TurnOn().Never()` |
@@ -77,6 +83,11 @@ calc.Verify.Add(0, 7).Once();
 | `new MockRepository(MockBehavior.Strict)` | `new MockRepository(MockBehavior.Strict)` |
 | `Mock.Of<ICalculator>(c => c.Add(2, 3) == 5)` | `Mock.Of<ICalculator>(m => m.Add(2, 3).Returns(5))` |
 | `repo.OneOf<ICalculator>(c => c.Add(2, 3) == 5)` | `repo.Of<ICalculator>(m => m.Add(2, 3).Returns(5))` |
+
+The code fix and CLI recognize [async result paths](setups.md#set-up-an-async-result)
+on `Task<T>` and `ValueTask<T>`. A verification ending at `.Result` counts
+calls to the async member. Keep `.Result` to verify a member on the returned
+mock. For a mockable result, supply an explicit instance with `.Returns(instance)`.
 
 In an ordinary method call, Moq 4's `It.IsAny<T>()` supplies `default(T)`.
 For example, use `client.SendAsync(request, default(CancellationToken))`.

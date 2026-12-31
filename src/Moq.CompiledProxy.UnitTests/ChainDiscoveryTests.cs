@@ -58,6 +58,32 @@ namespace Moq.CompiledProxy.UnitTests
             """;
 
         [Fact]
+        public void RegistersOnlyNavigatedTaskResults()
+        {
+            var compilation = CompiledProxyTester.CreateCompilation("""
+                using Moq;
+                using System.Threading.Tasks;
+                public interface IService
+                {
+                    ValueTask<IChild> Find(int id);
+                    Task<IOther> Other { get; }
+                }
+                public interface IChild { Task<ILeaf> Next { get; } }
+                public interface ILeaf { string Name { get; } }
+                public interface IOther { void Save(); }
+                class Usage
+                {
+                    IService Create() => Mock.Of<IService>(m => m.Find(1).Result.Next.Result.Name = "Jane");
+                    void Check(Mock<IService> mock) => mock.Verify.Other.Result.Save().Never();
+                }
+                """);
+            var result = CompiledProxyTester.CreateDriver().RunGenerators(compilation).GetRunResult();
+            Assert.Empty(result.Diagnostics);
+            Assert.Equal(new[] { "global::IChild", "global::ILeaf", "global::IService" },
+                CompiledProxyTester.GetRegisteredProxyTypes(result));
+        }
+
+        [Fact]
         public void RegistersOnlyProtectedSetupNavigationOnSupportedTargets()
         {
             var compilation = CompiledProxyTester.CreateCompilation("""
@@ -368,7 +394,7 @@ namespace Moq.CompiledProxy.UnitTests
                         root.Sealed.Name = "no";
                         root.NeedsArgs.Name = "no";
                         root.ProtectedCtor.Name = "yes";
-                        root.AsyncChild().Result.Name = "no";
+                        root.AsyncChild().Result.Name = "yes";
                     }
                 }
                 """);
