@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -102,19 +103,14 @@ sealed partial class LegacyMigration
                     return $"{targetArg}.Is({value} => {value} is {type})";
                 return $"{arg}.IsNotNull";
             case "Is" when args.Count == 1 && first is LambdaExpressionSyntax lambda:
-                var comments = ArgumentComments(args[0]);
-                if (lambda is ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: 2 })
-                    return $"{arg}.IsWithType({comments}{first})";
-                if (slotType != null)
-                    return WrapNarrowedPredicate(targetArg, type, value, lambda, comments);
-                return $"{arg}.Is({comments}{first})";
+                return PredicateMatcher(call.ArgumentList, lambda, type, slotType, value);
             case "Is" when args.Count == 2:
                 if (slotType != null)
                     return $"{targetArg}.Is({value} => {value} is {type} {value}_t && {args[1].Expression}.Equals({value}_t, {first}))";
                 return $"{arg}.Is({value} => {args[1].Expression}.Equals({value}, {first}))";
             case "Create" when first is LambdaExpressionSyntax createLambda:
                 if (slotType != null)
-                    return WrapNarrowedPredicate(targetArg, type, value, createLambda);
+                    return $"{targetArg}.Is({NarrowedPredicate(type, value, createLambda)})";
                 return $"{arg}.From(new global::Moq.Sdk.ConditionalMatcher<{type}>({first}))";
             case "IsRegex":
                 return args.Count == 1 ? $"Arg.Matches({first})"
@@ -176,9 +172,17 @@ sealed partial class LegacyMigration
         return null;
     }
 
-    static string WrapNarrowedPredicate(string targetArg, string actualType, string value, LambdaExpressionSyntax lambda, string? comments = null)
+    static string PredicateMatcher(ArgumentListSyntax args, LambdaExpressionSyntax lambda, string type, string? slotType, string value)
     {
-        var start = $"{targetArg}.Is({comments}{value} => {value} is {actualType}";
+        var withType = lambda is ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: 2 };
+        var matcher = withType ? $"Arg<{type}>.IsWithType" : $"Arg<{slotType ?? type}>.Is";
+        var predicate = withType || slotType == null ? lambda.ToString() : NarrowedPredicate(type, value, lambda);
+        return $"{matcher}({ArgumentComments(args.Arguments[0])}{predicate}{CommentsBefore(args.CloseParenToken)})";
+    }
+
+    static string NarrowedPredicate(string actualType, string value, LambdaExpressionSyntax lambda)
+    {
+        var start = $"{value} => {value} is {actualType}";
         var paramName = lambda switch
         {
             SimpleLambdaExpressionSyntax simple => simple.Parameter.Identifier.Text,
@@ -188,12 +192,12 @@ sealed partial class LegacyMigration
         if (paramName != null && lambda.ExpressionBody != null)
         {
             if (lambda.ExpressionBody.IsKind(SyntaxKind.TrueLiteralExpression))
-                return $"{start})";
+                return start;
             if (paramName == "_")
-                return $"{start} && ({lambda.ExpressionBody}))";
-            return $"{start} {paramName} && ({lambda.ExpressionBody}))";
+                return $"{start} && ({lambda.ExpressionBody})";
+            return $"{start} {paramName} && ({lambda.ExpressionBody})";
         }
-        return $"{start} {value}_t && ((global::System.Func<{actualType}, bool>)({lambda}))({value}_t))";
+        return $"{start} {value}_t && ((global::System.Func<{actualType}, bool>)({lambda}))({value}_t)";
     }
 
     string? Assertion(SeparatedSyntaxList<ArgumentSyntax> args)
@@ -203,7 +207,7 @@ sealed partial class LegacyMigration
     {
         var operation = "AtLeastOnce";
         var values = new List<string>();
-        string? timesComments = null;
+        ArgumentSyntax? times = null;
         ArgumentSyntax? message = null;
         foreach (var argument in arguments)
         {
@@ -263,7 +267,7 @@ sealed partial class LegacyMigration
             else
                 return null;
 
-            timesComments = ArgumentComments(argument);
+            times = argument;
         }
 
         var args = string.Join(", ", values);
@@ -272,7 +276,30 @@ sealed partial class LegacyMigration
             var spacing = ArgumentComments(message) ?? (values.Count == 0 ? "" : " ");
             args += (values.Count == 0 ? "" : ",") + spacing + message.Expression;
         }
-        return $"{timesComments}.{operation}({args})";
+        return $"{AssertionComments(times, message)}.{operation}({args})";
+    }
+
+    static string? AssertionComments(ArgumentSyntax? times, ArgumentSyntax? message)
+    {
+        if (times == null)
+            return null;
+
+        var next = times.GetLastToken().GetNextToken();
+        var comments = ArgumentComments(times) + CommentsBefore(next);
+        // An inline comment after the comma belongs to the count. A following
+        // failure message already carries it into the assertion via ArgumentComments.
+        if (!next.IsKind(SyntaxKind.CommaToken) || !next.TrailingTrivia.Any(IsComment))
+            return comments;
+
+        var following = next.GetNextToken();
+        if (following == message?.GetFirstToken())
+            return comments;
+
+        comments += next.TrailingTrivia.ToFullString();
+        if (next.TrailingTrivia.Any(SyntaxKind.EndOfLineTrivia) &&
+            following.LeadingTrivia.FirstOrDefault().IsKind(SyntaxKind.WhitespaceTrivia))
+            comments += following.LeadingTrivia[0].ToFullString();
+        return comments;
     }
 
     string? TryExactTimesCount(ExpressionSyntax expression)
@@ -431,7 +458,8 @@ sealed partial class LegacyMigration
              node.Expression is DefaultExpressionSyntax))
         {
             var type = FormatMigratedType(converted);
-            return node.WithExpression(SyntaxFactory.ParseExpression($"Arg<{type}>.Equal({node.Expression})"));
+            var constant = SyntaxFactory.ParseExpression($"Arg<{type}>.Equal({node.Expression})");
+            return node.WithExpression(constant.WithTriviaFrom(node.Expression));
         }
         return result;
     }
@@ -813,14 +841,9 @@ sealed partial class LegacyMigration
             if (ResolveOverridableMethod(contract, memberName, callArgs, isGenericReturn: access.Name is GenericNameSyntax, isVerify: false, out var overloaded) is not { } method)
                 return null;
 
-            var formatted = new List<string>(callArgs.Count);
-            for (var i = 0; i < callArgs.Count; i++)
-            {
-                if (ProtectedArgument(callArgs[i], method.Parameters[i].Type, overloaded) is not { } argText)
-                    return null;
-                formatted.Add(argText);
-            }
-            path = FormatProtectedCall(contract, receiver, memberName, formatted, isVerify: false);
+            if (FormatProtectedCall(contract, receiver, method, callArgs, overloaded, isVerify: false) is not { } setup)
+                return null;
+            path = setup;
         }
 
         return AppendSetupSteps(path, steps, sequence);
@@ -866,14 +889,8 @@ sealed partial class LegacyMigration
         if (ResolveOverridableMethod(contract, memberName, callArgs, isGenericReturn: access.Name is GenericNameSyntax, isVerify: true, out var overloaded) is not { } method)
             return null;
 
-        var formatted = new List<string>(callArgs.Count);
-        for (var i = 0; i < callArgs.Count; i++)
-        {
-            if (ProtectedArgument(callArgs[i], method.Parameters[i].Type, overloaded) is not { } argText)
-                return null;
-            formatted.Add(argText);
-        }
-        return $"{FormatProtectedCall(contract, receiver, memberName, formatted, isVerify: true)}{assertion}";
+        var verification = FormatProtectedCall(contract, receiver, method, callArgs, overloaded, isVerify: true);
+        return verification == null ? null : verification + assertion;
     }
 
     bool TryParseProtectedCall(
@@ -968,15 +985,39 @@ sealed partial class LegacyMigration
             : $"{target}.{memberName}";
     }
 
-    string FormatProtectedCall(INamedTypeSymbol contract, string receiver, string memberName, List<string> formattedArgs, bool isVerify)
+    string? FormatProtectedCall(INamedTypeSymbol contract, string receiver, IMethodSymbol method,
+        List<ExpressionSyntax> arguments, bool overloaded, bool isVerify)
     {
         var target = isVerify ? $"{receiver}.Verify" : receiver;
-        if (IsReservedMockMember(memberName))
+        var qualified = IsReservedMockMember(method.Name);
+        var result = new StringBuilder(qualified
+            ? $"{FormatMigratedType(contract)}.{method.Name}({target}"
+            : $"{target}.{method.Name}(");
+        for (var i = 0; i < arguments.Count; i++)
         {
-            var all = formattedArgs.Count == 0 ? target : $"{target}, {string.Join(", ", formattedArgs)}";
-            return $"{FormatMigratedType(contract)}.{memberName}({all})";
+            var expression = arguments[i];
+            if (ProtectedArgument(expression, method.Parameters[i].Type, overloaded) is not { } text)
+                return null;
+
+            // Keep the original separators between retained arguments. The first
+            // comma follows a removed argument, whose comment moves with it.
+            var separator = expression.GetFirstToken().GetPreviousToken();
+            if (i > 0)
+                result.Append(separator.ToFullString());
+            else
+            {
+                var newline = separator.TrailingTrivia.FirstOrDefault(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
+                if (qualified)
+                    result.Append(newline == default ? ", " : ",");
+                result.Append(newline.ToFullString());
+            }
+            result.Append(expression.GetLeadingTrivia().ToFullString())
+                .Append(text)
+                .Append(expression.GetTrailingTrivia().ToFullString());
+            if (i == arguments.Count - 1)
+                result.Append(expression.GetLastToken().GetNextToken().LeadingTrivia.ToFullString());
         }
-        return $"{target}.{memberName}({string.Join(", ", formattedArgs)})";
+        return result.Append(')').ToString();
     }
 
     IPropertySymbol? ResolveOverridableProperty(INamedTypeSymbol contract, string name, bool needGetter, bool needSetter)
@@ -1117,8 +1158,7 @@ sealed partial class LegacyMigration
                 case "IsNotNull":
                     return needsUpcast ? $"{targetArg}.Is({value} => {value} is {type})" : $"{arg}.IsNotNull";
                 case "Is" when args.Count == 1 && first is LambdaExpressionSyntax lambda:
-                    var comments = ArgumentComments(args[0]);
-                    return needsUpcast ? WrapNarrowedPredicate(targetArg, type, value, lambda, comments) : $"{arg}.Is({comments}{first})";
+                    return PredicateMatcher(inv.ArgumentList, lambda, type, needsUpcast ? paramTypeText : null, value);
                 case "IsRegex":
                     return args.Count == 1 ? $"Arg.Matches({first})"
                         : $"Arg.Matches(new global::System.Text.RegularExpressions.Regex{inv.ArgumentList})";
