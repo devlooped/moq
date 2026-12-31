@@ -427,6 +427,165 @@ public class LegacyMigrationTests
     }
 
     [Fact]
+    public async Task PreservesNullableOutParametersAndRemovesOrphanedLocals()
+    {
+        var source = NullableOutTest("""
+            string? message;
+            validator.Setup(v => v.TryValidate("token", out message)).Returns(false);
+
+            string? expected = GetExpected();
+            bool revoked;
+            validator.Setup(v => v.TryLookup("key", out revoked)).Returns(expected);
+
+            string? refValue = null;
+            validator.Setup(v => v.TryRef(ref refValue));
+            """);
+
+        var after = await ApplyFixAll(source);
+        Assert.DoesNotContain("string? message;", after);
+        Assert.DoesNotContain("bool revoked;", after);
+        Assert.Contains("string? expected = GetExpected();", after);
+        Assert.Contains("string? moqResult = expected;", after);
+        Assert.Contains("(string? moqParam0, out string? moqParam1) => { moqParam1 = default!; return false; }", after);
+        Assert.Contains("(string moqParam0, out bool moqParam1) => { moqParam1 = default!; return moqResult; }", after);
+        Assert.Contains("var moqArg0 = Arg<string?>.Equal(refValue);", after);
+        await Check(after, warningsAsErrors: true);
+    }
+
+    [Fact]
+    public async Task KeepsSharedLocalUntilEveryReferenceIsEliminated()
+    {
+        var source = NullableOutTest("""
+            string? message;
+            validator.Setup(v => v.TryValidate("a", out message)).Returns(false);
+            validator.Verify(v => v.TryValidate("a", out message), Times.Never);
+            """);
+
+        // Single fix on Setup must keep the declaration while Verify still references it.
+        var document = await CodeFixTester.CreateDocumentAsync(source);
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        var afterFirst = await Apply(document, diagnostics[0]);
+        Assert.Contains("string? message;", afterFirst);
+        Assert.Contains("out string? moqParam1", afterFirst);
+        Assert.Contains("validator.Verify(v => v.TryValidate(\"a\", out message), Times.Never);", afterFirst);
+
+        // Single fix on the remaining Verify eliminates the last reference and removes the declaration.
+        var secondDoc = await CodeFixTester.CreateDocumentAsync(afterFirst);
+        var secondDiagnostics = await secondDoc.GetDiagnosticsAsync(Analyzer);
+        var afterSecond = await Apply(secondDoc, secondDiagnostics[0]);
+        Assert.DoesNotContain("string? message;", afterSecond);
+        Assert.Contains("validator.Verify.TryValidate(\"a\", out _).Never();", afterSecond);
+        await Check(afterSecond, warningsAsErrors: true);
+
+        // FixAll migrates both calls and removes the orphaned local in one pass.
+        var afterBatch = await ApplyFixAll(source);
+        Assert.DoesNotContain("string? message;", afterBatch);
+        Assert.Contains("out string? moqParam1", afterBatch);
+        Assert.Contains("validator.Verify.TryValidate(\"a\", out _).Never();", afterBatch);
+        await Check(afterBatch, warningsAsErrors: true);
+    }
+
+    [Fact]
+    public async Task PreservesInitializedCapturedValuesUnrelatedUsesAndSideEffects()
+    {
+        var source = NullableOutTest("""
+            string? captured = "invalid";
+            validator.Setup(v => v.TryValidate("captured", out captured)).Returns(false);
+
+            string? nullCaptured = null;
+            validator.Setup(v => v.TryValidate("null", out nullCaptured)).Returns(false);
+
+            string? reused;
+            validator.Setup(v => v.TryValidate("reused", out reused)).Returns(false);
+            reused = "later";
+            Use(reused);
+
+            string? named;
+            validator.Setup(v => v.TryValidate("named", out named)).Returns(false);
+            Use(nameof(named));
+
+            string? sideEffect = CreateMessage();
+            validator.Verify(v => v.TryValidate("effect", out sideEffect), Times.Never);
+
+            // Leading comment stays when the orphaned declaration is removed.
+            string? verifyOnly;
+            validator.Verify(v => v.TryValidate("v1", out verifyOnly), Times.Never);
+
+            string? verifyNull = null;
+            validator.Verify(v => v.TryValidate("v2", out verifyNull), Times.Never);
+
+            string? dropFirst, keepSecond;
+            validator.Setup(v => v.TryValidate("split", out dropFirst)).Returns(false);
+            keepSecond = "kept";
+            Use(keepSecond);
+
+            string? dropA, dropB;
+            validator.Setup(v => v.TryBoth(out dropA, out dropB)).Returns(true);
+
+            string? sharedSetups;
+            validator.Setup(v => v.TryValidate("s1", out sharedSetups)).Returns(false);
+            validator.Setup(v => v.TryValidate("s2", out sharedSetups)).Returns(true);
+            """);
+
+        var after = await ApplyFixAll(source);
+        Assert.Contains("string? captured = \"invalid\";", after);
+        Assert.Contains("var moqOut1 = captured;", after);
+        Assert.Contains("string? nullCaptured = null;", after);
+        Assert.Contains("var moqOut1 = nullCaptured;", after);
+        Assert.Contains("string? reused;", after);
+        Assert.Contains("string? named;", after);
+        Assert.Contains("string? sideEffect = CreateMessage();", after);
+        Assert.Contains("// Leading comment stays when the orphaned declaration is removed.", after);
+        Assert.DoesNotContain("verifyOnly", after);
+        Assert.DoesNotContain("verifyNull", after);
+        Assert.DoesNotContain("dropFirst", after);
+        Assert.Contains("string? keepSecond;", after);
+        Assert.DoesNotContain("string?  keepSecond;", after);
+        Assert.DoesNotContain("dropA", after);
+        Assert.DoesNotContain("dropB", after);
+        Assert.DoesNotContain("sharedSetups", after);
+        await Check(after, warningsAsErrors: true);
+    }
+
+    [Fact]
+    public async Task AvoidsNullableReferenceAnnotationsInNullableDisabledContext()
+    {
+        var source = $$"""
+            #nullable enable
+            using Moq;
+            {{NotNullWhenPolyfill}}
+            public interface ITokenValidator
+            {
+                bool TryValidate(string? input, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? message);
+                string? TryLookup(string key, out bool revoked);
+            }
+            #nullable disable
+            public class Tests
+            {
+                static string GetExpected() => null;
+
+                public void Run()
+                {
+                    var validator = new Mock<ITokenValidator>();
+                    string message;
+                    validator.Setup(v => v.TryValidate("token", out message)).Returns(false);
+
+                    string expected = GetExpected();
+                    bool revoked;
+                    validator.Setup(v => v.TryLookup("key", out revoked)).Returns(expected);
+                }
+            }
+            """;
+
+        var after = await ApplyFixAll(source);
+        Assert.DoesNotContain("string message;", after);
+        Assert.DoesNotContain("bool revoked;", after);
+        Assert.Contains("(string moqParam0, out string moqParam1) => { moqParam1 = default!; return false; }", after);
+        Assert.Contains("string moqResult = expected;", after);
+        await Check(after, warningsAsErrors: true);
+    }
+
+    [Fact]
     public async Task LeavesCallManualWhenZeroWouldSelectByteOverLong()
     {
         var document = await CodeFixTester.CreateDocumentAsync("""
@@ -499,6 +658,61 @@ public class LegacyMigrationTests
             await document.AssertNoFixAsync(Fixer, diagnostic);
     }
 
+    static string NotNullWhenPolyfill =>
+#if NETCOREAPP
+        "";
+#else
+        """
+        namespace System.Diagnostics.CodeAnalysis
+        {
+            [System.AttributeUsage(System.AttributeTargets.Parameter, Inherited = false)]
+            internal sealed class NotNullWhenAttribute : System.Attribute
+            {
+                public NotNullWhenAttribute(bool returnValue) => ReturnValue = returnValue;
+                public bool ReturnValue { get; }
+            }
+        }
+        """;
+#endif
+
+    static string NullableOutTest(string body) => $$"""
+        using Moq;
+        {{NotNullWhenPolyfill}}
+        public interface ITokenValidator
+        {
+            bool TryValidate(string? input, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? message);
+            string? TryLookup(string key, out bool revoked);
+            bool TryBoth(out string? first, out string? second);
+            void TryRef(ref string? value);
+        }
+
+        public class Tests
+        {
+            static string? GetExpected() => null;
+            static string? CreateMessage() => "created";
+            static void Use(string? value) { }
+
+            public void Run()
+            {
+                var validator = new Mock<ITokenValidator>();
+        {{string.Join("\n", body.Split('\n').Select(line => "        " + line.TrimEnd('\r')))}}
+            }
+        }
+        """;
+
+    static async Task<string> ApplyFixAll(string source)
+    {
+        var document = await CodeFixTester.CreateDocumentAsync(source);
+        Assert.Empty(await document.GetErrorsAsync());
+        var diagnostics = await document.GetDiagnosticsAsync(Analyzer);
+        Assert.NotEmpty(diagnostics);
+        var context = new FixAllContext(document, Fixer, FixAllScope.Document, nameof(LegacyApiCodeFixProvider),
+            Fixer.FixableDiagnosticIds, new Provider(diagnostics), CancellationToken.None);
+        var action = await Fixer.GetFixAllProvider().GetFixAsync(context);
+        Assert.NotNull(action);
+        return await Result(document, action!);
+    }
+
     static async Task<string> Apply(Document document, Diagnostic diagnostic)
     {
         var actions = new List<CodeAction>();
@@ -513,10 +727,10 @@ public class LegacyMigrationTests
         return (await operation.ChangedSolution.GetDocument(document.Id)!.GetTextAsync()).ToString();
     }
 
-    static async Task Check(string source)
+    static async Task Check(string source, bool warningsAsErrors = false)
     {
         // Regenerate the typed setup surface from the migrated syntax.
-        var document = await CodeFixTester.CreateDocumentAsync(source);
+        var document = await CodeFixTester.CreateDocumentAsync(source, warningsAsErrors: warningsAsErrors);
         var errors = await document.GetErrorsAsync();
         Assert.True(errors.Length == 0, string.Join("\n", errors.Select(e => e.ToString())) + "\n" + source);
         Assert.Empty(await document.GetDiagnosticsAsync(Analyzer));

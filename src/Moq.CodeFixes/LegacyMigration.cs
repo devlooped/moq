@@ -11,7 +11,7 @@ namespace Moq.CodeFixes;
 
 sealed partial class LegacyMigration
 {
-    static bool IsComment(SyntaxTrivia trivia) =>
+    internal static bool IsComment(SyntaxTrivia trivia) =>
         trivia.Kind() is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia;
 
     // Roslyn splits whitespace and comments between tokens at the first line break.
@@ -147,6 +147,11 @@ sealed partial class LegacyMigration
 
     static string FormatMigratedType(ITypeSymbol type)
         => RewriteTypeText(type.ToDisplayString(QualifiedTypeFormat));
+
+    string FormatType(ITypeSymbol type, SyntaxNode context) =>
+        model.GetNullableContext(context.SpanStart).AnnotationsEnabled()
+            ? FormatMigratedType(type)
+            : RewriteTypeText(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
 
     static string RewriteTypeText(string text)
         => text
@@ -435,9 +440,9 @@ sealed partial class LegacyMigration
 
         if (node.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) || node.RefKindKeyword.IsKind(SyntaxKind.InKeyword))
         {
-            var type = model.GetTypeInfo(node.Expression, token).Type?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            if (type == null)
+            if (model.GetTypeInfo(node.Expression, token).Type is not { } refType)
                 return (ArgumentSyntax)Reject(node);
+            var type = FormatType(refType, node);
             var local = Fresh(node, $"moqArg{locals.Count}");
             var value = IsRefAny(node.Expression) ? $"Arg<{type}>.Any" : $"Arg<{type}>.Equal({node.Expression})";
             locals.Add($"var {local} = {value};");
@@ -1190,14 +1195,22 @@ sealed partial class LegacyMigration
         for (var i = 0; i < method.Parameters.Length; i++)
         {
             var argument = call.ArgumentList.Arguments[i];
-            var prefix = argument.RefKindKeyword.Text;
+            var refKind = method.Parameters[i].RefKind;
+            var prefix = refKind switch
+            {
+                RefKind.Ref => "ref ",
+                RefKind.Out => "out ",
+                RefKind.In => "in ",
+                RefKind.RefReadOnlyParameter => "ref readonly ",
+                _ => ""
+            };
             var name = Fresh(call, $"moqParam{i}");
-            parameters.Add($"{(prefix == "" ? "" : prefix + " ")}{method.Parameters[i].Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)} {name}");
-            if (prefix == "out")
+            parameters.Add($"{prefix}{FormatType(method.Parameters[i].Type, call)} {name}");
+            if (refKind == RefKind.Out)
             {
                 if (!IsBoundOut(argument))
                     return null;
-                if (IsDefinitelyUnassignedLocal(argument.Expression))
+                if (IsDefinitelyUnassignedLocal(argument.Expression, call))
                 {
                     assignments.Add($"{name} = default!;");
                 }
@@ -1223,7 +1236,7 @@ sealed partial class LegacyMigration
             else
             {
                 var value = Fresh(call, "moqResult");
-                locals.Add($"{method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)} {value} = {result[0].Expression};");
+                locals.Add($"{FormatType(method.ReturnType, call)} {value} = {result[0].Expression};");
                 assignments.Add($"return {value};");
             }
         }
@@ -1231,7 +1244,7 @@ sealed partial class LegacyMigration
         return path + (method.ReturnsVoid ? ".Callback" + args : SetupStep(steps.Peek(), "Returns", args));
     }
 
-    bool IsDefinitelyUnassignedLocal(ExpressionSyntax expression)
+    bool IsDefinitelyUnassignedLocal(ExpressionSyntax expression, InvocationExpressionSyntax call)
     {
         if (expression is not IdentifierNameSyntax id ||
             model.GetSymbolInfo(id, token).Symbol is not ILocalSymbol local ||
@@ -1242,6 +1255,13 @@ sealed partial class LegacyMigration
             declStmt.Parent is not BlockSyntax block || useStmt.Parent != block)
             return false;
 
+        if (useStmt.DescendantNodes().OfType<IdentifierNameSyntax>().Any(other =>
+            other != id &&
+            other.Identifier.ValueText == local.Name &&
+            ReferencesLocal(model, other, local, token) &&
+            !(call.Span.Contains(other.Span) && other.Parent is ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword })))
+            return false;
+
         var declIndex = block.Statements.IndexOf(declStmt);
         var useIndex = block.Statements.IndexOf(useStmt);
         if (declIndex < 0 || useIndex <= declIndex)
@@ -1250,8 +1270,168 @@ sealed partial class LegacyMigration
             return true;
 
         var flow = model.AnalyzeDataFlow(block.Statements[declIndex + 1], block.Statements[useIndex - 1]);
-        return flow?.Succeeded == true && !flow.WrittenInside.Contains(local);
+        return flow?.Succeeded == true && !flow.AlwaysAssigned.Contains(local);
     }
+
+    internal static List<SyntaxNode> CollectOrphanedLocalRemovals(
+        SyntaxNode root,
+        SemanticModel model,
+        IReadOnlyList<(SyntaxNode Before, SyntaxNode? After)> edits,
+        CancellationToken token)
+    {
+        if (edits.Count == 0)
+            return [];
+
+        var candidates = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        foreach (var (before, after) in edits)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var id in before.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+            {
+                if (model.GetSymbolInfo(id, token).Symbol is ILocalSymbol local &&
+                    !MentionsIdentifier(after, local.Name))
+                    candidates.Add(local);
+            }
+        }
+
+        if (candidates.Count == 0)
+            return [];
+
+        var byStatement = new Dictionary<LocalDeclarationStatementSyntax, List<VariableDeclaratorSyntax>>();
+        foreach (var local in candidates)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!TryGetRemovableDeclarator(local, root, model, edits, token, out var declStmt, out var declarator))
+                continue;
+
+            if (!byStatement.TryGetValue(declStmt, out var list))
+                byStatement[declStmt] = list = [];
+            list.Add(declarator);
+        }
+
+        var removals = new List<SyntaxNode>();
+        foreach (var kv in byStatement)
+        {
+            var declStmt = kv.Key;
+            var declarators = kv.Value;
+            if (declarators.Count == declStmt.Declaration.Variables.Count)
+                removals.Add(declStmt.Parent is GlobalStatementSyntax global ? global : declStmt);
+            else
+                removals.AddRange(declarators);
+        }
+        return removals;
+    }
+
+    static bool TryGetRemovableDeclarator(
+        ILocalSymbol local,
+        SyntaxNode root,
+        SemanticModel model,
+        IReadOnlyList<(SyntaxNode Before, SyntaxNode? After)> edits,
+        CancellationToken token,
+        out LocalDeclarationStatementSyntax declStmt,
+        out VariableDeclaratorSyntax declarator)
+    {
+        declStmt = null!;
+        declarator = null!;
+
+        if (local.IsConst || local.IsRef || local.IsFixed || local.IsUsing ||
+            local.DeclaringSyntaxReferences.Length != 1)
+            return false;
+
+        var syntaxRef = local.DeclaringSyntaxReferences[0];
+        if (syntaxRef.SyntaxTree != root.SyntaxTree ||
+            syntaxRef.GetSyntax(token) is not VariableDeclaratorSyntax decl ||
+            decl.Parent is not VariableDeclarationSyntax { Parent: LocalDeclarationStatementSyntax stmt })
+            return false;
+
+        if (stmt.Modifiers.Count > 0 ||
+            !stmt.UsingKeyword.IsKind(SyntaxKind.None) ||
+            !stmt.AwaitKeyword.IsKind(SyntaxKind.None))
+            return false;
+
+        var scope = stmt.Parent switch
+        {
+            BlockSyntax block => (SyntaxNode)block,
+            SwitchSectionSyntax { Parent: SwitchStatementSyntax switchStmt } => switchStmt,
+            GlobalStatementSyntax { Parent: CompilationUnitSyntax unit } => unit,
+            _ => null,
+        };
+        if (scope == null)
+            return false;
+
+        var removalSpan = stmt.Parent is GlobalStatementSyntax global ? global.Span : stmt.Span;
+        foreach (var (before, _) in edits)
+        {
+            if (before.Span.IntersectsWith(removalSpan))
+                return false;
+        }
+
+        if (decl.Initializer != null && !IsSideEffectFreeInitializer(decl.Initializer.Value, local, model, token))
+            return false;
+
+        var eliminatedCount = 0;
+        foreach (var id in scope.DescendantNodes().OfType<IdentifierNameSyntax>())
+        {
+            if (id.Identifier.ValueText != local.Name || !ReferencesLocal(model, id, local, token))
+                continue;
+
+            var matchedEdit = false;
+            foreach (var (before, after) in edits)
+            {
+                if (before.Span.Contains(id.Span))
+                {
+                    if (MentionsIdentifier(after, local.Name))
+                        return false;
+                    matchedEdit = true;
+                    break;
+                }
+            }
+            if (!matchedEdit)
+                return false;
+
+            eliminatedCount++;
+        }
+
+        if (eliminatedCount == 0)
+            return false;
+
+        declStmt = stmt;
+        declarator = decl;
+        return true;
+    }
+
+    static bool IsSideEffectFreeInitializer(ExpressionSyntax expression, ILocalSymbol local, SemanticModel model, CancellationToken token)
+    {
+        if (model.ClassifyConversion(expression, local.Type).IsUserDefined)
+            return false;
+
+        var unwrapped = Unwrap(expression);
+        if (unwrapped is DefaultExpressionSyntax || unwrapped.IsKind(SyntaxKind.DefaultLiteralExpression))
+            return true;
+
+        return model.GetConstantValue(unwrapped, token).HasValue;
+    }
+
+    static bool ReferencesLocal(SemanticModel model, IdentifierNameSyntax id, ILocalSymbol local, CancellationToken token)
+    {
+        var info = model.GetSymbolInfo(id, token);
+        if (SymbolEqualityComparer.Default.Equals(info.Symbol, local))
+            return true;
+        foreach (var candidate in info.CandidateSymbols)
+        {
+            if (SymbolEqualityComparer.Default.Equals(candidate, local))
+                return true;
+        }
+        return false;
+    }
+
+    static bool MentionsIdentifier(SyntaxNode? node, string name) =>
+        node != null && node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(id =>
+            id.Identifier.ValueText == name &&
+            !(id.Parent is MemberAccessExpressionSyntax member && member.Name == id) &&
+            !(id.Parent is MemberBindingExpressionSyntax binding && binding.Name == id) &&
+            !(id.Parent is QualifiedNameSyntax qualified && qualified.Right == id) &&
+            !(id.Parent is NameColonSyntax colon && colon.Name == id));
 
     string? Factory(InvocationExpressionSyntax call, MemberAccessExpressionSyntax access)
     {

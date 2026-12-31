@@ -41,13 +41,78 @@ public sealed class LegacyApiCodeFixProvider : CodeFixProvider
 
         context.RegisterCodeFix(CodeAction.Create("Migrate to Moq 5", _ =>
         {
-            var changed = change.After == null
-                ? root.RemoveNode(change.Before, SyntaxRemoveOptions.KeepExteriorTrivia)!
-                : root.ReplaceNode(change.Before, change.After.WithTriviaFrom(change.Before));
-            changed = RemoveUnusedProtectedUsings(changed);
-            changed = EnsureUsingMoq(changed, model);
+            var changed = ApplyChanges(root, model, context.Document.Project.Solution.Services, [change], token);
             return Task.FromResult(context.Document.WithSyntaxRoot(changed));
         }, nameof(LegacyApiCodeFixProvider)), context.Diagnostics);
+    }
+
+    internal static SyntaxNode ApplyChanges(
+        SyntaxNode root,
+        SemanticModel model,
+        Microsoft.CodeAnalysis.Host.SolutionServices services,
+        IReadOnlyList<(SyntaxNode Before, SyntaxNode? After)> edits,
+        CancellationToken token)
+    {
+        var removals = LegacyMigration.CollectOrphanedLocalRemovals(root, model, edits, token);
+        var removeAnnotation = new SyntaxAnnotation("MoqRemoveOrphanedLocal");
+        var editor = new SyntaxEditor(root, services);
+        foreach (var (before, after) in edits)
+        {
+            if (after == null)
+                editor.RemoveNode(before, SyntaxRemoveOptions.KeepExteriorTrivia);
+            else
+                editor.ReplaceNode(before, after.WithTriviaFrom(before));
+        }
+
+        var hasStatementRemovals = false;
+        foreach (var removal in removals)
+        {
+            if (removal is VariableDeclaratorSyntax)
+            {
+                editor.RemoveNode(removal, HasNonWhitespaceTrivia(removal)
+                    ? SyntaxRemoveOptions.KeepExteriorTrivia
+                    : SyntaxRemoveOptions.KeepNoTrivia);
+            }
+            else
+            {
+                hasStatementRemovals = true;
+                editor.ReplaceNode(removal, (current, _) => PrepareRemovedStatement(current).WithAdditionalAnnotations(removeAnnotation));
+            }
+        }
+
+        var updated = editor.GetChangedRoot();
+        if (hasStatementRemovals)
+        {
+            var annotated = updated.GetAnnotatedNodes(removeAnnotation).ToList();
+            if (annotated.Count > 0)
+                updated = updated.RemoveNodes(annotated, SyntaxRemoveOptions.KeepExteriorTrivia) ?? updated;
+        }
+
+        updated = RemoveUnusedProtectedUsings(updated);
+        return EnsureUsingMoq(updated, model);
+    }
+
+    static bool HasNonWhitespaceTrivia(SyntaxNode node) =>
+        node.GetLeadingTrivia().Any(t => t.IsDirective || LegacyMigration.IsComment(t)) ||
+        node.GetTrailingTrivia().Any(t => t.IsDirective || LegacyMigration.IsComment(t));
+
+    static SyntaxNode PrepareRemovedStatement(SyntaxNode statement)
+    {
+        var trailing = statement.GetTrailingTrivia();
+        if (trailing.Any(t => t.IsDirective || LegacyMigration.IsComment(t)))
+            return statement;
+
+        if (!trailing.Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia)))
+            return statement.WithTrailingTrivia();
+
+        var leading = statement.GetLeadingTrivia();
+        var count = leading.Count;
+        while (count > 0 && leading[count - 1].IsKind(SyntaxKind.WhitespaceTrivia))
+            count--;
+
+        return statement
+            .WithLeadingTrivia(count == leading.Count ? leading : TriviaList(leading.Take(count)))
+            .WithTrailingTrivia();
     }
 
     internal static async Task<bool> SupportsProtectedAsync(Document document, Compilation compilation, CancellationToken token)
@@ -227,17 +292,7 @@ public sealed class LegacyApiCodeFixProvider : CodeFixProvider
                 lastEnd = candidate.Before.Span.End;
             }
 
-            var editor = new SyntaxEditor(root, document.Project.Solution.Services);
-            foreach (var (before, after) in selected)
-            {
-                if (after == null)
-                    editor.RemoveNode(before, SyntaxRemoveOptions.KeepExteriorTrivia);
-                else
-                    editor.ReplaceNode(before, after.WithTriviaFrom(before));
-            }
-
-            var updated = RemoveUnusedProtectedUsings(editor.GetChangedRoot());
-            updated = EnsureUsingMoq(updated, model);
+            var updated = ApplyChanges(root, model, document.Project.Solution.Services, selected, ct);
             return updated.IsEquivalentTo(root) ? null : updated;
         }
 

@@ -84,6 +84,66 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task PreservesNullableOutParametersAndRemovesOrphanedLocalsOnce()
+    {
+        var source = await CreateProject("Tests");
+        File.WriteAllText(source, """
+            using System.Diagnostics.CodeAnalysis;
+            using Moq;
+
+            public interface ITokenGenerator
+            {
+                bool TryValidate(string? input, [NotNullWhen(false)] out string? message);
+                string? TryLookup(string key, out bool revoked);
+            }
+
+            class Tests
+            {
+                static string? GetExpected() => null;
+                static void Use(string? value) { }
+
+                void Run(Mock<ITokenGenerator> mock)
+                {
+                    string? message;
+                    mock.Setup(m => m.TryValidate("a", out message)).Returns(false);
+
+                    string? shared;
+                    mock.Setup(m => m.TryValidate("b", out shared)).Returns(false);
+                    mock.Verify(m => m.TryValidate("b", out shared), Times.Never);
+
+                    string? captured = "bad";
+                    mock.Setup(m => m.TryValidate("c", out captured)).Returns(false);
+
+                    string? reused;
+                    mock.Setup(m => m.TryValidate("d", out reused)).Returns(false);
+                    reused = "later";
+                    Use(reused);
+
+                    string? expected = GetExpected();
+                    bool revoked;
+                    mock.Setup(m => m.TryLookup("k", out revoked)).Returns(expected);
+                }
+            }
+            """);
+
+        var report = await Dotnet(Tool, "migrate", "Tests");
+        Assert.Contains("0 remaining", report);
+        var migrated = File.ReadAllText(source);
+        Assert.DoesNotContain("string? message;", migrated);
+        Assert.DoesNotContain("string? shared;", migrated);
+        Assert.DoesNotContain("bool revoked;", migrated);
+        Assert.Contains("string? captured = \"bad\";", migrated);
+        Assert.Contains("string? reused;", migrated);
+        Assert.Contains("(string? moqParam0, out string? moqParam1) => { moqParam1 = default!; return false; }", migrated);
+        Assert.Contains("string? moqResult = expected;", migrated);
+        Assert.Contains("mock.Verify.TryValidate(\"b\", out _).Never();", migrated);
+
+        var rerun = await Dotnet(Tool, "migrate", "Tests");
+        Assert.Contains("0 fixes", rerun);
+        Assert.Equal(migrated, File.ReadAllText(source));
+    }
+
+    [Fact]
     public async Task MigratesTaskResultsOnce()
     {
         var source = await CreateProject("Tests");
