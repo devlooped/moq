@@ -114,6 +114,96 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task PreservesSynchronousThrowsOnTaskAndValueTaskMembers()
+    {
+        var source = await CreateProject("Tests");
+        File.WriteAllText(source, """
+            using System;
+            using System.IO;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Moq;
+
+            public interface IHttpRequest { Task<string> ReadFormAsync(CancellationToken cancellationToken = default); }
+            public interface IAuthProvider { Task<string> Authenticate(string username, string password); }
+            public interface ITokenCredential { ValueTask<string> GetTokenAsync(string scope, CancellationToken cancellationToken); ValueTask RefreshAsync(); }
+
+            class Tests
+            {
+                void Safe(Mock<IHttpRequest> request, Mock<IAuthProvider> auth, Mock<ITokenCredential> credential)
+                {
+                    var expected = new InvalidDataException("bad-form");
+                    request.Setup(r => r.ReadFormAsync(default)).Throws(expected);
+                    request.Setup(r => r.ReadFormAsync(It.IsAny<CancellationToken>())).ThrowsAsync(expected);
+                    auth.Setup(a => a.Authenticate("user", "pass"))
+                        .Callback(() => { })
+                        .Throws(new UnauthorizedAccessException("denied"));
+                    auth.Setup(a => a.Authenticate(It.IsAny<string>(), It.IsAny<string>()))
+                        .Throws((string u, string _) => new UnauthorizedAccessException(u));
+                    credential.Setup(c => c.GetTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                        .Throws(new InvalidOperationException("unavailable"));
+                    credential.Setup(c => c.GetTokenAsync("async", It.IsAny<CancellationToken>()))
+                        .ThrowsAsync<InvalidOperationException>();
+                    credential.Setup(c => c.RefreshAsync()).Throws<InvalidOperationException>();
+                    credential.SetupSequence(c => c.GetTokenAsync("seq", It.IsAny<CancellationToken>()))
+                        .ReturnsAsync("ok")
+                        .Throws(new InvalidOperationException("sync-step"))
+                        .ThrowsAsync(new InvalidOperationException("async-step"));
+                }
+            }
+            """);
+
+        var report = await Dotnet(Tool, "migrate", "Tests");
+        Assert.Contains("0 remaining", report);
+        var migrated = File.ReadAllText(source);
+        Assert.Contains("request.ReadFormAsync(Arg<global::System.Threading.CancellationToken>.Equal(default)).Returns(() => throw expected);", migrated);
+        Assert.Contains("request.ReadFormAsync(Arg<CancellationToken>.Any).Throws(expected);", migrated);
+        Assert.Contains("{ var moqException0 = new UnauthorizedAccessException(\"denied\"); auth.Authenticate(\"user\", \"pass\")", migrated);
+        Assert.Contains(".Callback(() => { })", migrated);
+        Assert.Contains(".Returns(() => throw moqException0); }", migrated);
+        Assert.Contains("auth.Authenticate(Arg<string>.Any, Arg<string>.Any)", migrated);
+        Assert.Contains(".Returns((string u, string _) => throw new UnauthorizedAccessException(u));", migrated);
+        Assert.Contains("{ var moqException0 = new InvalidOperationException(\"unavailable\"); credential.GetTokenAsync(Arg<string>.Any, Arg<CancellationToken>.Any)", migrated);
+        Assert.Contains("credential.GetTokenAsync(\"async\", Arg<CancellationToken>.Any)", migrated);
+        Assert.Contains(".Throws<InvalidOperationException>();", migrated);
+        Assert.Contains("credential.RefreshAsync().Returns(() => throw new InvalidOperationException());", migrated);
+        Assert.Contains("{ var moqException0 = new InvalidOperationException(\"sync-step\"); credential.GetTokenAsync(\"seq\", Arg<CancellationToken>.Any)", migrated);
+        Assert.Contains(".Returns(\"ok\")", migrated);
+        Assert.Contains(".Then().Returns(() => throw moqException0)", migrated);
+        Assert.Contains(".Then().Throws(new InvalidOperationException(\"async-step\")); }", migrated);
+        Assert.Contains("0 fixes", await Dotnet(Tool, "migrate", "Tests"));
+    }
+
+    [Fact]
+    public async Task ReportsUnsafeSynchronousTaskThrowsForManualMigration()
+    {
+        var source = await CreateProject("Tests");
+        const string original = """
+            using System;
+            using System.Threading.Tasks;
+            using Moq;
+
+            public interface IService { Task<int> ReadAsync(); ValueTask<int> GetTokenAsync(); }
+
+            class Tests
+            {
+                void Unsafe(Mock<IService> mock)
+                {
+                    var captured = mock.Setup(x => x.ReadAsync()).Throws(new InvalidOperationException("captured"));
+                    Action deferred = () => mock.Setup(x => x.GetTokenAsync()).Throws(new InvalidOperationException("deferred"));
+                    int n = 0;
+                    mock.SetupSequence(x => x.ReadAsync()).ReturnsAsync(++n).Throws(new InvalidOperationException(n.ToString()));
+                }
+            }
+            """;
+        File.WriteAllText(source, original);
+
+        var report = await Dotnet(2, Tool, "migrate", "Tests");
+        Assert.Contains("MOQ100", report);
+        Assert.Equal(original, File.ReadAllText(source));
+    }
+
+    [Fact]
     public async Task KeepsTypedDefaultsOnRealCallsAndMatchersOnSetups()
     {
         var source = await CreateProject("Tests");

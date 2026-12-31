@@ -66,6 +66,8 @@ calc.Verify.Add(0, 7).Once();
 | `calc.Setup(c => c.Memory.Recall()).Returns(42)` | `calc.Memory.Recall().Returns(42)` |
 | `mock.Setup(x => x.CountAsync().Result).Returns(42)` | `mock.CountAsync().Result = 42` |
 | `mock.Setup(x => x.CountAsync()).ReturnsAsync(42)` | `mock.CountAsync().Returns(42)` |
+| `mock.Setup(x => x.CountAsync()).ThrowsAsync(error)` | `mock.CountAsync().Throws(error)` *(returns a faulted task)* |
+| `mock.Setup(x => x.CountAsync()).Throws(error)` | `mock.CountAsync().Returns(() => throw error)` *(throws immediately)* |
 | `mock.Setup(x => x.CountAsync().Result).Throws(error)` | `mock.CountAsync().Throws(error)` |
 | `mock.Setup(x => x.GetCustomerAsync(1).Result.Name).Returns("Alice")` | `mock.GetCustomerAsync(1).Result.Name = "Alice"` |
 | `mock.Verify(x => x.GetCustomerAsync(1).Result.Save(), Times.Once())` | `mock.Verify.GetCustomerAsync(1).Result.Save().Once()` |

@@ -17,7 +17,7 @@ public class LegacyMigrationTests
 
     static Task<Document> Create(string body) => CodeFixTester.CreateDocumentAsync(
         Samples.Test(body, "using Moq; using Moq.Protected; using System.Threading.Tasks;")
-            .Replace("int Mode {", "T Echo<T>(T value); void LogState<TState>(int level, TState state, System.Func<TState, string> formatter); bool Ready { get; } ICalculator Child { get; } ICalculator? MaybeChild { get; } Task<int> GetAsync(); ValueTask<ICalculator> ChildAsync(int id); Task<int> CountAsync { get; } int Accept(ICalculator other); int AcceptSet(WrappedSet value); void OnCreated(int id); int Mode {")
+            .Replace("int Mode {", "T Echo<T>(T value); void LogState<TState>(int level, TState state, System.Func<TState, string> formatter); bool Ready { get; } ICalculator Child { get; } ICalculator? MaybeChild { get; } Task DoAsync(); ValueTask DoValueAsync(); Task<int> GetAsync(); ValueTask<int> GetValueAsync(int id); ValueTask<ICalculator> ChildAsync(int id); Task<int> CountAsync { get; } int Accept(ICalculator other); int AcceptSet(WrappedSet value); void OnCreated(int id); int Mode {")
             + "\nclass Other { public void Setup(int n) {} public void Verify() {} }\ninterface ISubCalculator : ICalculator {}\npublic interface IExtra { int Ping(); }\npublic struct WrappedItem {}\npublic struct WrappedSet { public static implicit operator WrappedSet(WrappedItem item) => default; }");
 
     [Fact]
@@ -94,6 +94,30 @@ public class LegacyMigrationTests
     [InlineData("var x = Mock.Of<ICalculator>(m => m.ChildAsync(1).Result.GetAsync().Result == 5);", "m.ChildAsync(1).Result.GetAsync().Returns(5)")]
     [InlineData("mock.Setup(m => m.GetAsync()).ThrowsAsync<System.InvalidOperationException>();", "mock.GetAsync().Throws<System.InvalidOperationException>()")]
     [InlineData("mock.SetupSequence(m => m.GetAsync()).ReturnsAsync(1).ThrowsAsync<System.InvalidOperationException>();", "mock.GetAsync().Returns(1).Then().Throws(() => new System.InvalidOperationException())")]
+    [InlineData("mock.Setup(m => m.DoAsync()).Throws(new System.InvalidOperationException(\"boom\"));", "{ var moqException0 = new System.InvalidOperationException(\"boom\"); mock.DoAsync().Returns(() => throw moqException0); }")]
+    [InlineData("var ex = new System.InvalidOperationException(\"boom\"); mock.Setup(m => m.DoAsync()).Throws(ex);", "mock.DoAsync().Returns(() => throw ex)")]
+    [InlineData("mock.Setup(m => m.DoAsync()).Throws<System.InvalidOperationException>();", "mock.DoAsync().Returns(() => throw new System.InvalidOperationException())")]
+    [InlineData("mock.Setup(m => m.DoAsync()).ThrowsAsync(new System.InvalidOperationException(\"boom\"));", "mock.DoAsync().Throws(new System.InvalidOperationException(\"boom\"))")]
+    [InlineData("mock.Setup(m => m.GetAsync()).Throws(new System.InvalidOperationException(\"boom\"));", "{ var moqException0 = new System.InvalidOperationException(\"boom\"); mock.GetAsync().Returns(() => throw moqException0); }")]
+    [InlineData("var ex = new System.InvalidOperationException(\"boom\"); mock.Setup(m => m.GetAsync()).Throws(ex);", "mock.GetAsync().Returns(() => throw ex)")]
+    [InlineData("var ex = new System.InvalidOperationException(\"first\"); mock.Setup(m => m.GetAsync()).Throws(ex); ex = new System.InvalidOperationException(\"second\");", "{ var moqException0 = ex; mock.GetAsync().Returns(() => throw moqException0); }")]
+    [InlineData("mock.Setup(m => m.GetAsync()).Throws<System.InvalidOperationException>();", "mock.GetAsync().Returns(() => throw new System.InvalidOperationException())")]
+    [InlineData("mock.Setup(m => m.GetAsync()).Throws(() => new System.InvalidOperationException(\"lazy\"));", "mock.GetAsync().Returns(() => throw new System.InvalidOperationException(\"lazy\"))")]
+    [InlineData("mock.Setup(m => m.GetAsync()).Callback(() => { }).Throws(new System.InvalidOperationException(\"boom\"));", "{ var moqException0 = new System.InvalidOperationException(\"boom\"); mock.GetAsync().Callback(() => { }).Returns(() => throw moqException0); }")]
+    [InlineData("mock.Setup(m => m.GetAsync()).Throws(new System.InvalidOperationException(\"boom\")).Verifiable();", "{ var moqException0 = new System.InvalidOperationException(\"boom\"); mock.GetAsync().Returns(() => throw moqException0).Verifiable(); }")]
+    [InlineData("mock.Setup(m => m.GetAsync()).Throws(new());", "{ global::System.Exception moqException0 = new(); mock.GetAsync().Returns(() => throw moqException0); }")]
+    [InlineData("mock.SetupGet(m => m.CountAsync).Throws(new System.InvalidOperationException(\"boom\"));", "{ var moqException0 = new System.InvalidOperationException(\"boom\"); mock.CountAsync.Get().Returns(() => throw moqException0); }")]
+    [InlineData("mock.SetupSequence(m => m.GetAsync()).ReturnsAsync(1).Throws(new System.InvalidOperationException(\"sync\")).ThrowsAsync(new System.InvalidOperationException(\"async\"));", "{ var moqException0 = new System.InvalidOperationException(\"sync\"); mock.GetAsync().Returns(1).Then().Returns(() => throw moqException0).Then().Throws(new System.InvalidOperationException(\"async\")); }")]
+    [InlineData("mock.Setup(m => m.DoValueAsync()).Throws(new System.InvalidOperationException(\"boom\"));", "{ var moqException0 = new System.InvalidOperationException(\"boom\"); mock.DoValueAsync().Returns(() => throw moqException0); }")]
+    [InlineData("var ex = new System.InvalidOperationException(\"boom\"); mock.Setup(m => m.DoValueAsync()).Throws(ex);", "mock.DoValueAsync().Returns(() => throw ex)")]
+    [InlineData("mock.Setup(m => m.DoValueAsync()).Throws<System.InvalidOperationException>();", "mock.DoValueAsync().Returns(() => throw new System.InvalidOperationException())")]
+    [InlineData("mock.Setup(m => m.DoValueAsync()).ThrowsAsync(new System.InvalidOperationException(\"boom\"));", "mock.DoValueAsync().Throws(new System.InvalidOperationException(\"boom\"))")]
+    [InlineData("mock.Setup(m => m.GetValueAsync(1)).Throws(new System.InvalidOperationException(\"boom\"));", "{ var moqException0 = new System.InvalidOperationException(\"boom\"); mock.GetValueAsync(1).Returns(() => throw moqException0); }")]
+    [InlineData("var ex = new System.InvalidOperationException(\"boom\"); mock.Setup(m => m.GetValueAsync(1)).Throws(ex);", "mock.GetValueAsync(1).Returns(() => throw ex)")]
+    [InlineData("mock.Setup(m => m.GetValueAsync(1)).Throws<System.InvalidOperationException>();", "mock.GetValueAsync(1).Returns(() => throw new System.InvalidOperationException())")]
+    [InlineData("mock.Setup(m => m.GetValueAsync(1)).ThrowsAsync(new System.InvalidOperationException(\"boom\"));", "mock.GetValueAsync(1).Throws(new System.InvalidOperationException(\"boom\"))")]
+    [InlineData("mock.Setup(m => m.ChildAsync(1)).Throws(new System.InvalidOperationException(\"boom\"));", "{ var moqException0 = new System.InvalidOperationException(\"boom\"); mock.ChildAsync(1).Returns(() => throw moqException0); }")]
+    [InlineData("mock.Setup(m => m.ChildAsync(1).Result).Throws(new System.InvalidOperationException(\"boom\"));", "mock.ChildAsync(1).Throws(new System.InvalidOperationException(\"boom\"))")]
     [InlineData("mock.Setup(m => m.Store(It.IsAny<string>(), It.IsAny<int>())).Callback<string, int>((k, v) => { });", "mock.Store(Arg<string>.Any, Arg<int>.Any).Callback((k, v) => { })")]
     [InlineData("mock.Setup(m => m.Echo<string>(It.IsAny<string>())).Returns<string>(null);", "mock.Echo<string>(Arg<string>.Any).Returns((string)null)")]
     [InlineData("mock.Setup(m => m.Log(It.Is<string>(s => s.Length > 0))).Returns(1);", "mock.Log(Arg<object>.Is(value => value is string s && (s.Length > 0))).Returns(1)")]
@@ -332,6 +356,12 @@ public class LegacyMigrationTests
                         .Setup<Task<string>>("SendAsync", ItExpr.IsAny<string>(), ItExpr.IsAny<CancellationToken>())
                         .Returns<string, CancellationToken>((req, _) => Task.FromResult(req));
                     handler.Protected()
+                        .Setup<Task<string>>("SendAsync", "sync", ItExpr.IsAny<CancellationToken>())
+                        .Throws(new InvalidOperationException("sync"));
+                    handler.Protected()
+                        .Setup<Task<string>>("SendAsync", "async", ItExpr.IsAny<CancellationToken>())
+                        .ThrowsAsync(new InvalidOperationException("async"));
+                    handler.Protected()
                         .Setup("Dispose", ItExpr.IsAny<bool>())
                         .Throws(new InvalidOperationException("nope"));
                     handler.Protected()
@@ -370,6 +400,8 @@ public class LegacyMigrationTests
         Assert.DoesNotContain("using Moq.Protected;", after);
         Assert.Contains("handler.SendAsync(Arg<string>.Is(s => s.Length > 0), Arg<CancellationToken>.Any).Returns(\"ok\")", after);
         Assert.Contains("handler.SendAsync(Arg<string>.Any, Arg<CancellationToken>.Any).Returns((req, _) => Task.FromResult(req))", after);
+        Assert.Contains("{ var moqException0 = new InvalidOperationException(\"sync\"); handler.SendAsync(\"sync\", Arg<CancellationToken>.Any).Returns(() => throw moqException0); }", after);
+        Assert.Contains("handler.SendAsync(\"async\", Arg<CancellationToken>.Any).Throws(new InvalidOperationException(\"async\"))", after);
         Assert.Contains("handler.Dispose(Arg<bool>.Any).Throws(new InvalidOperationException(\"nope\"))", after);
         Assert.Contains("handler.Secret = 7", after);
         Assert.Contains("handler.Secret.Set(9)", after);
@@ -411,6 +443,37 @@ public class LegacyMigrationTests
         await document.AssertNoFixAsync(Fixer, diagnostic);
     }
 
+    [Fact]
+    public async Task BatchMigratesSplitTaskThrowsAndLeavesUnsafeSplitManual()
+    {
+        var safe = await Create("""
+            var ex = new System.InvalidOperationException("boom");
+            var setup1 = mock.Setup(x => x.GetAsync());
+            setup1.Throws(ex);
+            var setup2 = mock.Setup(x => x.GetValueAsync(1));
+            setup2.Throws(new System.InvalidOperationException("fresh"));
+            """);
+        var safeDiagnostics = await safe.GetDiagnosticsAsync(Analyzer);
+        var safeContext = new FixAllContext(safe, Fixer, FixAllScope.Document, nameof(LegacyApiCodeFixProvider),
+            Fixer.FixableDiagnosticIds, new Provider(safeDiagnostics), CancellationToken.None);
+        var safeAction = await Fixer.GetFixAllProvider().GetFixAsync(safeContext);
+        var after = await Result(safe, safeAction!);
+        Assert.Contains("var setup1 = mock.GetAsync();", after);
+        Assert.Contains("setup1.Returns(() => throw ex);", after);
+        Assert.Contains("var setup2 = mock.GetValueAsync(1);", after);
+        Assert.Contains("{ var moqException0 = new System.InvalidOperationException(\"fresh\"); setup2.Returns(() => throw moqException0); }", after);
+        await Check(after);
+
+        var unsafeDoc = await Create("""
+            var setup = mock.Setup(x => x.GetAsync());
+            var result = setup.Throws(new System.InvalidOperationException("cannot-hoist"));
+            """);
+        var unsafeDiagnostics = await unsafeDoc.GetDiagnosticsAsync(Analyzer);
+        Assert.NotEmpty(unsafeDiagnostics);
+        foreach (var diagnostic in unsafeDiagnostics)
+            await unsafeDoc.AssertNoFixAsync(Fixer, diagnostic);
+    }
+
     [Theory]
     [InlineData("mock.Protected().Setup(\"Foo\");")]
     [InlineData("mock.Setup(x => x.GetAsync()).ReturnsAsync(3, System.TimeSpan.Zero);")]
@@ -419,6 +482,14 @@ public class LegacyMigrationTests
     [InlineData("mock.Object.Compute(It.Is<int>(x => x > 0));")]
     [InlineData("var matcher = It.IsAny<int>();")]
     [InlineData("System.Linq.Expressions.Expression<System.Func<ICalculator, int>> path = x => x.Compute(It.IsAny<int>());")]
+    [InlineData("var s = mock.Setup(x => x.GetAsync()).Throws(new System.InvalidOperationException());")]
+    [InlineData("System.Action run = () => mock.Setup(x => x.GetAsync()).Throws(new System.InvalidOperationException());")]
+    [InlineData("new System.Action<System.Action>(f => f())(() => mock.Setup(x => x.GetAsync()).Throws(new System.InvalidOperationException()));")]
+    [InlineData("var ex = new System.InvalidOperationException(); var s = mock.Setup(x => x.GetAsync()).Throws(ex); ex = new System.InvalidOperationException();")]
+    [InlineData("int n = 0; mock.SetupSequence(x => x.GetAsync()).ReturnsAsync(++n).Throws(new System.InvalidOperationException(n.ToString()));")]
+    [InlineData("System.Func<Mock<ICalculator>> get = () => mock; get().Setup(x => x.GetAsync()).Throws(new System.InvalidOperationException());")]
+    [InlineData("mock.Setup(x => x.GetAsync()).Throws(new System.InvalidOperationException()).Callback(() => { });")]
+    [InlineData("mock.Setup(x => x.GetAsync()).Throws((System.Exception)null!);")]
     public async Task LeavesManualCasesIntact(string source)
     {
         var document = await Create(source);

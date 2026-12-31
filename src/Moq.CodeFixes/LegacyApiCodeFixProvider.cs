@@ -402,7 +402,7 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
         if (locals.Count == 0)
             return (target, replacement);
 
-        var original = target.AncestorsAndSelf().OfType<ExpressionStatementSyntax>().FirstOrDefault();
+        var original = FindHoistableStatement(target);
         if (original == null)
             return null;
 
@@ -410,6 +410,24 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
             ? $"{replacement};"
             : original.ReplaceNode(target, replacement.WithTriviaFrom(target)).ToString();
         return (original, ParseStatement($"{{ {string.Join(" ", locals)} {updatedStatement} }}"));
+    }
+
+    static ExpressionStatementSyntax? FindHoistableStatement(SyntaxNode target)
+    {
+        var current = target;
+        while (true)
+        {
+            if (current.Parent is ExpressionStatementSyntax statement)
+                return statement;
+            if (current.Parent is ParenthesizedExpressionSyntax)
+                current = current.Parent;
+            else if (current.Parent is MemberAccessExpressionSyntax member && member.Expression == current)
+                current = member;
+            else if (current.Parent is InvocationExpressionSyntax invocation && invocation.Expression == current)
+                current = invocation;
+            else
+                return null;
+        }
     }
 
     static bool IsStep(string name) => name is "Returns" or "Throws" or "Pass" or "ReturnsAsync" or "ThrowsAsync" or "Callback";
@@ -620,7 +638,10 @@ sealed partial class LegacyMigration(SemanticModel model, CancellationToken toke
             return Replace(Visit(receiver) + SetupStep(node, "Returns", Visit(node.ArgumentList)!.ToString()));
 
         if (id is "ThrowsAsync" && (args.Count == 1 || args.Count == 0 && name is GenericNameSyntax))
-            return Replace(Visit(receiver) + SetupStep(node, $"Throws{(name as GenericNameSyntax)?.TypeArgumentList}", Visit(node.ArgumentList)!.ToString()));
+            return Replace(Visit(receiver) + SetupStep(node, $"Throws{(args.Count == 0 ? (name as GenericNameSyntax)?.TypeArgumentList : null)}", Visit(node.ArgumentList)!.ToString()));
+
+        if (id == "Throws" && TryRewriteStandaloneTaskThrows(node, receiver, name, out var standaloneThrows))
+            return Replace(standaloneThrows);
 
         if (id == "As")
         {
