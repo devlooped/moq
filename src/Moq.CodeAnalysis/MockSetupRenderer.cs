@@ -2317,7 +2317,15 @@ namespace Moq.CodeAnalysis
                         count++;
                     }
 
-                    if (tp.HasReferenceTypeConstraint)
+                    // Substitution can turn "class, TEntity" into a base class constraint.
+                    // It replaces the primary constraint and must precede any interfaces.
+                    var constraintTypes = tp.ConstraintTypes;
+                    var baseClass = constraintTypes.FirstOrDefault(static t => t.TypeKind == TypeKind.Class &&
+                        t.SpecialType is not (SpecialType.System_Object or SpecialType.System_Enum or
+                            SpecialType.System_Delegate or SpecialType.System_MulticastDelegate));
+                    if (baseClass != null)
+                        AppendConstraint(ctx.FormatType(baseClass));
+                    else if (tp.HasReferenceTypeConstraint)
                         AppendConstraint(tp.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.Annotated ? "class?" : "class");
                     else if (tp.HasUnmanagedTypeConstraint)
                         AppendConstraint("unmanaged");
@@ -2326,9 +2334,12 @@ namespace Moq.CodeAnalysis
                     else if (tp.HasNotNullConstraint)
                         AppendConstraint("notnull");
 
-                    var constraintTypes = tp.ConstraintTypes;
                     for (var c = 0; c < constraintTypes.Length; c++)
-                        AppendConstraint(ctx.FormatType(constraintTypes[c]));
+                    {
+                        var type = constraintTypes[c];
+                        if (type.SpecialType != SpecialType.System_Object && !SymbolEqualityComparer.Default.Equals(type, baseClass))
+                            AppendConstraint(ctx.FormatType(type));
+                    }
 
                     if (tp.HasConstructorConstraint && !tp.HasValueTypeConstraint)
                         AppendConstraint("new()");
