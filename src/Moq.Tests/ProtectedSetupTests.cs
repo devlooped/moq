@@ -1,10 +1,36 @@
 #if NET10_0_OR_GREATER
 using System;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using Moq;
 using Xunit;
 
 public class ProtectedSetupTests
 {
+    public abstract class Handler : HttpMessageHandler
+    {
+        protected abstract override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken);
+    }
+
+    [Fact]
+    public async Task CapturesProtectedSendAsyncOnBaseAndDerivedHandlers()
+    {
+        using var request = new HttpRequestMessage();
+        using var response = new HttpResponseMessage();
+        var handler = new Mock<HttpMessageHandler>();
+        handler.SendAsync(request, CancellationToken.None).Returns(Task.FromResult(response));
+        using var invoker = new HttpMessageInvoker(handler.Object);
+        Assert.Same(response, await invoker.SendAsync(request, CancellationToken.None));
+        handler.Verify.SendAsync(request, CancellationToken.None).Once();
+
+        var derived = new Mock<Handler>();
+        derived.SendAsync(request, CancellationToken.None).Returns(Task.FromResult(response));
+        using var derivedInvoker = new HttpMessageInvoker(derived.Object);
+        Assert.Same(response, await derivedInvoker.SendAsync(request, CancellationToken.None));
+        derived.Verify.SendAsync(request, CancellationToken.None).Once();
+    }
+
     public abstract class Catalog
     {
         public string Find(int id) => Load(id);

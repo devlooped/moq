@@ -2,8 +2,15 @@
 
   <PropertyGroup>
     <TargetFrameworks>net48;net10.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(NETCoreAppMaximumVersion)' &gt;= '12.0'">$(TargetFrameworks);net12.0</TargetFrameworks>
     <!-- Both this project and Compiled.Fixture generate their own Moq infrastructure. -->
     <WarningsAsErrors>$(WarningsAsErrors);CS0436</WarningsAsErrors>
+  </PropertyGroup>
+
+  <!-- Exercise protected accessors under the runtime libraries' extern rules (CS9389). -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net12.0'">
+    <LangVersion>preview</LangVersion>
+    <MemorySafetyRulesVersion>2</MemorySafetyRulesVersion>
   </PropertyGroup>
 
   <ItemGroup>
