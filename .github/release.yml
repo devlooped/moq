@@ -9,6 +9,7 @@ changelog:
       - wontfix
       - need info
       - techdebt
+      - tech debt
     authors:
       - devlooped-bot
       - dependabot

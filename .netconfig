@@ -54,8 +54,8 @@
 	weak
 [file ".github/release.yml"]
 	url = https://github.com/devlooped/oss/blob/main/.github/release.yml
-	sha = 0c23e24704625cf75b2cb1fdc566cef7e20af313
-	etag = 310df162242c95ed19ed12e3c96a65f77e558b46dced676ad5255eb12caafe75
+	sha = 47e954bb62d0be5ef515f11b88cdc8e34c676fee
+	etag = 324dc261b0066e878ab38f06884d4f49008f06e640e7019a3b933a24a467faa8
 	weak
 [file ".github/workflows/build.yml"]
 	url = https://github.com/devlooped/oss/blob/main/.github/workflows/build.yml
@@ -64,8 +64,8 @@
 	weak
 [file ".github/workflows/changelog.config"]
 	url = https://github.com/devlooped/oss/blob/main/.github/workflows/changelog.config
-	sha = 08d83cb510732f861416760d37702f9f55bd7f9e
-	etag = 556a28914eeeae78ca924b1105726cdaa211af365671831887aec81f5f4301b4
+	sha = c7c62deb708653fd49e59adeb3815103869947fc
+	etag = 86a878e9b6f048ba66905303b124521f2e5e30dc6a9bdcf82c6a6fe5210b8d24
 	weak
 [file ".github/workflows/changelog.yml"]
 	url = https://github.com/devlooped/oss/blob/main/.github/workflows/changelog.yml
@@ -94,8 +94,8 @@
 	weak
 [file ".github/workflows/triage.yml"]
 	url = https://github.com/devlooped/oss/blob/main/.github/workflows/triage.yml
-	sha = 5ee8c91c8d9e8c0ee739fe1ec877f36c15a4aff0
-	etag = b19dc36058fc7d385cb5795c9e0860c11b9d027c57cb2a5e6a112e692c6884c1
+	sha = a917c94edbd9f2891fa6cfef20a0b1f6c717a38e
+	etag = 59c465a709bf2931fb2de20dd633140953af71009abff7bc008b8aadfc79c258
 	weak
 [file ".gitignore"]
 	url = https://github.com/devlooped/oss/blob/main/.gitignore
