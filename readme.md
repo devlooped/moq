@@ -107,7 +107,7 @@ Explore the [interactive benchmark charts](https://www.devlooped.com/moq/guide/b
 
 ## Building the documentation
 
-Install [Lunet](https://lunet.io) with `dotnet tool install -g lunet`. From the repository root, run `pwsh docs/build.ps1` to generate the site and API reference in `docs/.lunet/build/www`, or `pwsh docs/build.ps1 -Serve` to preview changes locally.
+Install [Lunet](https://lunet.io) 1.2.1 or later with `dotnet tool install -g lunet`. From the repository root, run `pwsh docs/build.ps1` to generate the site and API reference in `docs/.lunet/build/www`, or `pwsh docs/build.ps1 -Serve` to preview changes locally.
 
 ## Testing built packages locally
 

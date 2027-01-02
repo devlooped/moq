@@ -2,9 +2,9 @@
 layout = site.api.dotnet.layout ?? site.layout ?? "_default"
 layout_type = site.api.dotnet.layout_type ?? "api-dotnet-base"
 +++
-{{~ # Lunet's built-in _default.api-dotnet-member.sbn-md with a Package row in Definition and more Extensions. ~}}
+{{~ # Lunet's built-in _default.api-dotnet-member.sbn-md with a Package row in Definition and the extensions of base types and interfaces. ~}}
 {{~ $members_class = site.api.dotnet.members_class ?? site.api.dotnet.table_class ?? "api-dotnet-members list-group list-group-flush" }}
-# {{ member.name }} {{ member.type }}
+# {{ html.escape member.name }} {{ member.type }}
 
 {{~
   $source_url = api_dotnet_source_url(member.source)
@@ -20,7 +20,7 @@ layout_type = site.api.dotnet.layout_type ?? "api-dotnet-base"
 <div class="api-dotnet-definition-meta">
 <div><span class="api-dotnet-label">Namespace</span> {{ member.namespace| xref_to_html_link }}</div>
 {{~ if $assembly ~}}
-<div><span class="api-dotnet-label">Assembly</span> {{ $assembly }}.dll</div>
+<div><span class="api-dotnet-label">Assembly</span> {{ html.escape $assembly }}.dll</div>
 {{~ end ~}}
 {{~ if $package ~}}
 <div><span class="api-dotnet-label">Package</span> <a href="https://www.nuget.org/packages/{{ $package }}" target="_blank" rel="noopener">{{ $package }}</a></div>
@@ -104,26 +104,17 @@ layout_type = site.api.dotnet.layout_type ?? "api-dotnet-base"
 {{~ end ~}}
 
 {{~
-  # Lunet matches the receiver of an extension member to a type by exact UID, so it misses the
-  # extensions of generic types (the receiver IMock<T> is not IMock`1), base types and interfaces.
-  # Remove this block when Lunet attaches them. Type parameter names are dropped to compare UIDs.
+  # Lunet lists the extension members of a type only on the page of that type. Add those of its base
+  # types and interfaces. Type parameter names are dropped to compare UIDs.
   if member.type == "Class" || member.type == "Struct" || member.type == "Interface"
-    $self = member.uid
-    if member.syntax.typeParameters && member.syntax.typeParameters.size > 0
-      $arguments = []
-      for $param in member.syntax.typeParameters
-        $arguments = $arguments | array.add "{}"
+    $receivers = []
+    for $bases in [member.inheritance, member.implements]
+      for $base in $bases
+        $receivers = $receivers | array.add ($base | regex.replace "\\{\\w+\\}" "{}")
       end
-      $self = ($self | regex.replace "`\\d+$" "") + "{" + ($arguments | array.join ",") + "}"
     end
-    $receivers = [$self]
-    for $base in member.inheritance
-      $receivers = $receivers | array.add ($base | regex.replace "\\{\\w+\\}" "{}")
-    end
-    for $base in member.implements
-      $receivers = $receivers | array.add ($base | regex.replace "\\{\\w+\\}" "{}")
-    end
-    $extensions = []
+    $extensions = member.extensions ?? []
+    $uids = $extensions | array.map "uid"
     for $project in site.api.dotnet.projects
       $namespace = apiref $project.name
       if !$namespace; continue; end
@@ -131,8 +122,9 @@ layout_type = site.api.dotnet.layout_type ?? "api-dotnet-base"
         for $members in [$class.methods, $class.properties, $class.operators]
           for $extension in $members
             if !$extension.isExtensionMethod; continue; end
-            $receiver = $extension.syntax.parameters[0].type | regex.replace "\\{\\w+\\}" "{}"
-            if $receivers | array.contains $receiver
+            # A static extension member has no receiver parameter.
+            $receiver = ($extension.extensionReceiver ?? $extension.syntax.parameters[0].type) | regex.replace "\\{\\w+\\}" "{}"
+            if ($receivers | array.contains $receiver) && !($uids | array.contains $extension.uid)
               $extensions = $extensions | array.add $extension
             end
           end
